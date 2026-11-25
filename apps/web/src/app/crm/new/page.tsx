@@ -1,0 +1,161 @@
+"use client"
+
+import { useState } from "react"
+import { useRouter } from "next/navigation"
+import { Building2, Check, Plug, Users, X } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Badge } from "@/components/ui/badge"
+import { Progress } from "@/components/ui/progress"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { Logo } from "@/components/logo"
+import { cn } from "@/lib/utils"
+
+const steps = [
+  { icon: Building2, title: "Workspace" },
+  { icon: Plug, title: "Connect" },
+  { icon: Users, title: "Invite team" },
+]
+
+const platforms = [
+  { name: "Fanvue", method: "OAuth", soon: false },
+  { name: "Stacked", method: "OAuth / API key", soon: false },
+  { name: "OnlyFans", method: "Vendor API", soon: true },
+  { name: "Telegram", method: "Bot token", soon: false },
+]
+
+export default function NewWorkspace() {
+  const router = useRouter()
+  const [step, setStep] = useState(0)
+  const [connected, setConnected] = useState<string[]>([])
+  const [invites, setInvites] = useState<{ email: string; role: string }[]>([])
+  const [email, setEmail] = useState("")
+  const [role, setRole] = useState("chatter")
+
+  const next = () => (step < 2 ? setStep(step + 1) : router.push("/crm/demo"))
+
+  return (
+    <div className="flex min-h-screen flex-col bg-muted/30">
+      <header className="flex h-16 items-center justify-between border-b bg-background px-6">
+        <Logo />
+        <span className="text-sm text-muted-foreground">Step {step + 1} of 3</span>
+      </header>
+      <div className="mx-auto w-full max-w-xl flex-1 px-4 py-10">
+        <Progress value={((step + 1) / 3) * 100} className="mb-6" />
+        <div className="mb-8 flex justify-between">
+          {steps.map((s, i) => (
+            <div key={s.title} className={cn("flex items-center gap-2 text-sm", i <= step ? "text-foreground" : "text-muted-foreground")}>
+              <span className={cn("flex size-7 items-center justify-center rounded-full border", i < step && "bg-primary text-primary-foreground", i === step && "border-primary")}>
+                {i < step ? <Check className="size-4" /> : <s.icon className="size-4" />}
+              </span>
+              {s.title}
+            </div>
+          ))}
+        </div>
+
+        <Card>
+          {step === 0 && (
+            <>
+              <CardHeader>
+                <CardTitle>Create your workspace</CardTitle>
+                <CardDescription>A workspace holds your creators, team and billing.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4">
+                <div className="grid gap-2"><Label>Workspace name</Label><Input placeholder="Suncoast Agency" defaultValue="Suncoast Agency" /></div>
+                <div className="grid gap-2">
+                  <Label>Workspace URL</Label>
+                  <div className="flex items-center rounded-md border pl-3 text-sm text-muted-foreground">crm.omniofm.com/<Input className="border-0 shadow-none focus-visible:ring-0" defaultValue="suncoast" /></div>
+                </div>
+                <div className="grid gap-2">
+                  <Label>What best describes you?</Label>
+                  <Select defaultValue="agency">
+                    <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="agency">Agency managing creators</SelectItem>
+                      <SelectItem value="creator">Solo creator</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </CardContent>
+            </>
+          )}
+          {step === 1 && (
+            <>
+              <CardHeader>
+                <CardTitle>Connect your first platform</CardTitle>
+                <CardDescription>You can add more later from Connections.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-3">
+                {platforms.map((p) => {
+                  const on = connected.includes(p.name)
+                  return (
+                    <div key={p.name} className="flex items-center justify-between rounded-lg border p-4">
+                      <div className="flex items-center gap-3">
+                        <div className="flex size-10 items-center justify-center rounded-md bg-muted font-semibold">{p.name[0]}</div>
+                        <div><div className="font-medium">{p.name}</div><div className="text-xs text-muted-foreground">{p.method}</div></div>
+                      </div>
+                      {p.soon ? <Badge variant="secondary">Coming soon</Badge> : on ? (
+                        <Badge className="bg-emerald-600"><Check /> Connected</Badge>
+                      ) : (
+                        <Button size="sm" variant="outline" onClick={() => setConnected([...connected, p.name])}>Connect</Button>
+                      )}
+                    </div>
+                  )
+                })}
+              </CardContent>
+            </>
+          )}
+          {step === 2 && (
+            <>
+              <CardHeader>
+                <CardTitle>Invite your team</CardTitle>
+                <CardDescription>Chatters only see the creators you assign them.</CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4">
+                <form
+                  className="flex gap-2"
+                  onSubmit={(e) => { e.preventDefault(); if (email) { setInvites([...invites, { email, role }]); setEmail("") } }}
+                >
+                  <Input type="email" placeholder="chatter@email.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+                  <Select value={role} onValueChange={setRole}>
+                    <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="admin">Admin</SelectItem>
+                      <SelectItem value="manager">Manager</SelectItem>
+                      <SelectItem value="chatter">Chatter</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button type="submit">Add</Button>
+                </form>
+                {invites.length === 0 ? (
+                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No invites yet</p>
+                ) : (
+                  <div className="divide-y rounded-lg border">
+                    {invites.map((i, idx) => (
+                      <div key={idx} className="flex items-center justify-between px-4 py-2 text-sm">
+                        <span>{i.email}</span>
+                        <div className="flex items-center gap-2">
+                          <Badge variant="secondary" className="capitalize">{i.role}</Badge>
+                          <Button size="icon" variant="ghost" className="size-7" onClick={() => setInvites(invites.filter((_, j) => j !== idx))}><X /></Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </>
+          )}
+          <CardFooter className="justify-between">
+            <Button variant="ghost" onClick={() => setStep(step - 1)} disabled={step === 0}>Back</Button>
+            <div className="flex gap-2">
+              {step > 0 && <Button variant="ghost" onClick={next}>Skip</Button>}
+              <Button onClick={next}>{step === 2 ? "Finish setup" : "Continue"}</Button>
+            </div>
+          </CardFooter>
+        </Card>
+      </div>
+    </div>
+  )
+}
