@@ -1,120 +1,102 @@
 # OmniOFM CRM — Implementation Plan
 
-Companion to [`CRM_FUNCTIONALITY.mdx`](./CRM_FUNCTIONALITY.mdx) and [`OmniOFM-CRM#1`](https://github.com/suncoast-servers/OmniOFM-CRM/issues/1).
+Companion to [`CRM_FUNCTIONALITY.mdx`](./CRM_FUNCTIONALITY.mdx).
+
+`OmniOFM-Chatbot` already handles creator/agency platform OAuth (Fanvue, Stacked, Telegram), creator onboarding, AI persona/vibe, auto-reply automation, and reply credits. **`OmniOFM-CRM` does not duplicate those.** It is a standalone **default shadcn/ui + Firebase + PostgreSQL (Neon)** app focused on **connecting client websites/services, unified human chatting, earnings, analytics, vault, and chatter operations**.
 
 ---
 
 ## Architecture & Stack
 
 - **Monorepo Layout:**
-  - `apps/web` — Next.js App Router + **default shadcn/ui** + Tailwind CSS v4 (clean neutral SaaS theme, `/crm/*` routes)
-  - `apps/api` — Express + TypeScript API, **PostgreSQL (Neon)** via `pg`, **Firebase Admin SDK** for auth verification, **SSE** live updates
-  - `packages/core` — Shared TypeScript types, role/permission guards, crypto (AES-256-GCM), platform clients (Fanvue, Stacked, Telegram, OnlyFans bridge), and service-bridge contracts
-- **Authentication (Firebase Auth + Session Cookie):**
-  - Client signs in with **Firebase Auth** (Google Sign-In + Email/Password for agency owners, managers, and chatters).
-  - Frontend sends the Firebase ID token to `POST /api/crm/auth/session`; `apps/api` verifies it with **Firebase Admin (`verifyIdToken`)**, upserts the `users` row in Postgres, and sets an `httpOnly`, `SameSite=Lax`, `Secure` session cookie.
-  - Separate Firebase project/session namespace or separate CRM cookie (`crm_session`) so CRM logins stay isolated from `OmniOFM-Chatbot`.
-- **Database & Storage (PostgreSQL / Neon + S3/R2):**
-  - **PostgreSQL (Neon)** with versioned SQL migrations (`migrations/001_init.sql`, etc.).
-  - All OAuth tokens, platform API keys, and service bridge secrets are encrypted at rest with **AES-256-GCM** (`TOKEN_ENCRYPTION_KEY`); plaintext secrets are never logged or returned to the client.
-  - **S3 / Cloudflare R2** (presigned URLs) for CRM Vault assets, thumbnails, and purchase-safe chatter previews.
-- **Security & Isolation:**
-  - Separate database, separate login, and separate billing from `OmniOFM-Chatbot`.
-  - Role + per-creator scoping enforced on every API route (`owner`, `admin`, `manager`, `chatter`).
+  - `apps/web` — Next.js App Router + **default shadcn/ui** + Tailwind CSS v4 (clean neutral theme, `/crm/*` routes)
+  - `apps/api` — Express + TypeScript API, **PostgreSQL (Neon)** via `pg`, **Firebase Admin SDK**, **SSE** live updates
+  - `packages/core` — Shared types, RBAC + creator-scoping guards, **AES-256-GCM** crypto, and service connector adapters
+- **Auth (Firebase Auth + Session Cookie):**
+  - Frontend signs in with **Firebase Auth** (Google Sign-In + Email/Password).
+  - Backend `POST /api/crm/auth/session` verifies the Firebase ID token via `firebase-admin`, upserts `users`, and sets an `httpOnly`, `SameSite=Lax` cookie (`crm_session`).
+- **Database & Storage (PostgreSQL / Neon + R2/S3):**
+  - Versioned migrations in `migrations/*.sql` applied via [`scripts/db-apply.ts`](../scripts/db-apply.ts).
+  - External OAuth tokens, API keys, and service bridge secrets stored encrypted at rest with `TOKEN_ENCRYPTION_KEY`.
+  - Cloudflare R2 / S3 presigned URLs for CRM Vault assets.
 
 ---
 
-## Phase 1 — Repo Scaffold, Firebase Auth, Postgres Schema & Roles
+## Phase 1 — Workspace, Firebase Auth, Postgres & Roles
 
-**Goal:** Users can sign up/log in via Firebase Auth, create a CRM workspace in Postgres, and invite a team with creator-scoped roles.
+**Goal:** Standalone CRM login, workspace setup, and creator-scoped team roles.
 
-1. **Scaffold monorepo, env & UI:**
-   - Initialize `package.json` workspaces (`apps/web`, `apps/api`, `packages/core`), TypeScript config, and `.env.example` (`DATABASE_URL`, `FIREBASE_*`, `NEXT_PUBLIC_FIREBASE_*`, `TOKEN_ENCRYPTION_KEY`, `SESSION_SECRET`, `S3_*`, `ENTITLEMENT_*`).
-   - Set up `apps/web` with **default shadcn/ui** (`Sidebar`, `Card`, `Table`, `Dialog`, `Sheet`, `Popover`, `Select`, `Tabs`, `Badge`, `Input`, `Button`, `Tooltip`).
-2. **PostgreSQL schema (`migrations/001_init.sql`):**
+1. **Workspace & App Scaffold:**
+   - Initialize root `package.json` workspaces (`apps/web`, `apps/api`, `packages/core`), `tsconfig.json`, and default `shadcn/ui` components in `apps/web`.
+   - Use [`run.sh`](../run.sh) (`api` on `:4001`, `web` on `:4100`).
+2. **Postgres Migration (`migrations/001_init.sql`):**
    - `users` (`id`, `firebase_uid`, `email`, `name`, `photo_url`, `created_at`, `last_seen_at`)
    - `sessions` (`id`, `user_id`, `token_hash`, `expires_at`)
    - `workspaces` (`id`, `name`, `owner_user_id`, `entitlement_account_id`, `created_at`)
    - `workspace_members` (`workspace_id`, `user_id`, `role`: `owner | admin | manager | chatter`, `joined_at`)
    - `workspace_invites` (`id`, `workspace_id`, `email`, `role`, `invited_by`, `status`, `created_at`)
-   - `creator_assignments` (`workspace_id`, `creator_id`, `user_id` — restricts chatters to assigned creators)
-3. **Auth & Workspace routes:**
-   - `/crm/login`, `/crm/signup` (Firebase Google Sign-In + Email/Password).
-   - `POST /api/crm/auth/session`, `POST /api/crm/auth/logout`, `GET /api/crm/me`.
-   - `/crm/new` (workspace creation wizard), `/crm/[ws]/team` (email invites with MX/typo validation, role selector, creator access matrix), and `/crm/[ws]/settings`.
+   - `creator_assignments` (`workspace_id`, `service_creator_id`, `user_id`)
+3. **Routes & UI:**
+   - `/crm/login`, `/crm/signup`, `/crm/new`, `/crm/[ws]/team`, `/crm/[ws]/settings`.
+   - API: `/api/crm/auth/*`, `/api/crm/workspaces/*`, `/api/crm/:ws/members/*`, `/api/crm/invites/*`.
 
 ---
 
 ## Phase 2 — Multi-Method Connections Hub (`/crm/[ws]/connections`)
 
-**Goal:** Clients can connect all supported platforms and external/Suncoast services from one screen.
+**Goal:** Let clients link their existing websites and services (using OAuth, API keys, service tokens, or webhooks) without duplicating Chatbot's OAuth setup.
 
-1. **Database schema (`migrations/002_connections.sql`):**
-   - `platform_connections` (`id`, `workspace_id`, `platform`: `fanvue | stacked | onlyfans | telegram`, `auth_method`: `oauth_pkce | api_key | bot_token`, `access_token_enc`, `refresh_token_enc`, `webhook_secret_enc`, `status`, `expires_at`, `last_synced_at`)
-   - `service_connections` (`id`, `workspace_id`, `service_type`: `omniofm_chatbot | external_chatbot | fanvue_agency_qc | fanvue_intro_followups | nirepurpose | usaphones`, `base_url`, `token_enc`, `webhook_secret_enc`, `status`, `config_json`)
-   - `creators` (`id`, `workspace_id`, `platform_connection_id`, `platform`, `external_creator_id`, `handle`, `display_name`, `avatar_url`, `synced_at`)
-2. **Connection flows:**
-   - **OAuth 2.0 PKCE:** Fanvue & Stacked (`/oauth/fanvue/*`, `/oauth/stacked/*`, scope check, reconnect, disconnect).
-   - **API Key / Bot Token:** Stacked `stk_live_` key, Telegram BotFather token, OnlyFans vendor credentials.
-   - **Service Tokens & Webhooks:** `OmniOFM-Chatbot` (`X-Omni-Service-Token`), `fanvue-agency-qc` (`CRM_BRIDGE_SERVICE_TOKEN`), and custom external chatbot bridge endpoints.
-3. **Connections UI:**
-   - Categorized integration cards (Platforms, Chatbots, Ops & QC, Media & Traffic) with live status badges, reconnect/disconnect actions, and clear setup drawers.
+1. **Postgres Migration (`migrations/002_connections.sql`):**
+   - `service_connections` (`id`, `workspace_id`, `provider`, `auth_method`: `oauth | api_key | service_token | webhook`, `base_url`, `credentials_enc`, `webhook_secret_enc`, `status`, `last_synced_at`, `meta_json`)
+   - `synced_creators` (`id`, `workspace_id`, `service_connection_id`, `external_id`, `handle`, `display_name`, `avatar_url`, `source_provider`)
+2. **Adapters & Sync:**
+   - Service-token adapter for `OmniOFM-Chatbot` (pulls creator roster + handoff metadata; calls `/internal/crm/provision` & `/internal/crm/enabled`).
+   - Adapter for `fanvue-agency-qc` (`CRM_BRIDGE_SERVICE_TOKEN`).
+   - Pluggable adapters for external chatbots, `NiRepurpose-Pro`, `usaphones.io` / `aiophones.io`, and custom OAuth/API-key/webhook sites.
+3. **Connections UI (`/crm/[ws]/connections`):**
+   - Connection cards showing auth type, status badge, last sync time, test/reconnect button, and disconnect action.
 
 ---
 
-## Phase 3 — Unified Inbox, Fan Spender Panel & Vault
+## Phase 3 — Unified Chatting UI, Fan Spend Panel & Vault
 
-**Goal:** Infloww / CreatorHero-style multi-creator chatting experience with purchase-safe Vault access.
+**Goal:** High-speed Infloww / CreatorHero-style human chatting workspace.
 
-1. **Unified Inbox (`/crm/[ws]/inbox`) & Postgres tables (`migrations/003_inbox_vault.sql`):**
-   - Tables: `conversations` (`workspace_id`, `creator_id`, `platform`, `fan_external_id`, `fan_handle`, `total_spend_cents`, `tags`, `notes`, `bot_paused`), `vault_assets` (`workspace_id`, `creator_id`, `s3_key`, `platform_media_id`, `media_type`, `price_cents`, `tags`), `fan_purchases` (`conversation_id`, `vault_asset_id`, `amount_cents`, `purchased_at`).
-   - Multi-creator conversation list with instant search, creator/platform filters, and tabs (`All`, `Unread`, `Needs human`, `Whales`, `Online`).
-   - `localStorage` + memory cache + SSE stream (`/api/crm/[ws]/stream`) fed by platform webhooks for real-time updates.
-   - Composer with text, emojis, GIFs, Vault media picker, PPV pricing, quoted replies, and `/` script autocomplete.
-   - Per-thread **Chatbot toggle** (pauses/resumes `OmniOFM-Chatbot` or connected external bot; manual reply hands control to human).
-2. **Fan Spender Intelligence Panel:**
-   - Lifetime spend, tips, PPV unlock count, subscription renewal status, custom tags (`VIP`, `Whale`), and shared chatter notes.
-   - Owned vs. unpurchased media tracking.
-3. **Vault (`/crm/[ws]/vault` & `/crm/[ws]/creators`):**
-   - Synced platform Vault + uploaded assets with tags and price tiers.
-   - Permissioned preview/attach for `chatter` role (no raw download URLs exposed; flags media already bought by the active fan).
+1. **Postgres Migration (`migrations/003_inbox_vault.sql`):**
+   - `conversations` (`id`, `workspace_id`, `synced_creator_id`, `external_chat_id`, `fan_handle`, `total_spend_cents`, `tags`, `notes`, `automation_paused`)
+   - `vault_assets` (`id`, `workspace_id`, `synced_creator_id`, `r2_key`, `media_type`, `price_cents`, `tags`)
+   - `fan_purchases` (`conversation_id`, `vault_asset_id`, `amount_cents`, `purchased_at`)
+2. **Unified Inbox (`/crm/[ws]/inbox`):**
+   - Multi-creator conversation list with search, filters (`All`, `Unread`, `Needs human`, `Whales`), `localStorage` caching, and SSE (`/api/crm/:ws/stream`) live updates.
+   - Composer with emoji, GIFs, Vault attachment, PPV price, quoted reply, and `/` script autocomplete.
+   - Right-hand **Fan Spender Panel** (LTV, tips, bought/locked media flags, tags, notes).
+3. **Vault (`/crm/[ws]/vault`):**
+   - Permissioned preview/attach via presigned R2 URLs (no raw file downloads for `chatter` role).
 
 ---
 
 ## Phase 4 — Earnings, Analytics, Scripts & Campaigns
 
-**Goal:** Full visibility into agency revenue, chatter performance, and reusable sales campaigns.
+**Goal:** Cross-service earnings visibility, chatter analytics, and mass campaigns.
 
-1. **Postgres schema (`migrations/004_analytics_campaigns.sql`):**
-   - `earnings_events` (`workspace_id`, `creator_id`, `platform`, `source`: `subscription | tip | ppv | post`, `gross_cents`, `net_cents`, `fan_external_id`, `chatter_user_id`, `occurred_at`)
-   - `chatter_shifts` (`workspace_id`, `user_id`, `creator_id`, `started_at`, `ended_at`, `qc_score`, `qc_notes`)
-   - `scripts` (`workspace_id`, `category`, `shortcut`, `body`, `default_price_cents`), `mass_campaigns` (`workspace_id`, `creator_id`, `segment_filter`, `body`, `media_ids`, `price_cents`, `scheduled_at`, `unsend_after_min`, `status`)
-2. **Executive Overview & Analytics (`/crm/[ws]`, `/crm/[ws]/analytics`):**
-   - Gross/net revenue breakdown by platform, creator, and source (`Subscriptions`, `Tips`, `PPV Messages`, `Posts`).
-   - Date-range charts (`Today`, `7d`, `30d`, custom), top creators, and top spending fans.
-   - **Chatter & Shift Analytics:** Messages sent, response times, PPV conversion rate, revenue per chatter, and shift hours synced with `fanvue-agency-qc`.
-3. **Scripts & Mass Campaigns (`/crm/[ws]/campaigns`):**
-   - Saved script library organized by category/funnel stage with `/` shortcuts in chat.
-   - Mass DM builder targeting smart fan segments with PPV pricing, scheduling, and auto-unsend timers.
+1. **Postgres Migration (`migrations/004_analytics_campaigns.sql`):**
+   - `earnings_events` (`workspace_id`, `service_connection_id`, `synced_creator_id`, `source`, `gross_cents`, `net_cents`, `fan_external_id`, `chatter_user_id`, `occurred_at`)
+   - `chatter_shifts` (`workspace_id`, `user_id`, `synced_creator_id`, `started_at`, `ended_at`, `qc_score`, `qc_notes`)
+   - `scripts` & `mass_campaigns` tables.
+2. **Overview & Analytics (`/crm/[ws]`, `/crm/[ws]/analytics`):**
+   - Revenue totals & charts by connected site/service, creator, and source (`Subscriptions`, `Tips`, `PPV`, `Posts`).
+   - Chatter metrics: reply speed, PPV conversion rate, revenue per chatter, and QC shift hours.
+3. **Campaigns (`/crm/[ws]/campaigns`):**
+   - Saved script manager and mass DM campaign builder.
 
 ---
 
-## Phase 5 — Chatbot Bridge, Billing & Staging Cutover
+## Phase 5 — CRM Billing & Staging Deploy
 
-**Goal:** Complete end-to-end integration with `OmniOFM-Chatbot`, `@omniofm/entitlement`, and production deployment.
+**Goal:** Independent CRM billing and production launch at `crm.omniofm.com`.
 
-1. **Chatbot & Entitlement Integration (`OmniOFM-CRM#1`):**
-   - Implement `POST /api/chatbot/license` (calls `POST /internal/crm/provision` on `OmniOFM-Chatbot` with `X-Omni-Service-Token`).
-   - Implement global bot kill-switch sync (`POST /internal/crm/enabled`).
-   - Implement `GET /api/chatbot/credits` reading balances from `@omniofm/entitlement` (plus CRM seat/plan billing UI at `/crm/[ws]/billing`).
-2. **E2E Verification & Deploy:**
-   - Verify Fanvue OAuth, inbox messaging, Vault PPV, earnings sync, and Chatbot provision/enable/debit flow on staging.
-   - Deploy `crm.omniofm.com` systemd service + Nginx/TLS on VPS.
-
----
-
-## Immediate Next Steps (Blocked on Client Confirmation)
-
-1. Get **Infloww / CreatorHero** demo login or screenshots from Ryan to finalize Phase 3 inbox/spender layout.
-2. Confirm Phase 2 launch scope (**Fanvue + OmniOFM Chatbot + QC** first vs. Stacked/OnlyFans in v1).
-3. Confirm auth (Google-only vs. email/password for chatters) and CRM billing model in `@omniofm/entitlement`.
+1. **Billing (`/crm/[ws]/billing`):**
+   - Connect CRM seats/plan checkout to billing provider (`@omniofm/entitlement` or Stripe), completely separate from Chatbot message credits.
+2. **Staging & Production:**
+   - E2E verification across Firebase login, Postgres migrations, multi-method service connections, unified inbox, and earnings/analytics sync.
+   - Deploy `crm.omniofm.com` (`apps/api` + `apps/web`) on VPS.
