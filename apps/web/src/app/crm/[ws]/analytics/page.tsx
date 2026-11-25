@@ -1,10 +1,9 @@
-import { DollarSign, Percent, TrendingUp, Wallet } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { PageBody, PageHeader } from "@/components/page-header"
-import { StatCard } from "@/components/stat-card"
+import { KpiStrip } from "@/components/kpi-strip"
 import { RevenueChart } from "@/components/revenue-chart"
 import { chatterStats, conversations, usd } from "@/lib/mock"
 
@@ -14,16 +13,16 @@ export default function AnalyticsPage() {
   const total = sources.reduce((s, [, v]) => s + v, 0)
   return (
     <>
-      <PageHeader title="Analytics">
+      <PageHeader title="Analytics" description="Earnings and chatter performance">
         <Tabs defaultValue="30d"><TabsList><TabsTrigger value="today">Today</TabsTrigger><TabsTrigger value="7d">7d</TabsTrigger><TabsTrigger value="30d">30d</TabsTrigger></TabsList></Tabs>
       </PageHeader>
       <PageBody>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard title="Gross revenue" value={usd(total)} delta={18.2} icon={DollarSign} hint="vs. last 30d" />
-          <StatCard title="Net revenue" value={usd(Math.round(total * 0.8))} delta={17.9} icon={Wallet} hint="after platform fees" />
-          <StatCard title="PPV conversion" value="31.4%" delta={4.2} icon={Percent} hint="sent → unlocked" />
-          <StatCard title="ARPU" value="$8.40" delta={-1.3} icon={TrendingUp} hint="per subscriber" />
-        </div>
+        <KpiStrip items={[
+          { label: "Gross revenue", value: usd(total), delta: 18.2, hint: "vs. prior 30d" },
+          { label: "Net revenue", value: usd(Math.round(total * 0.8)), delta: 17.9, hint: "after platform fees" },
+          { label: "PPV conversion", value: "31.4%", delta: 4.2, hint: "sent → unlocked" },
+          { label: "Revenue per fan", value: "$8.40", delta: -1.3, hint: "per subscriber" },
+        ]} />
         <div className="grid gap-4 lg:grid-cols-3">
           <Card className="lg:col-span-2">
             <CardHeader><CardTitle>Revenue by source</CardTitle><CardDescription>Daily, all creators</CardDescription></CardHeader>
@@ -43,7 +42,7 @@ export default function AnalyticsPage() {
         </div>
         <div className="grid gap-4 lg:grid-cols-3">
           <Card className="py-0 lg:col-span-2">
-            <CardHeader className="pt-6"><CardTitle>Chatter performance</CardTitle><CardDescription>Synced with Agency QC shifts</CardDescription></CardHeader>
+            <CardHeader className="pt-4"><CardTitle>Chatter performance</CardTitle><CardDescription>Synced with Agency QC shifts</CardDescription></CardHeader>
             <Table>
               <TableHeader><TableRow><TableHead>Chatter</TableHead><TableHead>Messages</TableHead><TableHead>Avg. response</TableHead><TableHead>PPV conv.</TableHead><TableHead>Hours</TableHead><TableHead className="text-right">Revenue</TableHead></TableRow></TableHeader>
               <TableBody>

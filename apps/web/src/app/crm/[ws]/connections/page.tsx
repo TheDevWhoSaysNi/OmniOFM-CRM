@@ -1,7 +1,7 @@
 import { RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
+import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
@@ -21,7 +21,7 @@ function SetupSheet({ name, method }: { name: string; method: string }) {
   const oauth = method.startsWith("OAuth")
   return (
     <Sheet>
-      <SheetTrigger asChild><Button size="sm">Connect</Button></SheetTrigger>
+      <SheetTrigger asChild><Button size="sm" className="h-7 text-xs">Connect</Button></SheetTrigger>
       <SheetContent>
         <SheetHeader><SheetTitle>Connect {name}</SheetTitle><SheetDescription>Method: {method}</SheetDescription></SheetHeader>
         <div className="grid gap-4 px-4">
@@ -46,40 +46,34 @@ function SetupSheet({ name, method }: { name: string; method: string }) {
 export default function ConnectionsPage() {
   return (
     <>
-      <PageHeader title="Connections" />
+      <PageHeader title="Connections" description="Platforms, chatbots and services linked to this workspace" />
       <PageBody>
-        <p className="-mt-2 text-muted-foreground">Connect creator platforms, chatbots and Suncoast services to this workspace.</p>
         {connections.map((g) => (
-          <section key={g.group} className="space-y-3">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">{g.group}</h2>
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
+          <Card key={g.group} className="gap-0 py-0">
+            <div className="border-b bg-muted/40 px-4 py-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">{g.group}</div>
+            <ul className="divide-y">
               {g.items.map((c) => (
-                <Card key={c.name} className="gap-4">
-                  <CardHeader>
-                    <div className="flex items-start justify-between">
-                      <div className="flex size-10 items-center justify-center rounded-lg bg-muted font-semibold">{c.name[0]}</div>
-                      <Badge variant="secondary" className={cn("border-0", statusStyle[c.status])}>{c.status}</Badge>
-                    </div>
-                    <CardTitle className="pt-2">{c.name}</CardTitle>
-                    <CardDescription>{c.desc}</CardDescription>
-                  </CardHeader>
-                  <CardContent className="mt-auto space-y-1 text-xs text-muted-foreground">
-                    <div>Method: <span className="text-foreground">{c.method}</span></div>
-                    {c.account && <div>Account: <span className="text-foreground">{c.account}</span></div>}
-                    {c.synced && <div>Last synced: <span className="text-foreground">{c.synced}</span></div>}
-                  </CardContent>
-                  <CardFooter className="gap-2">
-                    {c.status === "Coming soon" ? <Button size="sm" variant="outline" disabled>Coming soon</Button>
+                <li key={c.name} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+                  <div className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-background font-display text-sm font-bold">{c.name[0]}</div>
+                  <div className="min-w-0 flex-1 basis-48">
+                    <div className="text-sm font-medium">{c.name}</div>
+                    <div className="truncate text-xs text-muted-foreground">{c.desc}</div>
+                  </div>
+                  <div className="hidden w-32 text-xs text-muted-foreground md:block">{c.method}</div>
+                  <div className="hidden w-40 text-xs text-muted-foreground lg:block">{c.account || "—"}{c.synced && <div>Synced {c.synced}</div>}</div>
+                  <Badge variant="secondary" className={cn("w-28 justify-center border-0", statusStyle[c.status])}>{c.status}</Badge>
+                  <div className="flex w-44 justify-end gap-1">
+                    {c.status === "Coming soon" ? <span className="text-xs text-muted-foreground">Not available yet</span>
                       : c.status === "Not connected" ? <SetupSheet name={c.name} method={c.method} />
                       : <>
-                          <Button size="sm" variant="outline"><RefreshCw /> {c.status === "Connected" ? "Sync" : "Reconnect"}</Button>
-                          <Button size="sm" variant="ghost" className="text-red-600">Disconnect</Button>
+                          <Button size="sm" variant="outline" className="h-7 text-xs"><RefreshCw /> {c.status === "Connected" ? "Sync" : "Reconnect"}</Button>
+                          <Button size="sm" variant="ghost" className="h-7 text-xs text-destructive">Disconnect</Button>
                         </>}
-                  </CardFooter>
-                </Card>
+                  </div>
+                </li>
               ))}
-            </div>
-          </section>
+            </ul>
+          </Card>
         ))}
       </PageBody>
     </>

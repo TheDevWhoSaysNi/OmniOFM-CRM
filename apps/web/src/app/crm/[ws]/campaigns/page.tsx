@@ -15,7 +15,7 @@ import { campaigns, creators, scripts, usd } from "@/lib/mock"
 function NewCampaign() {
   return (
     <Dialog>
-      <DialogTrigger asChild><Button size="sm"><Plus /> New mass DM</Button></DialogTrigger>
+      <DialogTrigger asChild><Button size="sm" className="h-8"><Plus /> New mass DM</Button></DialogTrigger>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader><DialogTitle>New mass message</DialogTitle><DialogDescription>Send to a fan segment, with optional PPV.</DialogDescription></DialogHeader>
         <div className="grid gap-4">
@@ -47,7 +47,7 @@ const statusVariant = { Sent: "default", Scheduled: "secondary", Draft: "outline
 export default function CampaignsPage() {
   return (
     <>
-      <PageHeader title="Campaigns"><NewCampaign /></PageHeader>
+      <PageHeader title="Campaigns" description="Mass DMs and saved scripts"><NewCampaign /></PageHeader>
       <PageBody>
         <Tabs defaultValue="mass">
           <TabsList><TabsTrigger value="mass">Mass DMs</TabsTrigger><TabsTrigger value="scripts">Scripts</TabsTrigger></TabsList>

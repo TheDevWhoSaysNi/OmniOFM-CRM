@@ -44,7 +44,7 @@ export default function BillingPage() {
           </CardHeader>
         </Card>
         <Card className="py-0">
-          <CardHeader className="pt-6"><CardTitle>Invoices</CardTitle></CardHeader>
+          <CardHeader className="pt-4"><CardTitle>Invoices</CardTitle></CardHeader>
           <Table>
             <TableHeader><TableRow><TableHead>Date</TableHead><TableHead>Description</TableHead><TableHead>Amount</TableHead><TableHead>Status</TableHead><TableHead /></TableRow></TableHeader>
             <TableBody>

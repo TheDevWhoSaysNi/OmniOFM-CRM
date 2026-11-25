@@ -2,6 +2,7 @@ import Image from "next/image"
 import Link from "next/link"
 import { ArrowUpRight, Check, Minus } from "lucide-react"
 import { LiveFeed } from "@/components/live-feed"
+import { Logo } from "@/components/logo"
 
 /* ---------- product visuals (example data) ---------- */
 
@@ -121,7 +122,7 @@ export default function Landing() {
       {/* Nav */}
       <header className="border-b border-[var(--l-line)]">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-8 px-4 sm:px-6">
-          <Link href="/" className="font-display text-lg font-extrabold tracking-tight">omniofm<span className="text-[var(--l-accent)]">.</span>crm</Link>
+          <Logo />
           <nav className="hidden gap-6 text-sm text-[var(--l-muted)] md:flex">
             <a href="#product" className="hover:text-[var(--l-ink)]">Product</a>
             <a href="#roles" className="hover:text-[var(--l-ink)]">Roles</a>
@@ -305,7 +306,7 @@ export default function Landing() {
 
       {/* Footer */}
       <footer className="mx-auto flex max-w-6xl flex-col gap-4 px-4 py-10 text-sm text-[var(--l-muted)] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <span className="font-display font-extrabold text-[var(--l-ink)]">omniofm<span className="text-[var(--l-accent)]">.</span>crm</span>
+        <Logo />
         <div className="flex gap-6"><a href="#" className="hover:text-[var(--l-ink)]">Privacy</a><a href="#" className="hover:text-[var(--l-ink)]">Terms</a><a href="#" className="hover:text-[var(--l-ink)]">Status</a></div>
         <span>© 2026 Suncoast Servers</span>
       </footer>

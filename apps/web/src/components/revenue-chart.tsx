@@ -12,7 +12,7 @@ const config = {
 
 export function RevenueChart({ type = "area" }: { type?: "area" | "bar" }) {
   return (
-    <ChartContainer config={config} className="h-[280px] w-full">
+    <ChartContainer config={config} className="h-[220px] w-full">
       {type === "area" ? (
         <AreaChart data={revenueSeries} margin={{ left: 0, right: 0 }}>
           <CartesianGrid vertical={false} />

@@ -16,7 +16,7 @@ import { creators, initials, team } from "@/lib/mock"
 function InviteDialog() {
   return (
     <Dialog>
-      <DialogTrigger asChild><Button size="sm"><UserPlus /> Invite</Button></DialogTrigger>
+      <DialogTrigger asChild><Button size="sm" className="h-8"><UserPlus /> Invite</Button></DialogTrigger>
       <DialogContent>
         <DialogHeader><DialogTitle>Invite team member</DialogTitle><DialogDescription>They&apos;ll get an email with a link to join.</DialogDescription></DialogHeader>
         <div className="grid gap-4">
@@ -44,7 +44,7 @@ export default function TeamPage() {
   const chatters = team.filter((t) => t.role === "Chatter" || t.role === "Manager")
   return (
     <>
-      <PageHeader title="Team"><InviteDialog /></PageHeader>
+      <PageHeader title="Team" description="Members, roles and creator access"><InviteDialog /></PageHeader>
       <PageBody>
         <Card className="py-0">
           <Table>

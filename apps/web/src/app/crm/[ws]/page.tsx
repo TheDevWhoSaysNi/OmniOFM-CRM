@@ -1,94 +1,111 @@
 import Link from "next/link"
-import { Bot, DollarSign, MessageCircle, UserRoundCheck, Users } from "lucide-react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { AlertTriangle, ArrowRight, Bot, Plug, UserRoundCheck } from "lucide-react"
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { Progress } from "@/components/ui/progress"
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { PageBody, PageHeader } from "@/components/page-header"
-import { StatCard } from "@/components/stat-card"
+import { KpiStrip } from "@/components/kpi-strip"
 import { RevenueChart } from "@/components/revenue-chart"
 import { PlatformBadge } from "@/components/platform-badge"
-import { conversations, creatorById, creators, initials, usd } from "@/lib/mock"
+import { connections, conversations, creatorById, creators, initials, team, usd } from "@/lib/mock"
 
 export default async function Overview({ params }: { params: Promise<{ ws: string }> }) {
   const { ws } = await params
   const handoffs = conversations.filter((c) => c.handoff)
-  const total = creators.reduce((s, c) => s + c.revenue30d, 0)
+  const broken = connections.flatMap((g) => g.items).filter((c) => c.status === "Needs reconnect" || c.status === "Error")
+  const onShift = team.filter((t) => t.status === "On shift")
+  const total30 = creators.reduce((s, c) => s + c.revenue30d, 0)
 
   return (
     <>
-      <PageHeader title="Overview" />
+      <PageHeader title="Overview" description="Today across all creators" />
       <PageBody>
-        <div>
-          <h2 className="font-display text-3xl font-bold tracking-tight">Good evening, Ryan</h2>
-          <p className="text-muted-foreground">Here&apos;s what&apos;s happening across your agency today.</p>
-        </div>
+        <KpiStrip items={[
+          { label: "Earned today", value: "$7,720", delta: 12.4, hint: "vs. yesterday" },
+          { label: "Last 30 days", value: usd(total30), delta: 18.2 },
+          { label: "Active chats", value: "184", hint: "last hour" },
+          { label: "Waiting for a human", value: String(handoffs.length), hint: "bot handoffs", alert: handoffs.length > 0 },
+          { label: "Chatters on shift", value: `${onShift.length} / ${team.filter((t) => t.role === "Chatter").length}`, hint: onShift.map((t) => t.name.split(" ")[0]).join(", ") },
+        ]} />
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard title="Today's earnings" value="$7,720" delta={12.4} icon={DollarSign} hint="vs. yesterday" />
-          <StatCard title="Active chats" value="184" delta={5.1} icon={MessageCircle} hint="last hour" />
-          <StatCard title="Needs human" value={String(handoffs.length)} icon={UserRoundCheck} hint="bot handoffs waiting" />
-          <StatCard title="Chatters on shift" value="2 / 4" icon={Users} hint="Mia, Jay" />
-        </div>
-
-        <div className="grid gap-4 lg:grid-cols-3">
-          <Card className="lg:col-span-2">
-            <CardHeader>
-              <CardTitle>Revenue</CardTitle>
-              <CardDescription>Last 14 days · all creators · all platforms</CardDescription>
+        <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <CardTitle>Revenue · last 14 days</CardTitle>
+              <Button variant="ghost" size="sm" className="h-7 text-xs" asChild><Link href={`/crm/${ws}/analytics`}>Analytics <ArrowRight /></Link></Button>
             </CardHeader>
             <CardContent><RevenueChart /></CardContent>
           </Card>
 
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div className="space-y-1.5">
-                <CardTitle>Needs human</CardTitle>
-                <CardDescription>Bot handed these off</CardDescription>
-              </div>
-              <Button size="sm" variant="outline" asChild><Link href={`/crm/${ws}/inbox`}>Open inbox</Link></Button>
+          {/* Action list: the things someone should do now */}
+          <Card className="gap-0 pb-0">
+            <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
+              <CardTitle>Needs attention</CardTitle>
+              <Badge className="bg-brand text-brand-foreground">{handoffs.length + broken.length}</Badge>
             </CardHeader>
-            <CardContent className="grid gap-3">
+            <ul className="divide-y text-sm">
               {handoffs.map((c) => (
-                <Link key={c.id} href={`/crm/${ws}/inbox`} className="flex items-center gap-3 rounded-lg border p-3 hover:bg-muted/50">
-                  <Avatar className="size-9"><AvatarFallback>{initials(c.fan)}</AvatarFallback></Avatar>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between text-sm"><span className="font-medium">{c.fan}</span><span className="text-xs text-muted-foreground">{c.time}</span></div>
-                    <p className="truncate text-xs text-muted-foreground">{c.last}</p>
-                    <p className="text-xs text-muted-foreground">via {creatorById(c.creatorId).name}</p>
-                  </div>
-                </Link>
+                <li key={c.id}>
+                  <Link href={`/crm/${ws}/inbox`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-muted/60">
+                    <UserRoundCheck className="size-4 shrink-0 text-brand" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate"><span className="font-medium">{c.fan}</span> needs a reply</div>
+                      <div className="truncate text-xs text-muted-foreground">{creatorById(c.creatorId).name} · “{c.last}”</div>
+                    </div>
+                    <span className="text-xs text-muted-foreground">{c.time}</span>
+                  </Link>
+                </li>
               ))}
-              <div className="flex items-center gap-3 rounded-lg bg-muted/50 p-3 text-sm">
-                <Bot className="size-4 text-muted-foreground" />
-                <span className="flex-1">Chatbot credits</span>
-                <span className="font-medium">12,480</span>
-              </div>
-            </CardContent>
+              {broken.map((c) => (
+                <li key={c.name}>
+                  <Link href={`/crm/${ws}/connections`} className="flex items-center gap-3 px-4 py-2.5 hover:bg-muted/60">
+                    {c.status === "Error" ? <AlertTriangle className="size-4 shrink-0 text-destructive" /> : <Plug className="size-4 shrink-0 text-amber-600" />}
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate"><span className="font-medium">{c.name}</span> {c.status === "Error" ? "is failing" : "needs reconnecting"}</div>
+                      <div className="truncate text-xs text-muted-foreground">Last synced {c.synced}</div>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+              <li className="flex items-center gap-3 bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
+                <Bot className="size-4" /> Chatbot credits <span className="font-data ml-auto text-foreground">12,480</span>
+              </li>
+            </ul>
           </Card>
         </div>
 
-        <Card>
-          <CardHeader>
-            <CardTitle>Creators · last 30 days</CardTitle>
-            <CardDescription>Total {usd(total)}</CardDescription>
+        <Card className="gap-0 pb-0">
+          <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
+            <CardTitle>Creators</CardTitle>
+            <Button variant="ghost" size="sm" className="h-7 text-xs" asChild><Link href={`/crm/${ws}/creators`}>Manage <ArrowRight /></Link></Button>
           </CardHeader>
-          <CardContent className="grid gap-4">
-            {creators.map((c) => (
-              <div key={c.id} className="flex items-center gap-4">
-                <Avatar className="size-9"><AvatarFallback>{initials(c.name)}</AvatarFallback></Avatar>
-                <div className="w-40 min-w-0">
-                  <div className="truncate text-sm font-medium">{c.name}</div>
-                  <div className="text-xs text-muted-foreground">{c.subs.toLocaleString()} subs</div>
-                </div>
-                <PlatformBadge platform={c.platform} className="hidden sm:inline-flex" />
-                <Progress value={(c.revenue30d / creators[0].revenue30d) * 100} className="hidden flex-1 md:block" />
-                <div className="font-data ml-auto w-24 text-right">{usd(c.revenue30d)}</div>
-                <Badge variant={c.bot ? "default" : "outline"} className="hidden lg:inline-flex">{c.bot ? "Bot on" : "Bot off"}</Badge>
-              </div>
-            ))}
-          </CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow className="text-xs">
+                <TableHead className="pl-4">Creator</TableHead><TableHead>Platform</TableHead><TableHead className="text-right">Subs</TableHead>
+                <TableHead className="text-right">30d revenue</TableHead><TableHead className="hidden md:table-cell">Chatters</TableHead><TableHead className="pr-4 text-right">Bot</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {creators.map((c) => (
+                <TableRow key={c.id}>
+                  <TableCell className="pl-4">
+                    <div className="flex items-center gap-2.5">
+                      <Avatar className="size-7"><AvatarFallback className="text-[10px]">{initials(c.name)}</AvatarFallback></Avatar>
+                      <span className="font-medium">{c.name}</span>
+                    </div>
+                  </TableCell>
+                  <TableCell><PlatformBadge platform={c.platform} /></TableCell>
+                  <TableCell className="font-data text-right">{c.subs.toLocaleString()}</TableCell>
+                  <TableCell className="font-data text-right text-money">{usd(c.revenue30d)}</TableCell>
+                  <TableCell className="hidden text-muted-foreground md:table-cell">{c.chatters.join(", ")}</TableCell>
+                  <TableCell className="pr-4 text-right text-xs">{c.bot ? <span className="text-foreground">On</span> : <span className="text-muted-foreground">Off</span>}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </Card>
       </PageBody>
     </>

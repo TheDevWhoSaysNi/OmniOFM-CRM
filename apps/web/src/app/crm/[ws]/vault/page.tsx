@@ -12,7 +12,7 @@ import { creatorById, creators, vault } from "@/lib/mock"
 export default function VaultPage() {
   return (
     <>
-      <PageHeader title="Vault"><Button size="sm"><Upload /> Upload</Button></PageHeader>
+      <PageHeader title="Vault" description="Media chatters can attach in chats"><Button size="sm" className="h-8"><Upload /> Upload</Button></PageHeader>
       <PageBody>
         <div className="flex flex-wrap items-center gap-2">
           <Tabs defaultValue="all"><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="image">Photos</TabsTrigger><TabsTrigger value="video">Videos</TabsTrigger></TabsList></Tabs>
