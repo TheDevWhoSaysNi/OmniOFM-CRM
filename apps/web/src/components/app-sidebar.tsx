@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import {
-  BarChart3, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Star, Users,
+  BarChart3, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -22,7 +22,6 @@ export function AppSidebar({ ws }: { ws: string }) {
     { label: "Workspace", items: [
       { title: "Overview", url: base, icon: LayoutDashboard },
       { title: "Inbox", url: `${base}/inbox`, icon: Inbox, badge: 6 },
-      { title: "Creators", url: `${base}/creators`, icon: Star },
       { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
       { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone },
       { title: "Analytics", url: `${base}/analytics`, icon: BarChart3 },

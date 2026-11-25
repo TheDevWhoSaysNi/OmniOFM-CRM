@@ -1,8 +1,8 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
-  Bot, Check, DollarSign, Image as ImageIcon, Lock, MoreVertical, PanelRight, Paperclip, Search, Send, Smile, Sparkles, StickyNote,
+  ArrowLeft, Bot, Check, DollarSign, Image as ImageIcon, Lock, MoreVertical, PanelRight, Paperclip, Search, Send, Smile, Sparkles, StickyNote,
 } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
@@ -19,10 +19,9 @@ import { Textarea } from "@/components/ui/textarea"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { PlatformBadge } from "@/components/platform-badge"
-import { conversations, creatorById, creators, initials, messages as seed, scripts, usd, vault } from "@/lib/mock"
+import { conversations, creatorById, creators, initials, scripts, threads, usd, vault, type Message } from "@/lib/mock"
 import { cn } from "@/lib/utils"
 
-type Msg = (typeof seed)[number] & { ppv?: { title: string; price: number; unlocked: boolean } }
 
 export function Inbox() {
   const [tab, setTab] = useState("all")
@@ -30,7 +29,10 @@ export function Inbox() {
   const [creator, setCreator] = useState("all")
   const [activeId, setActiveId] = useState(conversations[0].id)
   const [bot, setBot] = useState<Record<string, boolean>>({ t1: true, t3: true })
-  const [msgs, setMsgs] = useState<Msg[]>(seed)
+  const [byThread, setByThread] = useState<Record<string, Message[]>>(threads)
+  const [read, setRead] = useState<Record<string, boolean>>({ [conversations[0].id]: true })
+  const [mobileChat, setMobileChat] = useState(false)
+  const endRef = useRef<HTMLDivElement>(null)
   const [text, setText] = useState("")
   const [price, setPrice] = useState("")
   const [attached, setAttached] = useState<(typeof vault)[number] | null>(null)
@@ -39,23 +41,37 @@ export function Inbox() {
   const list = useMemo(() => conversations.filter((c) => {
     if (q && !c.fan.toLowerCase().includes(q.toLowerCase())) return false
     if (creator !== "all" && c.creatorId !== creator) return false
-    if (tab === "unread") return c.unread > 0
+    if (tab === "unread") return c.unread > 0 && !read[c.id]
     if (tab === "handoff") return c.handoff
     if (tab === "whales") return c.spend >= 1000
     if (tab === "online") return c.online
     return true
-  }), [q, creator, tab])
+  }), [q, creator, tab, read])
 
   const active = conversations.find((c) => c.id === activeId)!
   const activeCreator = creatorById(active.creatorId)
+  const msgs = byThread[activeId] ?? []
+  const unreadOf = (c: (typeof conversations)[number]) => (read[c.id] ? 0 : c.unread)
+  const totalUnread = conversations.reduce((s, c) => s + unreadOf(c), 0)
+
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
+
+  function open(id: string) {
+    setActiveId(id)
+    setRead((r) => ({ ...r, [id]: true }))
+    setText(""); setPrice(""); setAttached(null)
+    setMobileChat(true)
+  }
+
   const scriptMatches = text.startsWith("/") ? scripts.filter((s) => s.shortcut.startsWith(text.split(" ")[0])) : []
 
   function send() {
     if (!text.trim() && !attached) return
-    setMsgs([...msgs, {
+    const msg: Message = {
       id: crypto.randomUUID(), from: "creator", text, time: "now",
       ...(attached ? { ppv: { title: attached.title, price: Number(price) || attached.price, unlocked: false } } : {}),
-    }])
+    }
+    setByThread((t) => ({ ...t, [activeId]: [...(t[activeId] ?? []), msg] }))
     if (bot[activeId]) { setBot({ ...bot, [activeId]: false }); toast("Bot paused — you took over this chat") }
     setText(""); setPrice(""); setAttached(null)
   }
@@ -63,11 +79,11 @@ export function Inbox() {
   return (
     <div className="flex h-svh min-w-0">
       {/* Conversation list */}
-      <div className="flex w-80 shrink-0 flex-col border-r">
+      <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
         <div className="flex h-14 items-center gap-2 border-b px-3">
           <SidebarTrigger />
           <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
-          <Badge variant="secondary" className="ml-auto">{conversations.reduce((s, c) => s + c.unread, 0)} unread</Badge>
+          <Badge variant="secondary" className="ml-auto">{totalUnread} unread</Badge>
         </div>
         <div className="space-y-2 border-b p-3">
           <div className="relative">
@@ -94,7 +110,7 @@ export function Inbox() {
         <ScrollArea className="min-h-0 flex-1">
           {list.length === 0 && <p className="p-6 text-center text-sm text-muted-foreground">No conversations</p>}
           {list.map((c) => (
-            <button key={c.id} onClick={() => setActiveId(c.id)}
+            <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
               <div className="relative">
                 <Avatar><AvatarFallback>{initials(c.fan)}</AvatarFallback></Avatar>
@@ -102,7 +118,7 @@ export function Inbox() {
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between">
-                  <span className="truncate text-sm font-medium">{c.fan}</span>
+                  <span className={cn("truncate text-sm", unreadOf(c) > 0 ? "font-semibold" : "font-medium")}>{c.fan}</span>
                   <span className="text-xs text-muted-foreground">{c.time}</span>
                 </div>
                 <p className="truncate text-xs text-muted-foreground">{c.last}</p>
@@ -110,7 +126,7 @@ export function Inbox() {
                   <span className="text-[11px] text-muted-foreground">{creatorById(c.creatorId).name.split(" ")[0]}</span>
                   {c.spend > 0 && <span className="text-[11px] font-medium text-money">{usd(c.spend)}</span>}
                   {c.handoff && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
-                  {c.unread > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>}
+                  {unreadOf(c) > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{unreadOf(c)}</span>}
                 </div>
               </div>
             </button>
@@ -119,12 +135,13 @@ export function Inbox() {
       </div>
 
       {/* Chat */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-14 items-center gap-3 border-b px-4">
+      <div className={cn("min-w-0 flex-1 flex-col md:flex", mobileChat ? "flex" : "hidden")}>
+        <div className="flex h-14 items-center gap-3 border-b px-3 md:px-4">
+          <Button variant="ghost" size="icon" className="size-8 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
           <Avatar className="size-8"><AvatarFallback>{initials(active.fan)}</AvatarFallback></Avatar>
           <div className="min-w-0">
             <div className="flex items-center gap-2 text-sm font-medium">{active.fan} <PlatformBadge platform={active.platform} /></div>
-            <div className="text-xs text-muted-foreground">Chatting as {activeCreator.name} · {active.online ? "Online now" : "Offline"}</div>
+            <div className="truncate text-xs text-muted-foreground">Chatting as {activeCreator.name} · {active.online ? "Online now" : "Offline"}</div>
           </div>
           <div className="ml-auto flex items-center gap-2">
             <div className="flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm">
@@ -167,6 +184,7 @@ export function Inbox() {
                 </div>
               )
             })}
+            <div ref={endRef} />
           </div>
         </ScrollArea>
 
@@ -255,11 +273,14 @@ function VaultPicker({ onPick, fanOwned }: { onPick: (v: (typeof vault)[number])
 export const gradients = ["from-[#dccbc1] to-[#cdb4a8]", "from-[#c8d0da] to-[#b3bfcc]", "from-[#cdd7c8] to-[#b8c6b1]", "from-[#d9c8d0] to-[#c7b0bb]", "from-[#e2d8c5] to-[#d1c3a9]", "from-[#c6d5d7] to-[#adc2c5]"]
 
 function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
-  const purchases = [
-    { title: "Sunset Set", price: 25, date: "Today" },
-    { title: "Shower Video", price: 40, date: "Nov 20" },
-    { title: "Birthday Tip", price: 100, date: "Nov 14" },
-  ]
+  // Demo profile: mike_88 has full history; other fans get figures derived from their spend.
+  const isMike = conv.id === "t1"
+  const purchases = isMike
+    ? [{ title: "Sunset Set", price: 25, date: "Today" }, { title: "Shower Video", price: 40, date: "Nov 20" }, { title: "Birthday Tip", price: 100, date: "Nov 14" }]
+    : conv.spend > 0 ? [{ title: "Earlier purchases", price: conv.spend, date: "All time" }] : []
+  const stats = isMike
+    ? [["Lifetime", usd(conv.spend)], ["Top purchase", "$100"], ["PPV unlocks", "14"], ["Tips", "$420"]]
+    : [["Lifetime", usd(conv.spend)], ["Top purchase", conv.spend ? usd(Math.min(conv.spend, 50)) : "—"], ["PPV unlocks", String(Math.round(conv.spend / 40))], ["Tips", usd(Math.round(conv.spend * 0.2))]]
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
       <div className="flex h-14 items-center border-b px-4 font-semibold">Fan profile</div>
@@ -274,7 +295,7 @@ function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            {[["Lifetime", usd(conv.spend)], ["Top purchase", "$100"], ["PPV unlocks", "14"], ["Tips", "$420"]].map(([l, v]) => (
+            {stats.map(([l, v]) => (
               <div key={l} className="rounded-lg border p-3">
                 <div className="text-xs text-muted-foreground">{l}</div>
                 <div className="font-data font-medium">{v}</div>
@@ -295,19 +316,24 @@ function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
                   <span>{p.title}</span><span className="text-muted-foreground">{p.date} · <span className="font-medium text-foreground">${p.price}</span></span>
                 </div>
               ))}
-              <div className="flex items-center justify-between text-sm text-muted-foreground">
-                <span className="line-through">Gym Session</span><span>Ignored · $35</span>
-              </div>
+              {isMike && (
+                <div className="flex items-center justify-between text-sm text-muted-foreground">
+                  <span className="line-through">Gym Session</span><span>Ignored · $35</span>
+                </div>
+              )}
+              {purchases.length === 0 && <p className="text-sm text-muted-foreground">No purchases yet.</p>}
             </div>
           </div>
           <Separator />
           <div>
             <div className="mb-2 flex items-center gap-1.5 text-sm font-medium"><StickyNote className="size-4" /> Team notes</div>
-            <div className="mb-2 rounded-lg bg-amber-500/10 p-3 text-sm">
-              Loves beach content. Works night shifts — best time 9pm-1am EST.
-              <div className="mt-1 text-xs text-muted-foreground">Mia · 3 days ago</div>
-            </div>
-            <Textarea placeholder="Add a note for the team…" className="min-h-16" />
+            {isMike ? (
+              <div className="mb-2 rounded-lg bg-amber-500/10 p-3 text-sm">
+                Loves beach content. Works night shifts, best time 9pm–1am EST.
+                <div className="mt-1 text-xs text-muted-foreground">Mia · 3 days ago</div>
+              </div>
+            ) : <p className="mb-2 text-sm text-muted-foreground">No notes yet.</p>}
+            <Textarea key={conv.id} placeholder="Add a note for the team…" className="min-h-16" />
           </div>
         </div>
       </ScrollArea>

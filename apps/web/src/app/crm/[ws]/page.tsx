@@ -79,7 +79,6 @@ export default async function Overview({ params }: { params: Promise<{ ws: strin
         <Card className="gap-0 pb-0">
           <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
             <CardTitle>Creators</CardTitle>
-            <Button variant="ghost" size="sm" className="h-7 text-xs" asChild><Link href={`/crm/${ws}/creators`}>Manage <ArrowRight /></Link></Button>
           </CardHeader>
           <Table>
             <TableHeader>

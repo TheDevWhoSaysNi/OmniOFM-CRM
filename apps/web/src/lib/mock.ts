@@ -30,6 +30,34 @@ export const messages = [
   { id: "m5", from: "fan", text: "unlocked it 🔥 you there babe? 👀", time: "9:45 PM" },
 ]
 
+export type Message = { id: string; from: "fan" | "bot" | "creator"; text: string; time: string; ppv?: { title: string; price: number; unlocked: boolean } }
+
+// Messages per conversation id (demo data)
+export const threads: Record<string, Message[]> = {
+  t1: messages as Message[],
+  t2: [
+    { id: "a1", from: "fan", text: "saw your story, that beach pic 😍", time: "9:20 PM" },
+    { id: "a2", from: "bot", text: "Aww thank you! There's a whole set from that day 🌊", time: "9:20 PM" },
+    { id: "a3", from: "fan", text: "how much for the beach set?", time: "9:24 PM" },
+  ],
+  t3: [
+    { id: "b1", from: "fan", text: "hey", time: "8:50 PM" },
+    { id: "b2", from: "bot", text: "Hey you! Sent you something special 💕", time: "8:51 PM", ppv: { title: "Mirror Selfies (8 pics)", price: 15, unlocked: false } },
+  ],
+  t4: [
+    { id: "c1", from: "creator", text: "made this one just for my favorites 😏", time: "8:30 PM", ppv: { title: "Pool Day (15 pics)", price: 30, unlocked: true } },
+    { id: "c2", from: "fan", text: "unlocked it, wow", time: "8:41 PM" },
+  ],
+  t5: [
+    { id: "d1", from: "fan", text: "do you do customs?", time: "7:58 PM" },
+    { id: "d2", from: "fan", text: "like a video saying my name", time: "7:59 PM" },
+    { id: "d3", from: "fan", text: "can you do a custom?", time: "8:12 PM" },
+  ],
+  t6: [
+    { id: "e1", from: "fan", text: "good morning ☀️", time: "7:02 AM" },
+  ],
+}
+
 export const vault = [
   { id: "v1", title: "Sunset Set", type: "image", count: 12, price: 25, tags: ["beach", "tier-2"], conv: 38, creatorId: "c1", owned: true },
   { id: "v2", title: "Mirror Selfies", type: "image", count: 8, price: 15, tags: ["casual", "tier-1"], conv: 44, creatorId: "c1", owned: false },
@@ -80,12 +108,6 @@ export const revenueSeries = [
 ]
 
 export const connections = [
-  { group: "Creator platforms", items: [
-    { name: "Fanvue", desc: "Inbox, vault, PPVs, tips, earnings", method: "OAuth 2.0", status: "Connected", account: "2 creators", synced: "1 min ago" },
-    { name: "Stacked", desc: "Creator inbox and messages", method: "OAuth / API key", status: "Connected", account: "1 creator", synced: "4 min ago" },
-    { name: "OnlyFans", desc: "Inbox, fan spend, vault sync", method: "Vendor API", status: "Needs reconnect", account: "1 creator", synced: "2 days ago" },
-    { name: "Telegram", desc: "Fan DMs through a bot", method: "Bot token", status: "Not connected", account: "", synced: "" },
-  ]},
   { group: "Chat automation", items: [
     { name: "OmniOFM Chatbot", desc: "AI auto-replies, handoffs, credits", method: "Service token", status: "Connected", account: "Workspace bound", synced: "Live" },
     { name: "External chatbot", desc: "Any bot through webhook bridge", method: "Webhook", status: "Not connected", account: "", synced: "" },
