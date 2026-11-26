@@ -160,8 +160,12 @@ func (s *Server) fanvueStart(w http.ResponseWriter, r *http.Request) {
 	state, verifier := newToken(), newToken()
 	challenge := sha256.Sum256([]byte(verifier))
 	s.db.Exec(r.Context(), `DELETE FROM crm_oauth_states WHERE expires_at < now()`)
-	if _, err := s.db.Exec(r.Context(), `INSERT INTO crm_oauth_states(state,workspace_id,user_id,provider,verifier,expires_at)
-		VALUES ($1,$2,$3,'fanvue',$4,$5)`, state, m.WorkspaceID, u.ID, verifier, time.Now().Add(15*time.Minute)); err != nil {
+	returnTo := "connections"
+	if r.URL.Query().Get("return") == "setup" {
+		returnTo = "setup"
+	}
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO crm_oauth_states(state,workspace_id,user_id,provider,verifier,expires_at,return_to)
+		VALUES ($1,$2,$3,'fanvue',$4,$5,$6)`, state, m.WorkspaceID, u.ID, verifier, time.Now().Add(15*time.Minute), returnTo); err != nil {
 		serverError(w, r, err)
 		return
 	}
@@ -199,30 +203,37 @@ func (s *Server) fanvueToken(ctx context.Context, form url.Values) (*fanvueCreds
 
 // GET /oauth/fanvue/callback — public; the single-use state binds it to a workspace + user.
 func (s *Server) fanvueCallback(w http.ResponseWriter, r *http.Request) {
-	var wsID, userID, verifier, slug string
+	var wsID, userID, verifier, slug, returnTo string
 	err := s.db.QueryRow(r.Context(), `DELETE FROM crm_oauth_states o USING crm_workspaces w
 		WHERE o.state=$1 AND o.provider='fanvue' AND o.expires_at > now() AND w.id=o.workspace_id
-		RETURNING o.workspace_id, o.user_id, o.verifier, w.slug`, r.URL.Query().Get("state")).Scan(&wsID, &userID, &verifier, &slug)
+		RETURNING o.workspace_id, o.user_id, o.verifier, w.slug, o.return_to`, r.URL.Query().Get("state")).Scan(&wsID, &userID, &verifier, &slug, &returnTo)
 	if err != nil {
 		http.Redirect(w, r, s.cfg.WebOrigin+"/crm/new?error=oauth_expired", http.StatusFound)
 		return
 	}
 	back := s.cfg.WebOrigin + "/crm/" + slug + "/connections"
+	if returnTo == "setup" {
+		back = s.cfg.WebOrigin + "/crm/new?ws=" + url.QueryEscape(slug) + "&step=1"
+	}
+	sep := "?"
+	if strings.Contains(back, "?") {
+		sep = "&"
+	}
 	if r.URL.Query().Get("error") != "" || r.URL.Query().Get("code") == "" {
-		http.Redirect(w, r, back+"?error=fanvue_denied", http.StatusFound)
+		http.Redirect(w, r, back+sep+"error=fanvue_denied", http.StatusFound)
 		return
 	}
 	creds, err := s.fanvueToken(r.Context(), url.Values{"grant_type": {"authorization_code"}, "code": {r.URL.Query().Get("code")},
 		"redirect_uri": {s.cfg.FanvueRedirect}, "code_verifier": {verifier}})
 	if err != nil {
 		log.Printf("fanvue callback: %v", err)
-		http.Redirect(w, r, back+"?error=fanvue_token", http.StatusFound)
+		http.Redirect(w, r, back+sep+"error=fanvue_token", http.StatusFound)
 		return
 	}
 	me, err := fanvueDo(r.Context(), creds.AccessToken, "GET", "/users/me", nil, nil)
 	if err != nil || str(me, "uuid") == "" {
 		log.Printf("fanvue /users/me: %v", err)
-		http.Redirect(w, r, back+"?error=fanvue_profile", http.StatusFound)
+		http.Redirect(w, r, back+sep+"error=fanvue_profile", http.StatusFound)
 		return
 	}
 	var kind string
@@ -240,7 +251,7 @@ func (s *Server) fanvueCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.audit(r, &wsID, &userID, "connection.fanvue", map[string]any{"mode": kind})
 	go s.syncConnection(context.Background(), connID)
-	http.Redirect(w, r, back+"?connected=fanvue", http.StatusFound)
+	http.Redirect(w, r, back+sep+"connected=fanvue", http.StatusFound)
 }
 
 func firstNonEmpty(v ...string) string {

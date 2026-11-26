@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Building2, Check, Plug, Users, X } from "lucide-react"
+import { Building2, Check, Copy, Loader2, Plug, Users } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -20,20 +21,30 @@ const steps = [
   { icon: Users, title: "Invite team" },
 ]
 
-const platforms = [
-  { name: "Fanvue", method: "Agency or Solo OAuth", soon: false },
-  { name: "OmniOFM Chatbot", method: "Auto-sync roster & bot kill rules (optional)", soon: false },
-  { name: "Stacked", method: "OAuth / API key", soon: false },
-  { name: "Telegram", method: "Bot token", soon: false },
-  { name: "OnlyFans", method: "Vendor API", soon: true },
+type Conn = { id: string; provider: string; label: string; status: string; lastError: string; creators: number }
+type ConnInfo = { connections: Conn[]; fanvueConfigured: boolean; chatbotConfigured: boolean }
+
+const comingSoon = [
+  { name: "Stacked", method: "OAuth / API key" },
+  { name: "Telegram", method: "Bot token" },
+  { name: "OnlyFans", method: "Vendor API" },
 ]
+
+const oauthErrors: Record<string, string> = {
+  fanvue_denied: "Fanvue sign-in was cancelled.",
+  fanvue_token: "Fanvue sign-in failed. Please try again.",
+  fanvue_profile: "Could not read your Fanvue account. Please try again.",
+  oauth_expired: "The Fanvue sign-in took too long. Please try again.",
+}
 
 export default function NewWorkspace() {
   const router = useRouter()
   const [step, setStep] = useState(0)
   const [mode, setMode] = useState<"agency" | "creator">("agency")
-  const [connected, setConnected] = useState<string[]>([])
-  const [invites, setInvites] = useState<{ email: string; role: string }[]>([])
+  const [conns, setConns] = useState<ConnInfo | null>(null)
+  const [connBusy, setConnBusy] = useState("")
+  const [invites, setInvites] = useState<{ email: string; role: string; link: string }[]>([])
+  const [inviteError, setInviteError] = useState("")
   const [email, setEmail] = useState("")
   const [role, setRole] = useState("chatter")
 
@@ -71,6 +82,81 @@ export default function NewWorkspace() {
     }, 350)
     return () => clearTimeout(t)
   }, [slug, slugLocalError, created])
+
+  // Resume after Fanvue sign-in (or reload): /crm/new?ws=<slug>&step=1&connected=fanvue|error=...
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search)
+    const err = q.get("error")
+    if (err) toast.error(oauthErrors[err] ?? "Something went wrong.")
+    if (q.get("connected") === "fanvue") toast.success("Fanvue connected. Your creators are syncing.")
+    const ws = q.get("ws")
+    if (!ws) return
+    api<Workspace>(`/w/${encodeURIComponent(ws)}`)
+      .then((w) => {
+        setCreated(w)
+        setName(w.name)
+        setSlug(w.slug)
+        setMode(w.kind)
+        setStep(Math.min(2, Math.max(1, Number(q.get("step")) || 1)))
+      })
+      .catch(() => {})
+  }, [])
+
+  // Keep wizard progress in the URL so reload / browser Back from Fanvue resumes here.
+  useEffect(() => {
+    if (created) window.history.replaceState(null, "", `/crm/new?ws=${encodeURIComponent(created.slug)}&step=${step}`)
+  }, [created, step])
+
+  // Real connection status for the Connect step.
+  useEffect(() => {
+    if (!created || step !== 1) return
+    const load = () => api<ConnInfo>(`/w/${created.slug}/connections`).then(setConns).catch(() => {})
+    load()
+    const t = setInterval(load, 5000) // creator count fills in as the first sync runs
+    return () => clearInterval(t)
+  }, [created, step])
+
+  const fanvue = conns?.connections.find((c) => c.provider === "fanvue")
+  const chatbot = conns?.connections.find((c) => c.provider === "omniofm_chatbot")
+
+  async function connectFanvue() {
+    setConnBusy("fanvue")
+    try {
+      const { url } = await api<{ url: string }>(`/w/${created!.slug}/connections/fanvue/start?return=setup`)
+      window.location.href = url
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not start Fanvue sign-in")
+      setConnBusy("")
+    }
+  }
+
+  async function linkChatbot() {
+    setConnBusy("chatbot")
+    try {
+      await api(`/w/${created!.slug}/connections/chatbot`, { method: "POST" })
+      toast.success("OmniOFM Chatbot linked")
+      setConns(await api<ConnInfo>(`/w/${created!.slug}/connections`))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not link the chatbot")
+    } finally {
+      setConnBusy("")
+    }
+  }
+
+  async function sendInvite(e: React.FormEvent) {
+    e.preventDefault()
+    setInviteError("")
+    setBusy(true)
+    try {
+      const r = await api<{ link: string }>(`/w/${created!.slug}/invites`, { method: "POST", body: { email, role } })
+      setInvites((list) => [{ email: email.trim().toLowerCase(), role, link: r.link }, ...list])
+      setEmail("")
+    } catch (err) {
+      setInviteError(err instanceof Error ? err.message : "Could not create invite")
+    } finally {
+      setBusy(false)
+    }
+  }
 
   async function createWorkspace() {
     setTouched({ name: true, slug: true })
@@ -166,22 +252,57 @@ export default function NewWorkspace() {
                 </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-3">
-                {platforms.map((p) => {
-                  const on = connected.includes(p.name)
-                  return (
-                    <div key={p.name} className="flex items-center justify-between rounded-lg border p-4">
-                      <div className="flex items-center gap-3">
-                        <div className="flex size-10 items-center justify-center rounded-md bg-muted font-semibold">{p.name[0]}</div>
-                        <div><div className="font-medium">{p.name}</div><div className="text-xs text-muted-foreground">{p.method}</div></div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border p-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex size-10 items-center justify-center rounded-md bg-muted font-semibold">F</div>
+                    <div>
+                      <div className="font-medium">Fanvue</div>
+                      <div className="text-xs text-muted-foreground">
+                        {fanvue
+                          ? fanvue.status === "error" ? fanvue.lastError || "Connection error"
+                            : `${fanvue.label} · ${fanvue.creators} creator${fanvue.creators === 1 ? "" : "s"} synced`
+                          : mode === "agency" ? "Agency login: all creators sync automatically" : "Sign in with your creator account"}
                       </div>
-                      {p.soon ? <Badge variant="secondary">Coming soon</Badge> : on ? (
-                        <Badge className="bg-emerald-600"><Check /> Connected</Badge>
-                      ) : (
-                        <Button size="sm" variant="outline" onClick={() => setConnected([...connected, p.name])}>Connect</Button>
-                      )}
                     </div>
-                  )
-                })}
+                  </div>
+                  {fanvue && fanvue.status !== "error" ? (
+                    <Badge className="bg-emerald-600"><Check /> Connected</Badge>
+                  ) : conns && !conns.fanvueConfigured ? (
+                    <Badge variant="secondary">Not configured</Badge>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={connectFanvue} disabled={!conns || connBusy !== ""}>
+                      {connBusy === "fanvue" && <Loader2 className="animate-spin" />} {fanvue ? "Reconnect" : "Connect"}
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center justify-between gap-3 rounded-lg border p-4">
+                  <div className="flex items-center gap-3">
+                    <div className="flex size-10 items-center justify-center rounded-md bg-muted font-semibold">O</div>
+                    <div>
+                      <div className="font-medium">OmniOFM Chatbot <span className="text-xs font-normal text-muted-foreground">(optional)</span></div>
+                      <div className="text-xs text-muted-foreground">{chatbot?.status === "error" ? chatbot.lastError : "AI auto-replies with your bot-kill rules"}</div>
+                    </div>
+                  </div>
+                  {chatbot && chatbot.status !== "error" ? (
+                    <Badge className="bg-emerald-600"><Check /> Linked</Badge>
+                  ) : conns && !conns.chatbotConfigured ? (
+                    <Badge variant="secondary">Not configured</Badge>
+                  ) : (
+                    <Button size="sm" variant="outline" onClick={linkChatbot} disabled={!conns || connBusy !== ""}>
+                      {connBusy === "chatbot" && <Loader2 className="animate-spin" />} {chatbot ? "Retry" : "Link"}
+                    </Button>
+                  )}
+                </div>
+                {comingSoon.map((p) => (
+                  <div key={p.name} className="flex items-center justify-between rounded-lg border p-4 opacity-60">
+                    <div className="flex items-center gap-3">
+                      <div className="flex size-10 items-center justify-center rounded-md bg-muted font-semibold">{p.name[0]}</div>
+                      <div><div className="font-medium">{p.name}</div><div className="text-xs text-muted-foreground">{p.method}</div></div>
+                    </div>
+                    <Badge variant="secondary">Coming soon</Badge>
+                  </div>
+                ))}
+                <p className="text-xs text-muted-foreground">You can also connect these later from Connections.</p>
               </CardContent>
             </>
           )}
@@ -189,14 +310,11 @@ export default function NewWorkspace() {
             <>
               <CardHeader>
                 <CardTitle>Add logins &amp; invite your team</CardTitle>
-                <CardDescription>Assign Owner, Admin, Management, or Chatter roles. Chatters only see assigned creators.</CardDescription>
+                <CardDescription>Invite Admins, Managers or Chatters. Chatters only see the creators you assign them.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
-                <form
-                  className="flex gap-2"
-                  onSubmit={(e) => { e.preventDefault(); if (email) { setInvites([...invites, { email, role }]); setEmail("") } }}
-                >
-                  <Input type="email" placeholder="chatter@email.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+                <form className="flex gap-2" onSubmit={sendInvite}>
+                  <Input type="email" required placeholder="chatter@email.com" value={email} onChange={(e) => setEmail(e.target.value)} />
                   <Select value={role} onValueChange={setRole}>
                     <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -205,23 +323,27 @@ export default function NewWorkspace() {
                       <SelectItem value="chatter">Chatter</SelectItem>
                     </SelectContent>
                   </Select>
-                  <Button type="submit">Add</Button>
+                  <Button type="submit" disabled={busy}>{busy && <Loader2 className="animate-spin" />} Invite</Button>
                 </form>
+                {inviteError && <p className="text-sm text-destructive">{inviteError}</p>}
                 {invites.length === 0 ? (
-                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No invites yet</p>
+                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No invites yet. You can also invite people later from Team.</p>
                 ) : (
                   <div className="divide-y rounded-lg border">
-                    {invites.map((i, idx) => (
-                      <div key={idx} className="flex items-center justify-between px-4 py-2 text-sm">
-                        <span>{i.email}</span>
-                        <div className="flex items-center gap-2">
+                    {invites.map((i) => (
+                      <div key={i.link} className="flex items-center justify-between gap-2 px-4 py-2 text-sm">
+                        <span className="truncate">{i.email}</span>
+                        <div className="flex shrink-0 items-center gap-2">
                           <Badge variant="secondary" className="capitalize">{i.role}</Badge>
-                          <Button size="icon" variant="ghost" className="size-7" onClick={() => setInvites(invites.filter((_, j) => j !== idx))}><X /></Button>
+                          <Button size="sm" variant="ghost" className="h-7" onClick={() => { navigator.clipboard.writeText(i.link); toast.success("Invite link copied") }}>
+                            <Copy /> Copy link
+                          </Button>
                         </div>
                       </div>
                     ))}
                   </div>
                 )}
+                {invites.length > 0 && <p className="text-xs text-muted-foreground">Send each link to that person. Links work once, only for that email, and expire in 7 days.</p>}
               </CardContent>
             </>
           )}
