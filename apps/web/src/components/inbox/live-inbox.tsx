@@ -8,6 +8,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -33,7 +34,7 @@ type Msg = {
 type MediaItem = { id: string; type: string; thumb: string; main: string }
 
 // Loads fresh Fanvue links for one message's photos/videos (links expire, so they are fetched on view).
-function MessageMedia({ path, count }: { path: string; count: number }) {
+function MessageMedia({ path, count, onOpenImage }: { path: string; count: number; onOpenImage: (url: string) => void }) {
   const [items, setItems] = useState<MediaItem[] | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -47,10 +48,10 @@ function MessageMedia({ path, count }: { path: string; count: number }) {
         it.type === "video" && it.main ? (
           <video key={it.id} src={it.main} poster={it.thumb || undefined} controls preload="none" className="max-h-64 rounded-xl bg-black" />
         ) : it.main || it.thumb ? (
-          <a key={it.id} href={it.main || it.thumb} target="_blank" rel="noreferrer">
+          <button key={it.id} type="button" onClick={() => onOpenImage(it.main || it.thumb)} className="cursor-zoom-in text-left">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={it.thumb || it.main} alt="" loading="lazy" className="max-h-64 rounded-xl object-cover" />
-          </a>
+          </button>
         ) : (
           <div key={it.id} className="flex h-24 w-32 items-center justify-center rounded-xl bg-muted text-xs text-muted-foreground">Locked media</div>
         ),
@@ -93,6 +94,7 @@ export function LiveInbox() {
   const [sending, setSending] = useState(false)
   const [mobileChat, setMobileChat] = useState(false)
   const [showFan, setShowFan] = useState(true)
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
@@ -308,10 +310,12 @@ export function LiveInbox() {
                   const mine = m.sender !== "fan"
                   return (
                     <div key={m.id} className={cn("flex max-w-[75%] flex-col gap-1", mine ? "ml-auto items-end" : "items-start")}>
-                      {m.mediaCount > 0 && activeId && <MessageMedia path={`${base}/conversations/${activeId}/messages/${m.id}/media`} count={m.mediaCount} />}
+                      {m.mediaCount > 0 && activeId && <MessageMedia path={`${base}/conversations/${activeId}/messages/${m.id}/media`} count={m.mediaCount} onOpenImage={setPreviewUrl} />}
                       {m.gifUrl && (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={m.gifUrl} alt="GIF" loading="lazy" className="max-h-48 rounded-xl" />
+                        <button type="button" onClick={() => setPreviewUrl(m.gifUrl)} className="cursor-zoom-in text-left">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={m.gifUrl} alt="GIF" loading="lazy" className="max-h-48 rounded-xl" />
+                        </button>
                       )}
                       {m.text && (
                         <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm",
@@ -376,6 +380,16 @@ export function LiveInbox() {
       </div>
 
       {showFan && active && <FanPanel key={active.id} conv={active} onPatch={patch} />}
+
+      <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
+        <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
+          <DialogTitle className="sr-only">Image preview</DialogTitle>
+          {previewUrl && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={previewUrl} alt="Full size preview" className="mx-auto max-h-[85vh] w-auto rounded-md object-contain" />
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
