@@ -169,6 +169,7 @@ func (s *Server) routes() http.Handler {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
 			r.With(limitBody(1<<20)).Post("/workspaces", s.createWorkspace)
+			r.With(rateLimit(120, 30)).Get("/workspaces/check", s.checkSlug)
 			r.With(limitBody(1<<20), rateLimit(10, 20)).Post("/invites/{token}/accept", s.acceptInvite)
 
 			r.Route("/w/{ws}", func(r chi.Router) {

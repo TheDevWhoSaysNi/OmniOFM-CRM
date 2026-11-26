@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Building2, Check, Plug, Users, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -44,9 +44,37 @@ export default function NewWorkspace() {
   const [error, setError] = useState("")
   const [busy, setBusy] = useState(false)
 
+  const [touched, setTouched] = useState({ name: false, slug: false })
+  const [slugCheck, setSlugCheck] = useState<{ slug: string; available: boolean; error?: string } | null>(null)
+
+  // Name -> slug suggestion; typing in the URL field keeps dashes while you type.
   const toSlug = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40)
+  const cleanTyped = (v: string) => v.toLowerCase().replace(/[^a-z0-9-]/g, "").replace(/-{2,}/g, "-").slice(0, 40)
+
+  const nameError = name.trim().length < 2 ? "Enter a workspace name (at least 2 characters)" : name.trim().length > 80 ? "Name is too long" : ""
+  const slugLocalError =
+    slug.length < 3 ? "URL must be at least 3 characters"
+    : /^-|-$/.test(slug) ? "URL can't start or end with a dash"
+    : ["new", "demo", "api", "admin", "login", "signup"].includes(slug) ? "That URL is reserved"
+    : ""
+  const slugError = slugLocalError || (slugCheck?.slug === slug && !slugCheck.available ? slugCheck.error ?? "That URL is taken" : "")
+  const slugOk = !slugLocalError && slugCheck?.slug === slug && slugCheck.available
+  const canCreate = !nameError && slugOk
+
+  // Debounced availability check against the API.
+  useEffect(() => {
+    if (created || slugLocalError) return
+    const t = setTimeout(() => {
+      api<{ available: boolean; error?: string }>(`/workspaces/check?slug=${encodeURIComponent(slug)}`)
+        .then((r) => setSlugCheck({ slug, ...r }))
+        .catch(() => {})
+    }, 350)
+    return () => clearTimeout(t)
+  }, [slug, slugLocalError, created])
 
   async function createWorkspace() {
+    setTouched({ name: true, slug: true })
+    if (!canCreate) return
     setError("")
     setBusy(true)
     try {
@@ -94,10 +122,24 @@ export default function NewWorkspace() {
                 <CardDescription>Self-serve setup for agencies and solo creators. No manual approval needed.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
-                <div className="grid gap-2"><Label>Workspace name</Label><Input placeholder="Suncoast Agency" value={name} maxLength={80} disabled={!!created} onChange={(e) => { setName(e.target.value); if (!slugEdited) setSlug(toSlug(e.target.value)) }} /></div>
+                <div className="grid gap-2">
+                  <Label htmlFor="ws-name">Workspace name</Label>
+                  <Input id="ws-name" placeholder="Suncoast Agency" value={name} maxLength={80} disabled={!!created} aria-invalid={touched.name && !!nameError}
+                    onBlur={() => setTouched((t) => ({ ...t, name: true }))}
+                    onChange={(e) => { setName(e.target.value); if (!slugEdited) setSlug(toSlug(e.target.value)) }} />
+                  {touched.name && nameError && <p className="text-xs text-destructive">{nameError}</p>}
+                </div>
                 <div className="grid gap-2">
                   <Label>Workspace URL</Label>
-                  <div className="flex items-center rounded-md border pl-3 text-sm text-muted-foreground">crm.omniofm.com/<Input className="border-0 shadow-none focus-visible:ring-0" placeholder="suncoast" value={slug} disabled={!!created} onChange={(e) => { setSlugEdited(true); setSlug(toSlug(e.target.value)) }} /></div>
+                  <div className={cn("flex items-center rounded-md border pl-3 text-sm text-muted-foreground", (touched.slug || slug) && slugError && "border-destructive")}>
+                    crm.omniofm.com/<Input className="border-0 shadow-none focus-visible:ring-0" placeholder="suncoast" value={slug} disabled={!!created}
+                      onBlur={() => setTouched((t) => ({ ...t, slug: true }))}
+                      onChange={(e) => { setSlugEdited(true); setSlug(cleanTyped(e.target.value)) }} />
+                    {slugOk && !created && <Check className="mr-3 size-4 shrink-0 text-emerald-600" />}
+                  </div>
+                  {(touched.slug || slug.length > 0) && slugError
+                    ? <p className="text-xs text-destructive">{slugError}</p>
+                    : <p className="text-xs text-muted-foreground">{slugOk ? "Available. " : ""}Lowercase letters, numbers and dashes. Can&apos;t be changed later.</p>}
                 </div>
                 <div className="grid gap-2">
                   <Label>What best describes you?</Label>
@@ -187,7 +229,7 @@ export default function NewWorkspace() {
             <Button variant="ghost" onClick={() => setStep(step - 1)} disabled={step === 0}>Back</Button>
             <div className="flex gap-2">
               {step > 0 && <Button variant="ghost" onClick={next}>Skip</Button>}
-              <Button onClick={next} disabled={busy || (step === 0 && !created && (name.trim().length < 2 || slug.length < 3))}>{step === 2 ? "Finish setup" : "Continue"}</Button>
+              <Button onClick={next} disabled={busy || (step === 0 && !created && !canCreate)}>{step === 2 ? "Finish setup" : "Continue"}</Button>
             </div>
           </CardFooter>
         </Card>

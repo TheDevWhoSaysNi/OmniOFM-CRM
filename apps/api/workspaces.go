@@ -54,6 +54,35 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"user": u, "workspaces": list})
 }
 
+// slugProblem returns a user-facing reason the slug can't be used, or "".
+func slugProblem(slug string) string {
+	switch {
+	case len(slug) < 3 || len(slug) > 40:
+		return "URL must be 3-40 characters"
+	case !slugRe.MatchString(slug):
+		return "Use lowercase letters, numbers and dashes; no dash at the start or end"
+	case reservedSlugs[slug]:
+		return "That URL is reserved"
+	}
+	return ""
+}
+
+// GET /api/crm/workspaces/check?slug= — live availability check for the setup form.
+func (s *Server) checkSlug(w http.ResponseWriter, r *http.Request) {
+	slug := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("slug")))
+	if p := slugProblem(slug); p != "" {
+		writeJSON(w, 200, map[string]any{"available": false, "error": p})
+		return
+	}
+	var taken bool
+	s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_workspaces WHERE slug=$1)`, slug).Scan(&taken)
+	if taken {
+		writeJSON(w, 200, map[string]any{"available": false, "error": "That URL is taken"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"available": true})
+}
+
 // POST /api/crm/workspaces {name, slug, kind} — self-serve create; caller becomes owner.
 func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
@@ -72,8 +101,8 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 	case len(in.Name) < 2 || len(in.Name) > 80:
 		fail(w, 400, "name must be 2-80 characters")
 		return
-	case !slugRe.MatchString(in.Slug) || reservedSlugs[in.Slug]:
-		fail(w, 400, "URL must be 3-40 lowercase letters, numbers or dashes")
+	case slugProblem(in.Slug) != "":
+		fail(w, 400, slugProblem(in.Slug))
 		return
 	case in.Kind != "agency" && in.Kind != "creator":
 		fail(w, 400, "invalid workspace type")
