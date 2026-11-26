@@ -32,6 +32,9 @@ const comingSoon = [
 
 const oauthErrors: Record<string, string> = {
   fanvue_denied: "Fanvue sign-in was cancelled.",
+  chatbot_denied: "Chatbot connection was cancelled.",
+  chatbot_signature: "Chatbot link could not be verified. Please try again.",
+  chatbot_provision: "Chatbot approved the link but could not be updated. Please try again.",
   fanvue_token: "Fanvue sign-in failed. Please try again.",
   fanvue_profile: "Could not read your Fanvue account. Please try again.",
   oauth_expired: "The Fanvue sign-in took too long. Please try again.",
@@ -89,6 +92,7 @@ export default function NewWorkspace() {
     const err = q.get("error")
     if (err) toast.error(oauthErrors[err] ?? "Something went wrong.")
     if (q.get("connected") === "fanvue") toast.success("Fanvue connected. Your creators are syncing.")
+    if (q.get("connected") === "chatbot") toast.success("OmniOFM Chatbot connected.")
     const ws = q.get("ws")
     if (!ws) return
     api<Workspace>(`/w/${encodeURIComponent(ws)}`)
@@ -133,12 +137,10 @@ export default function NewWorkspace() {
   async function linkChatbot() {
     setConnBusy("chatbot")
     try {
-      await api(`/w/${created!.slug}/connections/chatbot`, { method: "POST" })
-      toast.success("OmniOFM Chatbot linked")
-      setConns(await api<ConnInfo>(`/w/${created!.slug}/connections`))
+      const { url } = await api<{ url: string }>(`/w/${created!.slug}/connections/chatbot/start?return=setup`)
+      window.location.href = url
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not link the chatbot")
-    } finally {
+      toast.error(e instanceof Error ? e.message : "Could not open the chatbot")
       setConnBusy("")
     }
   }

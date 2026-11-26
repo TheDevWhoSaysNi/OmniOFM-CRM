@@ -32,8 +32,9 @@ type Config struct {
 	FanvueRedirect      string
 	FanvueWebhookSecret string
 
-	ChatbotURL   string
-	ChatbotToken string
+	ChatbotURL    string
+	ChatbotWebURL string
+	ChatbotToken  string
 
 	EntitlementURL string
 	EntitlementKey string
@@ -58,6 +59,7 @@ func loadConfig() Config {
 		FanvueRedirect:      os.Getenv("FANVUE_REDIRECT_URI"),
 		FanvueWebhookSecret: os.Getenv("FANVUE_WEBHOOK_SECRET"),
 		ChatbotURL:          os.Getenv("CHATBOT_BASE_URL"),
+		ChatbotWebURL:       strings.TrimRight(os.Getenv("CHATBOT_WEB_URL"), "/"),
 		ChatbotToken:        os.Getenv("CHATBOT_SERVICE_TOKEN"),
 		EntitlementURL:      os.Getenv("ENTITLEMENT_SERVICE_URL"),
 		EntitlementKey:      os.Getenv("ENTITLEMENT_API_KEY"),
@@ -152,6 +154,7 @@ func (s *Server) routes() http.Handler {
 	// Server-to-server / browser redirects: no Origin check, own verification.
 	r.With(limitBody(1<<20), rateLimit(600, 200)).Post("/webhooks/fanvue", s.fanvueWebhook)
 	r.With(rateLimit(30, 20)).Get("/oauth/fanvue/callback", s.fanvueCallback)
+	r.With(rateLimit(30, 20)).Get("/oauth/chatbot/callback", s.chatbotCallback)
 
 	r.Route("/api/crm", func(r chi.Router) {
 		r.Use(s.checkOrigin)
@@ -225,6 +228,7 @@ func (s *Server) routes() http.Handler {
 						r.Get("/connections", s.listConnections)
 						r.Get("/connections/fanvue/start", s.fanvueStart)
 						r.Post("/connections/chatbot", s.linkChatbot)
+						r.Get("/connections/chatbot/start", s.chatbotStart)
 						r.Post("/connections/webhook", s.addWebhookBot)
 						r.Post("/connections/{id}/sync", s.syncNow)
 						r.Delete("/connections/{id}", s.deleteConnection)

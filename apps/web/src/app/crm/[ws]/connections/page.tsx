@@ -33,6 +33,9 @@ const statusText: Record<string, string> = { connected: "Connected", error: "Err
 
 const errorText: Record<string, string> = {
   fanvue_denied: "Fanvue connection was cancelled.",
+  chatbot_denied: "Chatbot connection was cancelled.",
+  chatbot_signature: "Chatbot link could not be verified. Please try again.",
+  chatbot_provision: "Chatbot approved the link but could not be updated. Please try again.",
   fanvue_token: "Fanvue did not accept the login. Check the redirect URL in the Fanvue app.",
   fanvue_profile: "Connected, but could not read the Fanvue profile.",
   oauth_expired: "The connect link expired. Try again.",
@@ -127,6 +130,7 @@ export default function ConnectionsPage() {
   useEffect(() => {
     const q = new URLSearchParams(window.location.search)
     if (q.get("connected") === "fanvue") toast.success("Fanvue connected. Creators are syncing now.")
+    if (q.get("connected") === "chatbot") toast.success("OmniOFM Chatbot connected.")
     const err = q.get("error")
     if (err) toast.error(errorText[err] ?? "Connection failed.")
     if (q.toString()) window.history.replaceState(null, "", window.location.pathname)
@@ -247,7 +251,7 @@ export default function ConnectionsPage() {
                   <Row name="OmniOFM Chatbot" desc="AI auto-replies, kill rules, handoffs & credits" method="Service token"
                     status={data.chatbotConfigured ? "none" : "disabled"} error={data.chatbotConfigured ? "" : "Chatbot link is not configured on this server"}>
                     <Button size="sm" className="h-7 text-xs" disabled={!data.chatbotConfigured || !!busy}
-                      onClick={() => run("chatbot", () => api(`${base}/connections/chatbot`, { method: "POST" }), "OmniOFM Chatbot linked")}>
+                      onClick={() => run("chatbot", async () => { window.location.href = (await api<{ url: string }>(`${base}/connections/chatbot/start`)).url }, "Opening OmniOFM Chatbot…")}>
                       {busy === "chatbot" && <Loader2 className="animate-spin" />} Link
                     </Button>
                   </Row>

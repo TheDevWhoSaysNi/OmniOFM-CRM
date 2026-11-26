@@ -368,3 +368,73 @@ func (s *Server) setAssignments(w http.ResponseWriter, r *http.Request) {
 	s.audit(r, &m.WorkspaceID, &u.ID, "creator.assign", map[string]any{"creatorId": chiParam(r, "id"), "count": len(in.UserIDs)})
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
+
+// ---- OmniOFM Chatbot: "Connect" opens the Chatbot, the user approves there, and it signs the result ----
+
+// GET /w/{ws}/connections/chatbot/start?return=setup → {url} of the Chatbot approve page. Admin+.
+func (s *Server) chatbotStart(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	if s.cfg.ChatbotWebURL == "" || s.cfg.ChatbotToken == "" {
+		fail(w, 503, "OmniOFM Chatbot link is not configured on this server")
+		return
+	}
+	returnTo := "connections"
+	if r.URL.Query().Get("return") == "setup" {
+		returnTo = "setup"
+	}
+	state := newToken()
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO crm_oauth_states(state,workspace_id,user_id,provider,verifier,expires_at,return_to)
+		VALUES ($1,$2,$3,'chatbot','',$4,$5)`, state, m.WorkspaceID, u.ID, time.Now().Add(15*time.Minute), returnTo); err != nil {
+		serverError(w, r, err)
+		return
+	}
+	var name string
+	s.db.QueryRow(r.Context(), `SELECT name FROM crm_workspaces WHERE id=$1`, m.WorkspaceID).Scan(&name)
+	q := url.Values{"state": {state}, "ws": {m.WorkspaceID}, "name": {name}}
+	writeJSON(w, 200, map[string]string{"url": s.cfg.ChatbotWebURL + "/crm-connect?" + q.Encode()})
+}
+
+// GET /oauth/chatbot/callback?state&chatbotWorkspaceId&sig — the Chatbot signs with the shared service token.
+func (s *Server) chatbotCallback(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var wsID, userID, slug, returnTo string
+	err := s.db.QueryRow(r.Context(), `DELETE FROM crm_oauth_states o USING crm_workspaces w
+		WHERE o.state=$1 AND o.provider='chatbot' AND o.expires_at > now() AND w.id=o.workspace_id
+		RETURNING o.workspace_id, o.user_id, w.slug, o.return_to`, q.Get("state")).Scan(&wsID, &userID, &slug, &returnTo)
+	if err != nil {
+		http.Redirect(w, r, s.cfg.WebOrigin+"/crm/new?error=oauth_expired", http.StatusFound)
+		return
+	}
+	back := s.cfg.WebOrigin + "/crm/" + slug + "/connections?"
+	if returnTo == "setup" {
+		back = s.cfg.WebOrigin + "/crm/new?ws=" + url.QueryEscape(slug) + "&step=1&"
+	}
+	botWs := q.Get("chatbotWorkspaceId")
+	if q.Get("error") != "" || botWs == "" {
+		http.Redirect(w, r, back+"error=chatbot_denied", http.StatusFound)
+		return
+	}
+	want := fmt.Sprintf("%x", hmacSHA256([]byte(s.cfg.ChatbotToken), []byte(q.Get("state")+"|"+wsID+"|"+botWs)))
+	if !constantEqual(q.Get("sig"), want) {
+		http.Redirect(w, r, back+"error=chatbot_signature", http.StatusFound)
+		return
+	}
+	var connID string
+	err = s.db.QueryRow(r.Context(), `INSERT INTO crm_service_connections(workspace_id,provider,auth_method,label,external_id,base_url)
+		VALUES ($1,'omniofm_chatbot','service_token','OmniOFM Chatbot','',$2)
+		ON CONFLICT (workspace_id,provider,external_id) DO UPDATE SET base_url=$2 RETURNING id`, wsID, s.cfg.ChatbotURL).Scan(&connID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	perr := s.chatbotCall(r.Context(), "/internal/crm/provision", map[string]any{"crmWorkspaceId": wsID, "entitlementCustomerId": wsID,
+		"chatbotWorkspaceId": botWs, "enabled": s.settings(r.Context(), wsID).BotEnabled})
+	if perr != nil {
+		s.db.Exec(r.Context(), `UPDATE crm_service_connections SET status='error', last_error=$2 WHERE id=$1`, connID, perr.Error())
+		http.Redirect(w, r, back+"error=chatbot_provision", http.StatusFound)
+		return
+	}
+	s.db.Exec(r.Context(), `UPDATE crm_service_connections SET status='connected', last_error='', last_synced_at=now(), label='OmniOFM Chatbot' WHERE id=$1`, connID)
+	s.audit(r, &wsID, &userID, "connection.chatbot", map[string]any{"chatbotWorkspaceId": botWs})
+	http.Redirect(w, r, back+"connected=chatbot", http.StatusFound)
+}
