@@ -7,6 +7,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
@@ -21,6 +22,7 @@ import { api, roleLabel, roleRank } from "@/lib/api"
 import { initials } from "@/lib/mock"
 
 type Member = { userId: string; email: string; name: string; photoUrl: string; role: string; joinedAt: string }
+type Creator = { id: string; handle: string; displayName: string; active: boolean; assignedUserIds: string[] }
 type Invite = { id: string; email: string; role: string; invitedBy: string; expiresAt: string; createdAt: string }
 
 const roleHelp: Record<string, string> = {
@@ -143,6 +145,8 @@ export default function TeamPage() {
   const [members, setMembers] = useState<Member[]>([])
   const [invites, setInvites] = useState<Invite[]>([])
   const [loading, setLoading] = useState(!demo)
+  const [creators, setCreators] = useState<Creator[]>([])
+  const canAssign = roleRank[workspace.role] >= roleRank.manager
   const [shareLink, setShareLink] = useState<{ email: string; link: string } | null>(null)
 
   const load = useCallback(() => {
@@ -154,7 +158,21 @@ export default function TeamPage() {
       })
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false))
+    api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
   }, [base, demo])
+
+  async function toggleAccess(c: Creator, userId: string, on: boolean) {
+    const userIds = on ? [...c.assignedUserIds, userId] : c.assignedUserIds.filter((id) => id !== userId)
+    setCreators((prev) => prev.map((x) => (x.id === c.id ? { ...x, assignedUserIds: userIds } : x)))
+    try {
+      await api(`${base}/creators/${c.id}/assignments`, { method: "PUT", body: { userIds } })
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not update access")
+      load()
+    }
+  }
+
+  const scoped = members.filter((m) => m.role === "manager" || m.role === "chatter")
 
   useEffect(load, [load])
 
@@ -283,8 +301,37 @@ export default function TeamPage() {
         <Card>
           <CardHeader>
             <CardTitle>Creator access</CardTitle>
-            <CardDescription>Chatters will only see the creators you assign them. Available once you connect creators on the Connections page.</CardDescription>
+            <CardDescription>Chatters only see the inbox and vault of creators checked here. Owners, admins and managers see all creators.</CardDescription>
           </CardHeader>
+          <CardContent className="overflow-x-auto">
+            {creators.length === 0 ? (
+              <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No creators yet. Connect Fanvue on the Connections page.</p>
+            ) : scoped.length === 0 ? (
+              <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No managers or chatters yet. Invite one above.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Member</TableHead>
+                    {creators.map((c) => <TableHead key={c.id} className="text-center">{c.displayName || c.handle}{!c.active && " (inactive)"}</TableHead>)}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {scoped.map((m) => (
+                    <TableRow key={m.userId}>
+                      <TableCell className="font-medium">{m.name || m.email} <span className="text-xs text-muted-foreground">· {roleLabel[m.role]}</span></TableCell>
+                      {creators.map((c) => (
+                        <TableCell key={c.id} className="text-center">
+                          <Checkbox checked={c.assignedUserIds.includes(m.userId)} disabled={!canAssign}
+                            onCheckedChange={(v) => toggleAccess(c, m.userId, !!v)} />
+                        </TableCell>
+                      ))}
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
         </Card>
 
         <Dialog open={!!shareLink} onOpenChange={(o) => { if (!o) { setShareLink(null); reload() } }}>

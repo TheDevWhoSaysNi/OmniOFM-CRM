@@ -21,10 +21,18 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { PlatformBadge } from "@/components/platform-badge"
 import { conversations, creatorById, creators, initials, scripts, threads, usd, vault, type Message } from "@/lib/mock"
 import { cn } from "@/lib/utils"
+import { useWorkspace } from "@/components/workspace-provider"
+import { LiveInbox } from "@/components/inbox/live-inbox"
 
 type Note = { body: string; author: string; time: string }
 
+// Real workspaces use the live inbox; /crm/demo keeps the mock demo.
 export function Inbox() {
+  const { workspace } = useWorkspace()
+  return workspace.id === "demo" ? <DemoInbox /> : <LiveInbox />
+}
+
+function DemoInbox() {
   const [tab, setTab] = useState("all")
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")

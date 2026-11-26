@@ -10,7 +10,21 @@ const config = {
   ppv: { label: "PPV", color: "var(--chart-1)" },
 } satisfies ChartConfig
 
-export function RevenueChart({ type = "area" }: { type?: "area" | "bar" }) {
+const tipsConfig = { tips: { label: "Tips", color: "var(--chart-4)" } } satisfies ChartConfig
+
+// With `tips` (real data: dollars per day) it shows tips only; without, the demo series.
+export function RevenueChart({ type = "area", tips }: { type?: "area" | "bar"; tips?: { day: string; tips: number }[] }) {
+  if (tips)
+    return (
+      <ChartContainer config={tipsConfig} className="h-[220px] w-full">
+        <AreaChart data={tips} margin={{ left: 0, right: 0 }}>
+          <CartesianGrid vertical={false} />
+          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} />
+          <ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
+          <Area dataKey="tips" type="monotone" fill="var(--color-tips)" fillOpacity={0.35} stroke="var(--color-tips)" />
+        </AreaChart>
+      </ChartContainer>
+    )
   return (
     <ChartContainer config={config} className="h-[220px] w-full">
       {type === "area" ? (

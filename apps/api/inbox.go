@@ -1,0 +1,314 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// ---- Live updates (SSE) ----
+
+type event struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
+}
+
+type Hub struct {
+	mu   sync.Mutex
+	subs map[string]map[chan event]bool
+}
+
+func newHub() *Hub { return &Hub{subs: map[string]map[chan event]bool{}} }
+
+func (h *Hub) publish(wsID string, e event) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for ch := range h.subs[wsID] {
+		select {
+		case ch <- e:
+		default: // slow client: drop, it refetches on next event
+		}
+	}
+}
+
+func (h *Hub) subscribe(wsID string) (chan event, func()) {
+	ch := make(chan event, 32)
+	h.mu.Lock()
+	if h.subs[wsID] == nil {
+		h.subs[wsID] = map[chan event]bool{}
+	}
+	h.subs[wsID][ch] = true
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		delete(h.subs[wsID], ch)
+		h.mu.Unlock()
+	}
+}
+
+// GET /w/{ws}/stream
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	m := currentMember(r)
+	fl, ok := w.(http.Flusher)
+	if !ok {
+		fail(w, 500, "streaming unsupported")
+		return
+	}
+	rc := http.NewResponseController(w)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	ch, done := s.hub.subscribe(m.WorkspaceID)
+	defer done()
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
+	fmt.Fprint(w, ": ok\n\n")
+	fl.Flush()
+	for {
+		rc.SetWriteDeadline(time.Now().Add(time.Minute))
+		select {
+		case <-r.Context().Done():
+			return
+		case <-ping.C:
+			fmt.Fprint(w, ": ping\n\n")
+		case e := <-ch:
+			b, _ := json.Marshal(e)
+			fmt.Fprintf(w, "data: %s\n\n", b)
+		}
+		fl.Flush()
+	}
+}
+
+// ---- Conversations ----
+
+type Conversation struct {
+	ID               string     `json:"id"`
+	CreatorID        string     `json:"creatorId"`
+	CreatorName      string     `json:"creatorName"`
+	Platform         string     `json:"platform"`
+	FanHandle        string     `json:"fanHandle"`
+	FanName          string     `json:"fanName"`
+	FanAvatarURL     string     `json:"fanAvatarUrl"`
+	LastMessage      string     `json:"lastMessage"`
+	LastMessageAt    *time.Time `json:"lastMessageAt"`
+	LastSender       string     `json:"lastSender"`
+	Unread           int        `json:"unread"`
+	NeedsHuman       bool       `json:"needsHuman"`
+	AutomationPaused bool       `json:"automationPaused"`
+	PauseReason      string     `json:"pauseReason"`
+	TotalSpendCents  int64      `json:"totalSpendCents"`
+	Tags             []string   `json:"tags"`
+	Notes            string     `json:"notes"`
+}
+
+// scopeSQL limits chatters to assigned creators. $2 = see-all flag, $3 = user id.
+const scopeSQL = `($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.creator_id=v.creator_id AND a.user_id=$3))`
+
+func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["manager"] }
+
+const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
+	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.total_spend_cents,v.tags,v.notes`
+
+func scanConv(row pgx.CollectableRow) (Conversation, error) {
+	var x Conversation
+	return x, row.Scan(&x.ID, &x.CreatorID, &x.CreatorName, &x.Platform, &x.FanHandle, &x.FanName, &x.FanAvatarURL, &x.LastMessage,
+		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.TotalSpendCents, &x.Tags, &x.Notes)
+}
+
+// GET /w/{ws}/conversations?filter=all|unread|human|whales&q=&creator=
+func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	q := r.URL.Query()
+	where := []string{"v.workspace_id=$1", scopeSQL}
+	args := []any{m.WorkspaceID, seeAll(m), u.ID}
+	switch q.Get("filter") {
+	case "unread":
+		where = append(where, "v.unread > 0")
+	case "human":
+		where = append(where, "(v.needs_human OR v.automation_paused)")
+	case "whales":
+		where = append(where, fmt.Sprintf("v.total_spend_cents >= %d", s.settings(r.Context(), m.WorkspaceID).SpendKillDollars*100))
+	}
+	if c := q.Get("creator"); c != "" {
+		args = append(args, c)
+		where = append(where, fmt.Sprintf("v.creator_id::text=$%d", len(args)))
+	}
+	if t := strings.TrimSpace(q.Get("q")); t != "" && len(t) < 100 {
+		args = append(args, "%"+strings.ReplaceAll(strings.ReplaceAll(t, `\`, `\\`), "%", `\%`)+"%")
+		where = append(where, fmt.Sprintf("(v.fan_handle ILIKE $%[1]d OR v.fan_name ILIKE $%[1]d OR v.last_message_text ILIKE $%[1]d)", len(args)))
+	}
+	rows, _ := s.db.Query(r.Context(), `SELECT `+convCols+` FROM crm_conversations v JOIN crm_creators c ON c.id=v.creator_id
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY v.last_message_at DESC NULLS LAST LIMIT 200`, args...)
+	list, err := pgx.CollectRows(rows, scanConv)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"conversations": list})
+}
+
+// loadConv fetches one conversation if the member may see it.
+func (s *Server) loadConv(r *http.Request) (*Conversation, error) {
+	m, u := currentMember(r), currentUser(r)
+	rows, _ := s.db.Query(r.Context(), `SELECT `+convCols+` FROM crm_conversations v JOIN crm_creators c ON c.id=v.creator_id
+		WHERE v.workspace_id=$1 AND `+scopeSQL+` AND v.id::text=$4`, m.WorkspaceID, seeAll(m), u.ID, chiParam(r, "id"))
+	c, err := pgx.CollectExactlyOneRow(rows, scanConv)
+	if err != nil {
+		return nil, err
+	}
+	return &c, nil
+}
+
+type Message struct {
+	ID         string    `json:"id"`
+	Sender     string    `json:"sender"`
+	SentByName string    `json:"sentByName"`
+	Text       string    `json:"text"`
+	TipCents   int64     `json:"tipCents"`
+	PriceCents int64     `json:"priceCents"`
+	VaultTitle string    `json:"vaultTitle"`
+	CreatedAt  time.Time `json:"createdAt"`
+}
+
+// GET /w/{ws}/conversations/{id} — conversation + messages (refreshed from Fanvue).
+func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	syncErr := s.fetchMessages(ctx, c.ID)
+	cancel()
+	s.db.Exec(r.Context(), `UPDATE crm_conversations SET unread=0 WHERE id=$1`, c.ID)
+	rows, _ := s.db.Query(r.Context(), `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),m.created_at
+		FROM crm_messages m LEFT JOIN crm_users u ON u.id=m.sent_by LEFT JOIN crm_vault_assets a ON a.id=m.vault_asset_id
+		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 200`, c.ID)
+	msgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
+		var x Message
+		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle, &x.CreatedAt)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+	out := map[string]any{"conversation": c, "messages": msgs}
+	if syncErr != nil {
+		out["syncWarning"] = "Could not refresh from Fanvue; showing saved messages."
+	}
+	writeJSON(w, 200, out)
+}
+
+// POST /w/{ws}/conversations/{id}/messages {text, vaultAssetId?}
+func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	var in struct {
+		Text         string `json:"text"`
+		VaultAssetID string `json:"vaultAssetId"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	in.Text = strings.TrimSpace(in.Text)
+	if in.Text == "" || len(in.Text) > 4000 {
+		fail(w, 400, "message must be 1-4000 characters")
+		return
+	}
+	if in.VaultAssetID != "" {
+		// Media attach to Fanvue needs their upload flow; not wired yet, so refuse rather than send text only.
+		fail(w, 501, "sending vault media to Fanvue is not supported yet")
+		return
+	}
+	extID, err := s.sendFanvue(r.Context(), c.ID, in.Text)
+	if err != nil {
+		fail(w, 502, "Fanvue did not accept the message")
+		return
+	}
+	st := s.settings(r.Context(), m.WorkspaceID)
+	s.db.Exec(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text) VALUES ($1,$2,$3,'chatter',$4,$5)
+		ON CONFLICT DO NOTHING`, m.WorkspaceID, c.ID, extID, u.ID, in.Text)
+	s.db.Exec(r.Context(), `UPDATE crm_conversations SET last_message_text=$2, last_message_at=now(), last_sender='chatter', unread=0, needs_human=false,
+		automation_paused = automation_paused OR $3, pause_reason = CASE WHEN $3 AND NOT automation_paused THEN 'Human replied' ELSE pause_reason END
+		WHERE id=$1`, c.ID, truncate(in.Text, 500), st.KillOnHumanReply)
+	s.hub.publish(m.WorkspaceID, event{Type: "message", ID: c.ID})
+	writeJSON(w, 201, map[string]any{"ok": true})
+}
+
+// PATCH /w/{ws}/conversations/{id} {tags?, notes?, automationPaused?}
+func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
+	m := currentMember(r)
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	var in struct {
+		Tags             *[]string `json:"tags"`
+		Notes            *string   `json:"notes"`
+		AutomationPaused *bool     `json:"automationPaused"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	if in.Tags != nil {
+		if len(*in.Tags) > 20 {
+			fail(w, 400, "too many tags")
+			return
+		}
+		clean := []string{}
+		for _, t := range *in.Tags {
+			if t = strings.TrimSpace(t); t != "" && len(t) <= 30 {
+				clean = append(clean, t)
+			}
+		}
+		s.db.Exec(r.Context(), `UPDATE crm_conversations SET tags=$2 WHERE id=$1`, c.ID, clean)
+	}
+	if in.Notes != nil {
+		if len(*in.Notes) > 5000 {
+			fail(w, 400, "notes too long")
+			return
+		}
+		s.db.Exec(r.Context(), `UPDATE crm_conversations SET notes=$2 WHERE id=$1`, c.ID, *in.Notes)
+	}
+	if in.AutomationPaused != nil {
+		reason := ""
+		if *in.AutomationPaused {
+			reason = "Paused by " + currentUser(r).Name
+		}
+		s.db.Exec(r.Context(), `UPDATE crm_conversations SET automation_paused=$2, pause_reason=$3, needs_human=$2 WHERE id=$1`, c.ID, *in.AutomationPaused, reason)
+	}
+	s.hub.publish(m.WorkspaceID, event{Type: "conversation", ID: c.ID})
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// resumeLoop auto-resumes paused conversations after 24h of inactivity when the workspace chose "24h".
+func (s *Server) resumeLoop(ctx context.Context) {
+	t := time.NewTicker(10 * time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.db.Exec(ctx, `UPDATE crm_conversations v SET automation_paused=false, pause_reason='', needs_human=false
+				FROM crm_workspaces w WHERE w.id=v.workspace_id AND w.settings->>'afterPause'='24h'
+				AND v.automation_paused AND v.last_message_at < now() - interval '24 hours'`)
+		}
+	}
+}

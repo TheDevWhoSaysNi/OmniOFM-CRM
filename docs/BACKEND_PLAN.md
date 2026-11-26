@@ -107,3 +107,17 @@ Out of scope (per `PRODUCT_BOUNDARIES.md`): LLM auto-reply, heat scoring, per-me
 | Shift sessions / HQ hour sync (CRM issue #1) | In Phase 6 (`crm_chatter_shifts`); HQ sync = needs detail from Ryan |
 | "Very customizable CRM" | Needs Ryan to list which settings |
 | Chatbot issues #1–#7, #9, #10 (Stacked/OF/Telegram, playground, wizard, prompts, n8n) | Chatbot repo, not CRM |
+
+## Status (2026-11-26)
+
+All 8 phases have backend routes + integration tests (`./run.sh test`). Things that need outside setup before they work end to end:
+
+| Item | Needed |
+|---|---|
+| Fanvue connect | Add `FANVUE_REDIRECT_URI` (`http://localhost:4001/oauth/fanvue/callback` locally, `https://crm.omniofm.com/oauth/fanvue/callback` prod) to the Fanvue app in Fanvue Builder |
+| Fanvue live messages | Fanvue webhook → `POST /webhooks/fanvue` + `FANVUE_WEBHOOK_SECRET`. Without it, inbox syncs every 2 min + on open |
+| Chatbot link | Same `CHATBOT_SERVICE_TOKEN` on CRM and chatbot (`apps/creator`), chatbot restarted |
+| Invite emails | Pick an email provider; links are copied manually for now |
+| Vault media in chat | Fanvue media upload flow not wired: sending vault items returns "not supported yet" |
+| Per-chat bot pause | Stored in CRM only; chatbot has no per-chat pause endpoint yet (it pauses on human replies itself) |
+| CRM plan billing | Not decided (Ryan); billing page shows chatbot credits only |

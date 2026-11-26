@@ -20,7 +20,11 @@ import { useWorkspace } from "@/components/workspace-provider"
 export function AppSidebar({ ws }: { ws: string }) {
   const pathname = usePathname()
   const router = useRouter()
-  const { user, workspace, workspaces } = useWorkspace()
+  const { user, workspace, workspaces, reload } = useWorkspace()
+  const toggleShift = async () => {
+    await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !workspace.onShift } }).catch(() => {})
+    reload()
+  }
   const logout = async () => {
     await api("/auth/logout", { method: "POST" }).catch(() => {})
     router.push("/login")
@@ -103,6 +107,9 @@ export function AppSidebar({ ws }: { ws: string }) {
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-56">
                 <DropdownMenuLabel>My account</DropdownMenuLabel>
+                {workspace.id !== "demo" && (
+                  <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
+                )}
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
                 <DropdownMenuSeparator />

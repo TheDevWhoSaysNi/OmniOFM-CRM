@@ -14,6 +14,16 @@ import { workspace as mockWs } from "@/lib/mock"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 
+type Rules = {
+  botEnabled: boolean; autoSyncCreators: boolean; killOnHumanReply: boolean; warnOwnedMedia: boolean; emailHandoffs: boolean
+  spendKillEnabled: boolean; spendKillDollars: number; afterPause: "manual" | "24h"
+}
+const defaultRules: Rules = {
+  botEnabled: true, autoSyncCreators: true, killOnHumanReply: true, warnOwnedMedia: true, emailHandoffs: false,
+  spendKillEnabled: true, spendKillDollars: 500, afterPause: "manual",
+}
+type ToggleKey = "botEnabled" | "autoSyncCreators" | "killOnHumanReply" | "warnOwnedMedia" | "emailHandoffs"
+
 const timezones = [
   ["America/New_York", "Eastern (New York)"], ["America/Chicago", "Central (Chicago)"], ["America/Denver", "Mountain (Denver)"],
   ["America/Los_Angeles", "Pacific (Los Angeles)"], ["Europe/London", "London"], ["Europe/Berlin", "Berlin"],
@@ -31,8 +41,29 @@ export default function SettingsPage() {
   const [timezone, setTimezone] = useState(workspace.timezone)
   const [saving, setSaving] = useState(false)
   const [admins, setAdmins] = useState<{ userId: string; email: string; name: string }[]>([])
-  const [spendKillEnabled, setSpendKillEnabled] = useState(true)
+  const [rules, setRules] = useState<Rules>({ ...defaultRules, spendKillDollars: mockWs.botSpendKillDollars })
   const [spendLimit, setSpendLimit] = useState(String(mockWs.botSpendKillDollars))
+  const [savingRules, setSavingRules] = useState(false)
+
+  useEffect(() => {
+    if (demo) return
+    api<Rules>(`/w/${workspace.slug}/settings`).then((r) => { setRules(r); setSpendLimit(String(r.spendKillDollars)) }).catch(() => {})
+  }, [demo, workspace.slug])
+
+  async function saveRules() {
+    const dollars = parseInt(spendLimit, 10)
+    if (!(dollars >= 1)) return toast.error("Spend threshold must be at least $1")
+    setSavingRules(true)
+    try {
+      const res = await api<{ warning?: string }>(`/w/${workspace.slug}/settings`, { method: "PUT", body: { ...rules, spendKillDollars: dollars } })
+      if (res.warning) toast.warning(res.warning)
+      else toast.success("Bot-kill rules saved")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save")
+    } finally {
+      setSavingRules(false)
+    }
+  }
 
   useEffect(() => {
     if (!isOwner || demo) return
@@ -113,16 +144,16 @@ export default function SettingsPage() {
               <CardDescription>Default handoff and kill triggers sent to OmniOFM Chatbot or connected external bots.</CardDescription>
             </CardHeader>
             <CardContent className="grid gap-5">
-              {[
-                ["Global bot automation", "Allow connected chatbot to auto-reply across active creators", true],
-                ["Auto-sync new agency creators", "Automatically add new creators to both CRM and linked Chatbot", true],
-                ["Kill bot when a human replies", "Immediately pause the bot when a chatter sends a message", true],
-                ["Warn before re-pitching owned media", "Flag vault items a fan already bought", true],
-                ["Email me on bot handoffs", "Get notified when the bot needs a human", false],
-              ].map(([t, d, on]) => (
-                <div key={t as string} className="flex items-center justify-between gap-4">
+              {([
+                ["botEnabled", "Global bot automation", "Allow connected chatbot to auto-reply across active creators"],
+                ["autoSyncCreators", "Auto-sync new agency creators", "Automatically add new agency creators to the CRM"],
+                ["killOnHumanReply", "Kill bot when a human replies", "Immediately pause the bot when a chatter sends a message"],
+                ["warnOwnedMedia", "Warn before re-pitching owned media", "Flag vault items a fan already bought"],
+                ["emailHandoffs", "Email me on bot handoffs (email not set up yet)", "Get notified when the bot needs a human"],
+              ] as [ToggleKey, string, string][]).map(([k, t, d]) => (
+                <div key={k} className="flex items-center justify-between gap-4">
                   <div><div className="text-sm font-medium">{t}</div><div className="text-sm text-muted-foreground">{d}</div></div>
-                  <Switch defaultChecked={on as boolean} />
+                  <Switch checked={rules[k]} disabled={!isAdmin || demo} onCheckedChange={(v) => setRules({ ...rules, [k]: v })} />
                 </div>
               ))}
               <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
@@ -133,14 +164,14 @@ export default function SettingsPage() {
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-1">
                     <span className="text-sm text-muted-foreground">$</span>
-                    <Input className="h-8 w-20" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} disabled={!spendKillEnabled} />
+                    <Input className="h-8 w-20" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} disabled={!rules.spendKillEnabled || !isAdmin || demo} />
                   </div>
-                  <Switch checked={spendKillEnabled} onCheckedChange={setSpendKillEnabled} />
+                  <Switch checked={rules.spendKillEnabled} disabled={!isAdmin || demo} onCheckedChange={(v) => setRules({ ...rules, spendKillEnabled: v })} />
                 </div>
               </div>
               <div className="grid gap-2 border-t pt-4">
                 <Label>After bot is paused</Label>
-                <Select defaultValue="manual"><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <Select value={rules.afterPause} disabled={!isAdmin || demo} onValueChange={(v) => setRules({ ...rules, afterPause: v as Rules["afterPause"] })}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="manual">Stay paused until a human turns it back on</SelectItem>
                     <SelectItem value="24h">Auto-resume after 24 hours of inactivity</SelectItem>
@@ -148,7 +179,7 @@ export default function SettingsPage() {
                 </Select>
               </div>
             </CardContent>
-            <CardFooter><Button onClick={() => toast("Bot-kill rules saved")}>Save automation rules</Button></CardFooter>
+            {isAdmin && !demo && <CardFooter><Button onClick={saveRules} disabled={savingRules}>Save automation rules</Button></CardFooter>}
           </Card>
 
           {isOwner && !demo && <Card className="border-red-500/40">

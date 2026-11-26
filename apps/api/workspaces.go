@@ -25,6 +25,7 @@ type Workspace struct {
 	Kind     string `json:"kind"`
 	Timezone string `json:"timezone"`
 	Role     string `json:"role"`
+	OnShift  bool   `json:"onShift"`
 }
 
 type Member struct {
@@ -155,5 +156,7 @@ func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_chatter_shifts WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL)`,
+		m.WorkspaceID, currentUser(r).ID).Scan(&ws.OnShift)
 	writeJSON(w, 200, ws)
 }

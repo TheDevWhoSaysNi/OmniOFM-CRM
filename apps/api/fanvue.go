@@ -1,0 +1,601 @@
+package main
+
+// Fanvue API client + OAuth (PKCE) + roster/chat sync. Mirrors OmniOFM-Chatbot packages/core/src/fanvue.ts.
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+)
+
+const (
+	fanvueAPI        = "https://api.fanvue.com"
+	fanvueAuthURL    = "https://auth.fanvue.com/oauth2/auth"
+	fanvueTokenURL   = "https://auth.fanvue.com/oauth2/token"
+	fanvueAPIVersion = "2025-06-26"
+	scopesCreator    = "openid offline_access offline read:self read:chat write:chat read:fan"
+	scopesAgency     = "openid offline_access offline read:self read:agency read:creator read:insights read:chat write:chat read:fan"
+)
+
+var httpClient = &http.Client{Timeout: 30 * time.Second}
+
+type fanvueCreds struct {
+	AccessToken  string    `json:"accessToken"`
+	RefreshToken string    `json:"refreshToken"`
+	ExpiresAt    time.Time `json:"expiresAt"`
+}
+
+type obj = map[string]any
+
+func str(m obj, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok && v != nil {
+			switch x := v.(type) {
+			case string:
+				if x != "" {
+					return x
+				}
+			case float64:
+				return strconv.FormatFloat(x, 'f', -1, 64)
+			}
+		}
+	}
+	return ""
+}
+
+func sub(m obj, keys ...string) obj {
+	for _, k := range keys {
+		if v, ok := m[k].(map[string]any); ok {
+			return v
+		}
+	}
+	return obj{}
+}
+
+func num(m obj, keys ...string) float64 {
+	for _, k := range keys {
+		if v, ok := m[k].(float64); ok {
+			return v
+		}
+	}
+	return 0
+}
+
+func fanvueTime(m obj) time.Time {
+	t, err := time.Parse(time.RFC3339, str(m, "sentAt", "sent_at", "createdAt", "created_at"))
+	if err != nil {
+		return time.Now()
+	}
+	return t
+}
+
+// fanvueDo calls the Fanvue API with retries on 429/5xx.
+func fanvueDo(ctx context.Context, token, method, path string, query url.Values, body any) (obj, error) {
+	u := fanvueAPI + path
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	for attempt := 0; ; attempt++ {
+		var rd io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rd = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequestWithContext(ctx, method, u, rd)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("X-Fanvue-API-Version", fanvueAPIVersion)
+		req.Header.Set("Accept", "application/json")
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		res, err := httpClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		data, _ := io.ReadAll(io.LimitReader(res.Body, 10<<20))
+		res.Body.Close()
+		if (res.StatusCode == 429 || res.StatusCode >= 502) && attempt < 4 {
+			wait := time.Duration(1<<attempt) * time.Second
+			if ra, _ := strconv.Atoi(res.Header.Get("Retry-After")); ra > 0 {
+				wait = time.Duration(ra) * time.Second
+			}
+			select {
+			case <-time.After(wait):
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		if res.StatusCode >= 300 {
+			return nil, fmt.Errorf("fanvue %s %d: %.200s", path, res.StatusCode, data)
+		}
+		out := obj{}
+		json.Unmarshal(data, &out)
+		if d, ok := out["data"].(map[string]any); ok && out["uuid"] == nil {
+			return d, nil
+		}
+		return out, nil
+	}
+}
+
+func list(m obj) []obj {
+	arr, _ := m["data"].([]any)
+	out := make([]obj, 0, len(arr))
+	for _, x := range arr {
+		if o, ok := x.(map[string]any); ok {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+func hasMore(m obj) bool { b, _ := sub(m, "pagination")["hasMore"].(bool); return b }
+
+// ---- OAuth ----
+
+func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// GET /w/{ws}/connections/fanvue/start → {url}. Admin+.
+func (s *Server) fanvueStart(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	if s.cfg.FanvueClientID == "" {
+		fail(w, 503, "Fanvue is not configured on this server")
+		return
+	}
+	var kind string
+	s.db.QueryRow(r.Context(), `SELECT kind FROM crm_workspaces WHERE id=$1`, m.WorkspaceID).Scan(&kind)
+	state, verifier := newToken(), newToken()
+	challenge := sha256.Sum256([]byte(verifier))
+	s.db.Exec(r.Context(), `DELETE FROM crm_oauth_states WHERE expires_at < now()`)
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO crm_oauth_states(state,workspace_id,user_id,provider,verifier,expires_at)
+		VALUES ($1,$2,$3,'fanvue',$4,$5)`, state, m.WorkspaceID, u.ID, verifier, time.Now().Add(15*time.Minute)); err != nil {
+		serverError(w, r, err)
+		return
+	}
+	scopes := scopesCreator
+	if kind == "agency" {
+		scopes = scopesAgency
+	}
+	q := url.Values{"client_id": {s.cfg.FanvueClientID}, "redirect_uri": {s.cfg.FanvueRedirect}, "response_type": {"code"},
+		"scope": {scopes}, "state": {state}, "code_challenge": {b64url(challenge[:])}, "code_challenge_method": {"S256"}, "prompt": {"login"}}
+	writeJSON(w, 200, map[string]string{"url": fanvueAuthURL + "?" + q.Encode()})
+}
+
+func (s *Server) fanvueToken(ctx context.Context, form url.Values) (*fanvueCreds, error) {
+	req, _ := http.NewRequestWithContext(ctx, "POST", fanvueTokenURL, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(s.cfg.FanvueClientID, s.cfg.FanvueSecret)
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer res.Body.Close()
+	var body struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		ExpiresIn    int    `json:"expires_in"`
+		Error        string `json:"error"`
+	}
+	json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&body)
+	if res.StatusCode >= 300 || body.AccessToken == "" {
+		return nil, fmt.Errorf("token exchange failed (%d %s)", res.StatusCode, body.Error)
+	}
+	return &fanvueCreds{AccessToken: body.AccessToken, RefreshToken: body.RefreshToken,
+		ExpiresAt: time.Now().Add(time.Duration(body.ExpiresIn) * time.Second)}, nil
+}
+
+// GET /oauth/fanvue/callback — public; the single-use state binds it to a workspace + user.
+func (s *Server) fanvueCallback(w http.ResponseWriter, r *http.Request) {
+	var wsID, userID, verifier, slug string
+	err := s.db.QueryRow(r.Context(), `DELETE FROM crm_oauth_states o USING crm_workspaces w
+		WHERE o.state=$1 AND o.provider='fanvue' AND o.expires_at > now() AND w.id=o.workspace_id
+		RETURNING o.workspace_id, o.user_id, o.verifier, w.slug`, r.URL.Query().Get("state")).Scan(&wsID, &userID, &verifier, &slug)
+	if err != nil {
+		http.Redirect(w, r, s.cfg.WebOrigin+"/crm/new?error=oauth_expired", http.StatusFound)
+		return
+	}
+	back := s.cfg.WebOrigin + "/crm/" + slug + "/connections"
+	if r.URL.Query().Get("error") != "" || r.URL.Query().Get("code") == "" {
+		http.Redirect(w, r, back+"?error=fanvue_denied", http.StatusFound)
+		return
+	}
+	creds, err := s.fanvueToken(r.Context(), url.Values{"grant_type": {"authorization_code"}, "code": {r.URL.Query().Get("code")},
+		"redirect_uri": {s.cfg.FanvueRedirect}, "code_verifier": {verifier}})
+	if err != nil {
+		log.Printf("fanvue callback: %v", err)
+		http.Redirect(w, r, back+"?error=fanvue_token", http.StatusFound)
+		return
+	}
+	me, err := fanvueDo(r.Context(), creds.AccessToken, "GET", "/users/me", nil, nil)
+	if err != nil || str(me, "uuid") == "" {
+		log.Printf("fanvue /users/me: %v", err)
+		http.Redirect(w, r, back+"?error=fanvue_profile", http.StatusFound)
+		return
+	}
+	var kind string
+	s.db.QueryRow(r.Context(), `SELECT kind FROM crm_workspaces WHERE id=$1`, wsID).Scan(&kind)
+	enc, _ := s.seal.Seal(creds)
+	var connID string
+	err = s.db.QueryRow(r.Context(), `
+		INSERT INTO crm_service_connections(workspace_id,provider,auth_method,mode,label,external_id,credentials_enc,status,last_error)
+		VALUES ($1,'fanvue','oauth',$2,$3,$4,$5,'connected','')
+		ON CONFLICT (workspace_id,provider,external_id) DO UPDATE SET credentials_enc=$5, label=$3, mode=$2, status='connected', last_error=''
+		RETURNING id`, wsID, kind, firstNonEmpty(str(me, "displayName"), str(me, "handle")), str(me, "uuid"), enc).Scan(&connID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	s.audit(r, &wsID, &userID, "connection.fanvue", map[string]any{"mode": kind})
+	go s.syncConnection(context.Background(), connID)
+	http.Redirect(w, r, back+"?connected=fanvue", http.StatusFound)
+}
+
+func firstNonEmpty(v ...string) string {
+	for _, x := range v {
+		if x != "" {
+			return x
+		}
+	}
+	return ""
+}
+
+// fanvueAccess returns a valid access token for a connection, refreshing if needed.
+func (s *Server) fanvueAccess(ctx context.Context, connID string) (token, mode, wsID string, err error) {
+	var enc []byte
+	if err = s.db.QueryRow(ctx, `SELECT credentials_enc,mode,workspace_id FROM crm_service_connections WHERE id=$1 AND provider='fanvue'`, connID).
+		Scan(&enc, &mode, &wsID); err != nil {
+		return
+	}
+	var c fanvueCreds
+	if err = s.seal.Open(enc, &c); err != nil {
+		return
+	}
+	if time.Until(c.ExpiresAt) > 2*time.Minute {
+		return c.AccessToken, mode, wsID, nil
+	}
+	nc, err := s.fanvueToken(ctx, url.Values{"grant_type": {"refresh_token"}, "refresh_token": {c.RefreshToken}})
+	if err != nil {
+		s.db.Exec(ctx, `UPDATE crm_service_connections SET status='error', last_error='Reconnect Fanvue: session expired' WHERE id=$1`, connID)
+		return "", "", "", err
+	}
+	if nc.RefreshToken == "" {
+		nc.RefreshToken = c.RefreshToken
+	}
+	enc, _ = s.seal.Seal(nc)
+	s.db.Exec(ctx, `UPDATE crm_service_connections SET credentials_enc=$1 WHERE id=$2`, enc, connID)
+	return nc.AccessToken, mode, wsID, nil
+}
+
+// ---- Sync ----
+
+// syncLoop syncs every Fanvue connection every 2 minutes (new creators are added automatically).
+func (s *Server) syncLoop(ctx context.Context) {
+	t := time.NewTicker(2 * time.Minute)
+	defer t.Stop()
+	for {
+		rows, err := s.db.Query(ctx, `SELECT id FROM crm_service_connections WHERE provider='fanvue' AND status<>'disabled'`)
+		if err == nil {
+			var ids []string
+			for rows.Next() {
+				var id string
+				rows.Scan(&id)
+				ids = append(ids, id)
+			}
+			rows.Close()
+			for _, id := range ids {
+				s.syncConnection(ctx, id)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *Server) syncConnection(ctx context.Context, connID string) {
+	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	defer cancel()
+	err := s.syncFanvue(ctx, connID)
+	if err != nil {
+		log.Printf("sync %s: %v", connID, err)
+		s.db.Exec(ctx, `UPDATE crm_service_connections SET status='error', last_error=$2 WHERE id=$1`, connID, truncate(err.Error(), 200))
+		return
+	}
+	s.db.Exec(ctx, `UPDATE crm_service_connections SET status='connected', last_error='', last_synced_at=now() WHERE id=$1`, connID)
+}
+
+func truncate(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func (s *Server) syncFanvue(ctx context.Context, connID string) error {
+	token, mode, wsID, err := s.fanvueAccess(ctx, connID)
+	if err != nil {
+		return err
+	}
+	// 1. Roster. With auto-sync off, only creators already in the CRM are refreshed.
+	autoAdd := s.settings(ctx, wsID).AutoSyncCreators
+	if mode == "agency" {
+		seen := []string{}
+		complete := false
+		for page := 1; page <= 40; page++ {
+			body, err := fanvueDo(ctx, token, "GET", "/creators", url.Values{"page": {strconv.Itoa(page)}, "size": {"50"}}, nil)
+			if err != nil {
+				return err
+			}
+			for _, c := range list(body) {
+				if id := str(c, "uuid"); id != "" {
+					seen = append(seen, id)
+					s.upsertCreator(ctx, wsID, connID, c, autoAdd)
+				}
+			}
+			if !hasMore(body) {
+				complete = true
+				break
+			}
+		}
+		if complete {
+			s.db.Exec(ctx, `UPDATE crm_creators SET active = (external_id = ANY($2)) WHERE connection_id=$1`, connID, seen)
+		}
+	} else {
+		me, err := fanvueDo(ctx, token, "GET", "/users/me", nil, nil)
+		if err != nil {
+			return err
+		}
+		s.upsertCreator(ctx, wsID, connID, me, true)
+	}
+
+	// 2. Recent chats.
+	var since *time.Time
+	s.db.QueryRow(ctx, `SELECT last_synced_at FROM crm_service_connections WHERE id=$1`, connID).Scan(&since)
+	for page := 1; page <= 5; page++ {
+		q := url.Values{"page": {strconv.Itoa(page)}, "size": {"50"}}
+		path := "/chats"
+		if mode == "agency" {
+			path = "/agencies/chats"
+			q.Set("sortBy", "most_unanswered_chats")
+			q.Set("sortDirection", "desc")
+			if since != nil {
+				q.Set("updatedAfter", since.Add(-5*time.Minute).UTC().Format(time.RFC3339))
+			}
+		}
+		body, err := fanvueDo(ctx, token, "GET", path, q, nil)
+		if err != nil {
+			return err
+		}
+		for _, chat := range list(body) {
+			creatorExt := firstNonEmpty(str(chat, "creatorUuid"), str(sub(chat, "creator"), "uuid"))
+			var creatorID string
+			if creatorExt == "" {
+				s.db.QueryRow(ctx, `SELECT id FROM crm_creators WHERE connection_id=$1 LIMIT 1`, connID).Scan(&creatorID)
+			} else {
+				s.db.QueryRow(ctx, `SELECT id FROM crm_creators WHERE workspace_id=$1 AND external_id=$2`, wsID, creatorExt).Scan(&creatorID)
+			}
+			if creatorID != "" {
+				s.upsertChat(ctx, wsID, creatorID, chat)
+			}
+		}
+		if !hasMore(body) {
+			break
+		}
+	}
+	return nil
+}
+
+func (s *Server) upsertCreator(ctx context.Context, wsID, connID string, c obj, allowNew bool) {
+	avatar := firstNonEmpty(str(c, "avatarUrl", "avatar_url"), str(sub(c, "avatar"), "url"))
+	if !allowNew {
+		s.db.Exec(ctx, `UPDATE crm_creators SET handle=$3, display_name=$4, avatar_url=$5, active=true WHERE workspace_id=$1 AND external_id=$2`,
+			wsID, str(c, "uuid"), str(c, "handle"), firstNonEmpty(str(c, "displayName", "display_name"), str(c, "handle")), avatar)
+		return
+	}
+	s.db.Exec(ctx, `INSERT INTO crm_creators(workspace_id,connection_id,external_id,handle,display_name,avatar_url)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (workspace_id,platform,external_id) DO UPDATE SET handle=$4, display_name=$5, avatar_url=$6, connection_id=$2, active=true`,
+		wsID, connID, str(c, "uuid"), str(c, "handle"), firstNonEmpty(str(c, "displayName", "display_name"), str(c, "handle")), avatar)
+}
+
+func (s *Server) upsertChat(ctx context.Context, wsID, creatorID string, chat obj) {
+	fan := sub(chat, "user", "fan")
+	if str(fan, "uuid") == "" {
+		return
+	}
+	last := sub(chat, "lastMessage")
+	sender := "creator"
+	if str(last, "senderRole") == "FAN" {
+		sender = "fan"
+	}
+	needsHuman := sender == "fan"
+	var convID string
+	err := s.db.QueryRow(ctx, `INSERT INTO crm_conversations(workspace_id,creator_id,fan_external_id,fan_handle,fan_name,fan_avatar_url,
+			last_message_text,last_message_at,last_sender,unread,needs_human)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (creator_id,fan_external_id) DO UPDATE SET fan_handle=$4, fan_name=$5, fan_avatar_url=$6,
+			last_message_text=$7, last_message_at=$8, last_sender=$9, unread=$10, needs_human=$11
+		WHERE crm_conversations.last_message_at IS DISTINCT FROM $8
+		RETURNING id`,
+		wsID, creatorID, str(fan, "uuid"), str(fan, "handle"), firstNonEmpty(str(fan, "displayName", "display_name"), str(fan, "handle")),
+		firstNonEmpty(str(fan, "avatarUrl", "avatar_url"), str(sub(fan, "avatar"), "url")),
+		truncate(firstNonEmpty(str(last, "text"), "[media]"), 500), fanvueTime(last), sender,
+		int(num(chat, "unreadMessagesCount", "unreadCount", "unread")), needsHuman).Scan(&convID)
+	if err == nil {
+		s.hub.publish(wsID, event{Type: "conversation", ID: convID})
+	}
+}
+
+// fetchMessages pulls the latest messages for a conversation from Fanvue and stores new ones.
+func (s *Server) fetchMessages(ctx context.Context, convID string) error {
+	var connID, creatorExt, fanExt, wsID string
+	if err := s.db.QueryRow(ctx, `SELECT c.connection_id,c.external_id,v.fan_external_id,v.workspace_id FROM crm_conversations v
+		JOIN crm_creators c ON c.id=v.creator_id WHERE v.id=$1`, convID).Scan(&connID, &creatorExt, &fanExt, &wsID); err != nil {
+		return err
+	}
+	token, mode, _, err := s.fanvueAccess(ctx, connID)
+	if err != nil {
+		return err
+	}
+	path := "/chats/" + url.PathEscape(fanExt) + "/messages"
+	if mode == "agency" {
+		path = "/creators/" + url.PathEscape(creatorExt) + "/chats/" + url.PathEscape(fanExt) + "/messages"
+	}
+	body, err := fanvueDo(ctx, token, "GET", path, url.Values{"page": {"1"}, "size": {"50"}, "markAsRead": {"false"}}, nil)
+	if err != nil {
+		return err
+	}
+	for _, m := range list(body) {
+		sender := "creator"
+		if str(m, "senderRole") == "FAN" || str(sub(m, "sender"), "uuid") == fanExt || str(m, "senderUuid") == fanExt {
+			sender = "fan"
+		} else if b, _ := m["isAutomated"].(bool); b || strings.HasPrefix(str(m, "messageType", "message_type", "type"), "AUTOMATED") {
+			sender = "bot"
+		}
+		tip := int64(num(sub(m, "tip"), "price", "amount"))
+		s.db.Exec(ctx, `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents,created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (conversation_id,external_id) DO NOTHING`,
+			wsID, convID, str(m, "uuid"), sender, firstNonEmpty(str(m, "text"), "[media]"), tip, fanvueTime(m))
+	}
+	return nil
+}
+
+// sendFanvue sends a text message as the creator.
+func (s *Server) sendFanvue(ctx context.Context, convID, text string) (string, error) {
+	var connID, creatorExt, fanExt string
+	if err := s.db.QueryRow(ctx, `SELECT c.connection_id,c.external_id,v.fan_external_id FROM crm_conversations v
+		JOIN crm_creators c ON c.id=v.creator_id WHERE v.id=$1`, convID).Scan(&connID, &creatorExt, &fanExt); err != nil {
+		return "", err
+	}
+	token, mode, _, err := s.fanvueAccess(ctx, connID)
+	if err != nil {
+		return "", err
+	}
+	path := "/chats/" + url.PathEscape(fanExt) + "/message"
+	if mode == "agency" {
+		path = "/creators/" + url.PathEscape(creatorExt) + "/chats/" + url.PathEscape(fanExt) + "/message"
+	}
+	res, err := fanvueDo(ctx, token, "POST", path, nil, map[string]string{"text": text})
+	if err != nil {
+		return "", err
+	}
+	return firstNonEmpty(str(res, "uuid", "messageUuid"), newToken()), nil
+}
+
+// POST /webhooks/fanvue — X-Fanvue-Signature: t=<unix>,v0=<hex hmac of "t.body">.
+func (s *Server) fanvueWebhook(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		fail(w, 400, "bad body")
+		return
+	}
+	var ev obj
+	json.Unmarshal(raw, &ev)
+	if str(ev, "type") == "fanvue.webhook.verification" {
+		w.WriteHeader(200)
+		return
+	}
+	if s.cfg.FanvueWebhookSecret == "" || !verifyFanvueSig(raw, r.Header.Get("X-Fanvue-Signature"), s.cfg.FanvueWebhookSecret) {
+		fail(w, 401, "bad signature")
+		return
+	}
+	typ := str(ev, "type")
+	if typ != "creator.message.received" && typ != "creator.message.sent" {
+		w.WriteHeader(200)
+		return
+	}
+	if tag, _ := s.db.Exec(r.Context(), `INSERT INTO crm_webhook_events(event_id) VALUES ($1) ON CONFLICT DO NOTHING`, "fanvue:"+str(ev, "id")); tag.RowsAffected() == 0 {
+		w.WriteHeader(200)
+		return
+	}
+	d := sub(ev, "data")
+	creatorExt, fan := str(sub(d, "creator"), "uuid"), sub(d, "fan")
+	rows, _ := s.db.Query(r.Context(), `SELECT id,workspace_id FROM crm_creators WHERE external_id=$1 AND active`, creatorExt)
+	type cr struct{ id, ws string }
+	var crs []cr
+	for rows.Next() {
+		var c cr
+		rows.Scan(&c.id, &c.ws)
+		crs = append(crs, c)
+	}
+	rows.Close()
+	sender := "creator"
+	if typ == "creator.message.received" {
+		sender = "fan"
+	} else if b, _ := d["is_automated"].(bool); b || strings.HasPrefix(str(d, "message_type"), "AUTOMATED_") {
+		sender = "bot"
+	}
+	text := firstNonEmpty(str(d, "text"), "[media]")
+	for _, c := range crs {
+		chat := obj{"user": obj{"uuid": str(fan, "uuid"), "handle": str(fan, "handle"), "displayName": str(fan, "display_name")},
+			"lastMessage": obj{"text": text, "senderRole": map[bool]string{true: "FAN", false: "CREATOR"}[sender == "fan"], "createdAt": str(d, "created_at")}}
+		s.upsertChat(r.Context(), c.ws, c.id, chat)
+		var convID string
+		s.db.QueryRow(r.Context(), `SELECT id FROM crm_conversations WHERE creator_id=$1 AND fan_external_id=$2`, c.id, str(fan, "uuid")).Scan(&convID)
+		if convID == "" {
+			continue
+		}
+		tip := int64(num(sub(d, "tip"), "price"))
+		s.db.Exec(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents,created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, c.ws, convID, str(d, "uuid"), sender, text, tip, fanvueTime(d))
+		if tip > 0 {
+			s.db.Exec(r.Context(), `UPDATE crm_conversations SET total_spend_cents=total_spend_cents+$2 WHERE id=$1`, convID, tip)
+		}
+		if sender == "fan" {
+			s.applyKillRules(r.Context(), c.ws, convID)
+		}
+		s.hub.publish(c.ws, event{Type: "message", ID: convID})
+	}
+	w.WriteHeader(200)
+}
+
+func verifyFanvueSig(raw []byte, header, secret string) bool {
+	var ts string
+	var macs []string
+	for _, f := range strings.Split(header, ",") {
+		k, v, _ := strings.Cut(strings.TrimSpace(f), "=")
+		if k == "t" {
+			ts = v
+		} else if k == "v0" {
+			macs = append(macs, v)
+		}
+	}
+	sec, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || len(macs) == 0 || absDur(time.Since(time.Unix(sec, 0))) > 5*time.Minute {
+		return false
+	}
+	want := fmt.Sprintf("%x", hmacSHA256([]byte(secret), []byte(ts+"."+string(raw))))
+	for _, m := range macs {
+		if constantEqual(m, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func absDur(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
+var errNotFound = errors.New("not found")
+
+// chiParam is a tiny helper for readability.
+func chiParam(r *http.Request, k string) string { return chi.URLParam(r, k) }
