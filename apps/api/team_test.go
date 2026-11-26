@@ -42,6 +42,7 @@ func setup(t *testing.T) *tc {
 	}
 	seal, _ := newSealer("test-key-0123456789abcdef")
 	s := &Server{cfg: Config{WebOrigin: origin}, db: db, seal: seal, hub: newHub()}
+	s.initCaches()
 	c := &tc{t: t, s: s, h: s.routes(), run: fmt.Sprintf("test-%x", time.Now().UnixNano())}
 	t.Cleanup(func() {
 		db.Exec(ctx, `DELETE FROM crm_workspaces WHERE slug LIKE $1`, c.run+"%")

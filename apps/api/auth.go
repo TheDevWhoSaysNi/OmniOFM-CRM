@@ -149,6 +149,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 // POST /api/crm/auth/logout
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
+		s.sessions.del(string(hashToken(c.Value)))
 		s.db.Exec(r.Context(), `DELETE FROM crm_sessions WHERE token_hash=$1`, hashToken(c.Value))
 	}
 	s.setCookie(w, "", -1)
@@ -160,6 +161,11 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		c, err := r.Cookie(sessionCookie)
 		if err != nil || c.Value == "" {
 			fail(w, 401, "not signed in")
+			return
+		}
+		key := string(hashToken(c.Value))
+		if u, ok := s.sessions.get(key); ok {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, &u)))
 			return
 		}
 		var u User
@@ -175,6 +181,7 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 			serverError(w, r, err)
 			return
 		}
+		s.sessions.set(key, u)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), userKey, &u)))
 	})
 }

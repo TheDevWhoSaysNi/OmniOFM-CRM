@@ -86,6 +86,10 @@ type Server struct {
 	seal *Sealer
 	hub  *Hub
 	r2   *R2
+
+	sessions  *ttlCache[User]       // session token hash -> user
+	members   *ttlCache[Member]     // user id + ws slug -> membership
+	settingsC *ttlCache[WsSettings] // workspace id -> settings
 }
 
 func main() {
@@ -111,6 +115,7 @@ func main() {
 	}
 
 	s := &Server{cfg: cfg, db: db, auth: fb, seal: seal, hub: newHub(), r2: newR2(cfg)}
+	s.initCaches()
 	go s.syncLoop(ctx)
 	go s.resumeLoop(ctx)
 
@@ -234,4 +239,10 @@ func (s *Server) routes() http.Handler {
 		})
 	})
 	return r
+}
+
+func (s *Server) initCaches() {
+	s.sessions = newCache[User](time.Minute)
+	s.members = newCache[Member](time.Minute)
+	s.settingsC = newCache[WsSettings](time.Minute)
 }

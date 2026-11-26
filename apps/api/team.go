@@ -162,6 +162,7 @@ func (s *Server) memberRole(r *http.Request, wsID, userID string) (string, error
 
 // PATCH /w/{ws}/members/{userId} {role} — actor must outrank both the current and the new role.
 func (s *Server) updateMember(w http.ResponseWriter, r *http.Request) {
+	defer s.members.clear()
 	m, u := currentMember(r), currentUser(r)
 	target := chi.URLParam(r, "userId")
 	var in struct {
@@ -190,6 +191,7 @@ func (s *Server) updateMember(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /w/{ws}/members/{userId} — remove someone you outrank, or leave (non-owner).
 func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
+	defer s.members.clear()
 	m, u := currentMember(r), currentUser(r)
 	target := chi.URLParam(r, "userId")
 	cur, err := s.memberRole(r, m.WorkspaceID, target)
@@ -239,6 +241,7 @@ func (s *Server) updateWorkspace(w http.ResponseWriter, r *http.Request) {
 
 // POST /w/{ws}/transfer {userId} — owner only; target must already be admin. Old owner becomes admin.
 func (s *Server) transferOwnership(w http.ResponseWriter, r *http.Request) {
+	defer s.members.clear()
 	m, u := currentMember(r), currentUser(r)
 	var in struct {
 		UserID string `json:"userId"`
@@ -271,6 +274,7 @@ func (s *Server) transferOwnership(w http.ResponseWriter, r *http.Request) {
 
 // DELETE /w/{ws} {confirm: slug} — owner only.
 func (s *Server) deleteWorkspace(w http.ResponseWriter, r *http.Request) {
+	defer s.members.clear()
 	m, u := currentMember(r), currentUser(r)
 	var in struct {
 		Confirm string `json:"confirm"`
@@ -330,6 +334,7 @@ func (s *Server) getInvite(w http.ResponseWriter, r *http.Request) {
 
 // POST /invites/{token}/accept — signed-in user whose verified email matches.
 func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
+	defer s.members.clear()
 	u := currentUser(r)
 	p, err := s.loadInvite(r)
 	if err != nil || p.Status != "pending" {

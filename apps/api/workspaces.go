@@ -115,6 +115,11 @@ func (s *Server) createWorkspace(w http.ResponseWriter, r *http.Request) {
 func (s *Server) requireMember(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		u := currentUser(r)
+		key := u.ID + "|" + chi.URLParam(r, "ws")
+		if m, ok := s.members.get(key); ok {
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), memberKey, &m)))
+			return
+		}
 		var m Member
 		err := s.db.QueryRow(r.Context(), `
 			SELECT w.id,m.role FROM crm_workspaces w JOIN crm_workspace_members m ON m.workspace_id=w.id
@@ -127,6 +132,7 @@ func (s *Server) requireMember(next http.Handler) http.Handler {
 			serverError(w, r, err)
 			return
 		}
+		s.members.set(key, m)
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), memberKey, &m)))
 	})
 }

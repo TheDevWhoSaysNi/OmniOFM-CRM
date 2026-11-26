@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -261,29 +262,6 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		FanMsgs  int    `json:"fanMsgs"`
 		Replies  int    `json:"replies"`
 	}
-	rows, _ := s.db.Query(ctx, `SELECT to_char(d,'Mon DD'),
-		coalesce(sum(m.tip_cents),0), count(*) FILTER (WHERE m.sender='fan'), count(*) FILTER (WHERE m.sender IN ('chatter','creator','bot'))
-		FROM generate_series($2::date, now()::date, '1 day') d
-		LEFT JOIN crm_messages m ON m.workspace_id=$1 AND m.created_at::date = d
-		GROUP BY d ORDER BY d`, ws, since)
-	series, _ := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Day, error) {
-		var x Day
-		return x, row.Scan(&x.Day, &x.TipCents, &x.FanMsgs, &x.Replies)
-	})
-
-	var kpi struct {
-		TipCents      int64 `json:"tipCents"`
-		Conversations int   `json:"conversations"`
-		NeedsHuman    int   `json:"needsHuman"`
-		Unread        int   `json:"unread"`
-		Creators      int   `json:"creators"`
-		FanSpendCents int64 `json:"fanSpendCents"`
-	}
-	s.db.QueryRow(ctx, `SELECT coalesce(sum(tip_cents),0) FROM crm_messages WHERE workspace_id=$1 AND created_at >= $2`, ws, since).Scan(&kpi.TipCents)
-	s.db.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE needs_human OR automation_paused), coalesce(sum(unread),0), coalesce(sum(total_spend_cents),0)
-		FROM crm_conversations WHERE workspace_id=$1`, ws).Scan(&kpi.Conversations, &kpi.NeedsHuman, &kpi.Unread, &kpi.FanSpendCents)
-	s.db.QueryRow(ctx, `SELECT count(*) FROM crm_creators WHERE workspace_id=$1 AND active`, ws).Scan(&kpi.Creators)
-
 	type Chatter struct {
 		UserID      string  `json:"userId"`
 		Name        string  `json:"name"`
@@ -292,7 +270,55 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		Hours       float64 `json:"hours"`
 		OnShift     bool    `json:"onShift"`
 	}
-	rows, _ = s.db.Query(ctx, `
+	type CreatorStat struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		Conversations int    `json:"conversations"`
+		TipCents      int64  `json:"tipCents"`
+	}
+	var kpi struct {
+		TipCents      int64 `json:"tipCents"`
+		Conversations int   `json:"conversations"`
+		NeedsHuman    int   `json:"needsHuman"`
+		Unread        int   `json:"unread"`
+		Creators      int   `json:"creators"`
+		FanSpendCents int64 `json:"fanSpendCents"`
+	}
+	var (
+		wg       sync.WaitGroup
+		series   []Day
+		chatters []Chatter
+		creators []CreatorStat
+		cErr     error
+	)
+	wg.Add(4)
+	// The DB is remote, so run the independent queries in parallel.
+	go func() {
+		defer wg.Done()
+		rows, _ := s.db.Query(ctx, `SELECT to_char(d,'Mon DD'),
+		coalesce(sum(m.tip_cents),0), count(*) FILTER (WHERE m.sender='fan'), count(*) FILTER (WHERE m.sender IN ('chatter','creator','bot'))
+		FROM generate_series($2::date, now()::date, '1 day') d
+		LEFT JOIN crm_messages m ON m.workspace_id=$1 AND m.created_at::date = d
+		GROUP BY d ORDER BY d`, ws, since)
+		series, _ = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Day, error) {
+			var x Day
+			return x, row.Scan(&x.Day, &x.TipCents, &x.FanMsgs, &x.Replies)
+		})
+	}()
+
+	go func() {
+		defer wg.Done()
+		s.db.QueryRow(ctx, `SELECT
+			(SELECT coalesce(sum(tip_cents),0) FROM crm_messages WHERE workspace_id=$1 AND created_at >= $2),
+			count(*), count(*) FILTER (WHERE needs_human OR automation_paused), coalesce(sum(unread),0), coalesce(sum(total_spend_cents),0),
+			(SELECT count(*) FROM crm_creators WHERE workspace_id=$1 AND active)
+			FROM crm_conversations WHERE workspace_id=$1`, ws, since).
+			Scan(&kpi.TipCents, &kpi.Conversations, &kpi.NeedsHuman, &kpi.Unread, &kpi.FanSpendCents, &kpi.Creators)
+	}()
+
+	go func() {
+		defer wg.Done()
+		rows, _ := s.db.Query(ctx, `
 		SELECT u.id, coalesce(nullif(u.name,''),u.email),
 		  (SELECT count(*) FROM crm_messages x WHERE x.workspace_id=$1 AND x.sent_by=u.id AND x.created_at >= $2),
 		  coalesce((SELECT avg(extract(epoch FROM x.created_at - f.created_at)) FROM crm_messages x
@@ -302,28 +328,27 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		    WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.started_at >= $2), 0),
 		  EXISTS(SELECT 1 FROM crm_chatter_shifts sh WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.ended_at IS NULL)
 		FROM crm_workspace_members mb JOIN crm_users u ON u.id=mb.user_id WHERE mb.workspace_id=$1 ORDER BY 3 DESC`, ws, since)
-	chatters, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chatter, error) {
-		var x Chatter
-		return x, row.Scan(&x.UserID, &x.Name, &x.Messages, &x.AvgReplySec, &x.Hours, &x.OnShift)
-	})
-	if err != nil {
-		serverError(w, r, err)
-		return
-	}
+		chatters, cErr = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chatter, error) {
+			var x Chatter
+			return x, row.Scan(&x.UserID, &x.Name, &x.Messages, &x.AvgReplySec, &x.Hours, &x.OnShift)
+		})
+	}()
 
-	type CreatorStat struct {
-		ID            string `json:"id"`
-		Name          string `json:"name"`
-		Conversations int    `json:"conversations"`
-		TipCents      int64  `json:"tipCents"`
-	}
-	rows, _ = s.db.Query(ctx, `SELECT c.id,c.display_name,(SELECT count(*) FROM crm_conversations v WHERE v.creator_id=c.id),
+	go func() {
+		defer wg.Done()
+		rows, _ := s.db.Query(ctx, `SELECT c.id,c.display_name,(SELECT count(*) FROM crm_conversations v WHERE v.creator_id=c.id),
 		coalesce((SELECT sum(m.tip_cents) FROM crm_messages m JOIN crm_conversations v ON v.id=m.conversation_id WHERE v.creator_id=c.id AND m.created_at >= $2),0)
 		FROM crm_creators c WHERE c.workspace_id=$1 AND c.active ORDER BY 4 DESC`, ws, since)
-	creators, _ := pgx.CollectRows(rows, func(row pgx.CollectableRow) (CreatorStat, error) {
-		var x CreatorStat
-		return x, row.Scan(&x.ID, &x.Name, &x.Conversations, &x.TipCents)
-	})
+		creators, _ = pgx.CollectRows(rows, func(row pgx.CollectableRow) (CreatorStat, error) {
+			var x CreatorStat
+			return x, row.Scan(&x.ID, &x.Name, &x.Conversations, &x.TipCents)
+		})
+	}()
+	wg.Wait()
+	if cErr != nil {
+		serverError(w, r, cErr)
+		return
+	}
 	writeJSON(w, 200, map[string]any{"kpi": kpi, "series": series, "chatters": chatters, "creators": creators})
 }
 

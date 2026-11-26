@@ -56,10 +56,14 @@ func defaultSettings() WsSettings {
 }
 
 func (s *Server) settings(ctx context.Context, wsID string) WsSettings {
+	if st, ok := s.settingsC.get(wsID); ok {
+		return st
+	}
 	st := defaultSettings()
 	var raw []byte
 	s.db.QueryRow(ctx, `SELECT settings FROM crm_workspaces WHERE id=$1`, wsID).Scan(&raw)
 	json.Unmarshal(raw, &st)
+	s.settingsC.set(wsID, st)
 	return st
 }
 
@@ -77,6 +81,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	before := s.settings(r.Context(), m.WorkspaceID)
+	s.settingsC.del(m.WorkspaceID)
 	if _, err := s.db.Exec(r.Context(), `UPDATE crm_workspaces SET settings=$1 WHERE id=$2`, in, m.WorkspaceID); err != nil {
 		serverError(w, r, err)
 		return
