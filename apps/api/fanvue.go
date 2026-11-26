@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -319,9 +320,10 @@ func (s *Server) syncLoop(ctx context.Context) {
 }
 
 func (s *Server) syncConnection(ctx context.Context, connID string) {
-	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+	sctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	err := s.syncFanvue(ctx, connID)
+	err := s.syncFanvue(sctx, connID)
+	ctx = context.Background()
 	if err != nil {
 		log.Printf("sync %s: %v", connID, err)
 		s.db.Exec(ctx, `UPDATE crm_service_connections SET status='error', last_error=$2 WHERE id=$1`, connID, truncate(err.Error(), 200))
@@ -377,6 +379,15 @@ func (s *Server) syncFanvue(ctx context.Context, connID string) error {
 	// 2. Recent chats.
 	var since *time.Time
 	s.db.QueryRow(ctx, `SELECT last_synced_at FROM crm_service_connections WHERE id=$1`, connID).Scan(&since)
+	creatorIDs, anyCreator := map[string]string{}, ""
+	if rows, err := s.db.Query(ctx, `SELECT external_id,id FROM crm_creators WHERE connection_id=$1 AND active`, connID); err == nil {
+		for rows.Next() {
+			var ext, id string
+			rows.Scan(&ext, &id)
+			creatorIDs[ext], anyCreator = id, id
+		}
+		rows.Close()
+	}
 	for page := 1; page <= 5; page++ {
 		q := url.Values{"page": {strconv.Itoa(page)}, "size": {"50"}}
 		path := "/chats"
@@ -392,16 +403,28 @@ func (s *Server) syncFanvue(ctx context.Context, connID string) error {
 		if err != nil {
 			return err
 		}
+		// Whole page in one DB round trip (the DB is remote).
+		batch := &pgx.Batch{}
 		for _, chat := range list(body) {
 			creatorExt := firstNonEmpty(str(chat, "creatorUuid"), str(sub(chat, "creator"), "uuid"))
-			var creatorID string
+			creatorID := creatorIDs[creatorExt]
 			if creatorExt == "" {
-				s.db.QueryRow(ctx, `SELECT id FROM crm_creators WHERE connection_id=$1 LIMIT 1`, connID).Scan(&creatorID)
-			} else {
-				s.db.QueryRow(ctx, `SELECT id FROM crm_creators WHERE workspace_id=$1 AND external_id=$2`, wsID, creatorExt).Scan(&creatorID)
+				creatorID = anyCreator
 			}
-			if creatorID != "" {
-				s.upsertChat(ctx, wsID, creatorID, chat)
+			if args := chatArgs(wsID, creatorID, chat); creatorID != "" && args != nil {
+				batch.Queue(upsertChatSQL, args...)
+			}
+		}
+		if batch.Len() > 0 {
+			br := s.db.SendBatch(ctx, batch)
+			for i := 0; i < batch.Len(); i++ {
+				var convID string
+				if br.QueryRow().Scan(&convID) == nil {
+					s.hub.publish(wsID, event{Type: "conversation", ID: convID})
+				}
+			}
+			if err := br.Close(); err != nil {
+				return err
 			}
 		}
 		if !hasMore(body) {
@@ -424,30 +447,38 @@ func (s *Server) upsertCreator(ctx context.Context, wsID, connID string, c obj, 
 		wsID, connID, str(c, "uuid"), str(c, "handle"), firstNonEmpty(str(c, "displayName", "display_name"), str(c, "handle")), avatar)
 }
 
-func (s *Server) upsertChat(ctx context.Context, wsID, creatorID string, chat obj) {
+const upsertChatSQL = `INSERT INTO crm_conversations(workspace_id,creator_id,fan_external_id,fan_handle,fan_name,fan_avatar_url,
+		last_message_text,last_message_at,last_sender,unread,needs_human)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+	ON CONFLICT (creator_id,fan_external_id) DO UPDATE SET fan_handle=$4, fan_name=$5, fan_avatar_url=$6,
+		last_message_text=$7, last_message_at=$8, last_sender=$9, unread=$10, needs_human=$11
+	WHERE crm_conversations.last_message_at IS DISTINCT FROM $8
+	RETURNING id`
+
+// chatArgs maps a Fanvue chat object to upsertChatSQL params (nil if it has no fan).
+func chatArgs(wsID, creatorID string, chat obj) []any {
 	fan := sub(chat, "user", "fan")
 	if str(fan, "uuid") == "" {
-		return
+		return nil
 	}
 	last := sub(chat, "lastMessage")
 	sender := "creator"
 	if str(last, "senderRole") == "FAN" {
 		sender = "fan"
 	}
-	needsHuman := sender == "fan"
-	var convID string
-	err := s.db.QueryRow(ctx, `INSERT INTO crm_conversations(workspace_id,creator_id,fan_external_id,fan_handle,fan_name,fan_avatar_url,
-			last_message_text,last_message_at,last_sender,unread,needs_human)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-		ON CONFLICT (creator_id,fan_external_id) DO UPDATE SET fan_handle=$4, fan_name=$5, fan_avatar_url=$6,
-			last_message_text=$7, last_message_at=$8, last_sender=$9, unread=$10, needs_human=$11
-		WHERE crm_conversations.last_message_at IS DISTINCT FROM $8
-		RETURNING id`,
-		wsID, creatorID, str(fan, "uuid"), str(fan, "handle"), firstNonEmpty(str(fan, "displayName", "display_name"), str(fan, "handle")),
+	return []any{wsID, creatorID, str(fan, "uuid"), str(fan, "handle"), firstNonEmpty(str(fan, "displayName", "display_name"), str(fan, "handle")),
 		firstNonEmpty(str(fan, "avatarUrl", "avatar_url"), str(sub(fan, "avatar"), "url")),
 		truncate(firstNonEmpty(str(last, "text"), "[media]"), 500), fanvueTime(last), sender,
-		int(num(chat, "unreadMessagesCount", "unreadCount", "unread")), needsHuman).Scan(&convID)
-	if err == nil {
+		int(num(chat, "unreadMessagesCount", "unreadCount", "unread")), sender == "fan"}
+}
+
+func (s *Server) upsertChat(ctx context.Context, wsID, creatorID string, chat obj) {
+	args := chatArgs(wsID, creatorID, chat)
+	if args == nil {
+		return
+	}
+	var convID string
+	if s.db.QueryRow(ctx, upsertChatSQL, args...).Scan(&convID) == nil {
 		s.hub.publish(wsID, event{Type: "conversation", ID: convID})
 	}
 }
