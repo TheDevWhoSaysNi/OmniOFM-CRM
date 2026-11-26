@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -173,6 +174,10 @@ type Message struct {
 	TipCents   int64     `json:"tipCents"`
 	PriceCents int64     `json:"priceCents"`
 	VaultTitle string    `json:"vaultTitle"`
+	MediaCount int       `json:"mediaCount"`
+	MediaType  string    `json:"mediaType"`
+	GifURL     string    `json:"gifUrl"`
+	Unlocked   bool      `json:"unlocked"`
 	CreatedAt  time.Time `json:"createdAt"`
 }
 
@@ -185,14 +190,19 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	syncErr := s.fetchMessages(ctx, c.ID)
+	if syncErr != nil {
+		log.Printf("fetch messages %s: %v", c.ID, syncErr)
+	}
 	cancel()
 	s.db.Exec(r.Context(), `UPDATE crm_conversations SET unread=0 WHERE id=$1`, c.ID)
-	rows, _ := s.db.Query(r.Context(), `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),m.created_at
+	rows, _ := s.db.Query(r.Context(), `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),
+		  cardinality(m.media_uuids),m.media_type,m.gif_url,m.unlocked,m.created_at
 		FROM crm_messages m LEFT JOIN crm_users u ON u.id=m.sent_by LEFT JOIN crm_vault_assets a ON a.id=m.vault_asset_id
 		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 200`, c.ID)
 	msgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
 		var x Message
-		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle, &x.CreatedAt)
+		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle,
+			&x.MediaCount, &x.MediaType, &x.GifURL, &x.Unlocked, &x.CreatedAt)
 	})
 	if err != nil {
 		serverError(w, r, err)

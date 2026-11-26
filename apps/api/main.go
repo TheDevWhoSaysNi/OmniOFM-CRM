@@ -87,9 +87,10 @@ type Server struct {
 	hub  *Hub
 	r2   *R2
 
-	sessions  *ttlCache[User]       // session token hash -> user
-	members   *ttlCache[Member]     // user id + ws slug -> membership
-	settingsC *ttlCache[WsSettings] // workspace id -> settings
+	sessions  *ttlCache[User]        // session token hash -> user
+	members   *ttlCache[Member]      // user id + ws slug -> membership
+	settingsC *ttlCache[WsSettings]  // workspace id -> settings
+	mediaC    *ttlCache[[]MediaItem] // fanvue message media links (they expire)
 }
 
 func main() {
@@ -190,6 +191,7 @@ func (s *Server) routes() http.Handler {
 					r.Get("/creators", s.listCreators)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
+					r.Get("/conversations/{id}/messages/{mid}/media", s.messageMedia)
 					r.Post("/conversations/{id}/messages", s.sendMessage)
 					r.Patch("/conversations/{id}", s.updateConversation)
 					r.Get("/vault", s.listVault)
@@ -246,4 +248,5 @@ func (s *Server) initCaches() {
 	s.sessions = newCache[User](time.Minute)
 	s.members = newCache[Member](time.Minute)
 	s.settingsC = newCache[WsSettings](time.Minute)
+	s.mediaC = newCache[[]MediaItem](2 * time.Minute)
 }

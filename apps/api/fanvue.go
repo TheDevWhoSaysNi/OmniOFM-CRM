@@ -14,8 +14,10 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -293,9 +295,13 @@ func (s *Server) fanvueAccess(ctx context.Context, connID string) (token, mode, 
 
 // ---- Sync ----
 
-// syncLoop syncs every Fanvue connection every 2 minutes (new creators are added automatically).
+// rosterAt remembers when each connection's creator list was last refreshed.
+var rosterAt sync.Map
+
+// syncLoop checks every Fanvue connection for changed chats every 8s (like the Chatbot's poller);
+// the creator roster is refreshed every 2 minutes. A Fanvue webhook makes it instant in production.
 func (s *Server) syncLoop(ctx context.Context) {
-	t := time.NewTicker(2 * time.Minute)
+	t := time.NewTicker(8 * time.Second)
 	defer t.Stop()
 	for {
 		rows, err := s.db.Query(ctx, `SELECT id FROM crm_service_connections WHERE provider='fanvue' AND status<>'disabled'`)
@@ -344,36 +350,39 @@ func (s *Server) syncFanvue(ctx context.Context, connID string) error {
 	if err != nil {
 		return err
 	}
-	// 1. Roster. With auto-sync off, only creators already in the CRM are refreshed.
-	autoAdd := s.settings(ctx, wsID).AutoSyncCreators
-	if mode == "agency" {
-		seen := []string{}
-		complete := false
-		for page := 1; page <= 40; page++ {
-			body, err := fanvueDo(ctx, token, "GET", "/creators", url.Values{"page": {strconv.Itoa(page)}, "size": {"50"}}, nil)
+	// 1. Roster (every 2 min). With auto-sync off, only creators already in the CRM are refreshed.
+	if last, ok := rosterAt.Load(connID); !ok || time.Since(last.(time.Time)) > 2*time.Minute {
+		autoAdd := s.settings(ctx, wsID).AutoSyncCreators
+		if mode == "agency" {
+			seen := []string{}
+			complete := false
+			for page := 1; page <= 40; page++ {
+				body, err := fanvueDo(ctx, token, "GET", "/creators", url.Values{"page": {strconv.Itoa(page)}, "size": {"50"}}, nil)
+				if err != nil {
+					return err
+				}
+				for _, c := range list(body) {
+					if id := str(c, "uuid"); id != "" {
+						seen = append(seen, id)
+						s.upsertCreator(ctx, wsID, connID, c, autoAdd)
+					}
+				}
+				if !hasMore(body) {
+					complete = true
+					break
+				}
+			}
+			if complete {
+				s.db.Exec(ctx, `UPDATE crm_creators SET active = (external_id = ANY($2)) WHERE connection_id=$1`, connID, seen)
+			}
+		} else {
+			me, err := fanvueDo(ctx, token, "GET", "/users/me", nil, nil)
 			if err != nil {
 				return err
 			}
-			for _, c := range list(body) {
-				if id := str(c, "uuid"); id != "" {
-					seen = append(seen, id)
-					s.upsertCreator(ctx, wsID, connID, c, autoAdd)
-				}
-			}
-			if !hasMore(body) {
-				complete = true
-				break
-			}
+			s.upsertCreator(ctx, wsID, connID, me, true)
 		}
-		if complete {
-			s.db.Exec(ctx, `UPDATE crm_creators SET active = (external_id = ANY($2)) WHERE connection_id=$1`, connID, seen)
-		}
-	} else {
-		me, err := fanvueDo(ctx, token, "GET", "/users/me", nil, nil)
-		if err != nil {
-			return err
-		}
-		s.upsertCreator(ctx, wsID, connID, me, true)
+		rosterAt.Store(connID, time.Now())
 	}
 
 	// 2. Recent chats.
@@ -514,6 +523,7 @@ func (s *Server) fetchMessages(ctx context.Context, convID string) error {
 	if err != nil {
 		return err
 	}
+	batch := &pgx.Batch{}
 	for _, m := range list(body) {
 		sender := "creator"
 		if str(m, "senderRole") == "FAN" || str(sub(m, "sender"), "uuid") == fanExt || str(m, "senderUuid") == fanExt {
@@ -522,11 +532,96 @@ func (s *Server) fetchMessages(ctx context.Context, convID string) error {
 			sender = "bot"
 		}
 		tip := int64(num(sub(m, "tip"), "price", "amount"))
-		s.db.Exec(ctx, `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents,created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (conversation_id,external_id) DO NOTHING`,
-			wsID, convID, str(m, "uuid"), sender, firstNonEmpty(str(m, "text"), "[media]"), tip, fanvueTime(m))
+		mediaIDs := []string{}
+		if arr, ok := m["mediaUuids"].([]any); ok {
+			for _, x := range arr {
+				if id, _ := x.(string); uuidRe.MatchString(id) && len(mediaIDs) < 20 {
+					mediaIDs = append(mediaIDs, id)
+				}
+			}
+		}
+		mediaType := ""
+		if b, _ := m["hasMedia"].(bool); b || len(mediaIDs) > 0 {
+			mediaType = firstNonEmpty(str(m, "mediaType"), "media")
+		}
+		gif := str(sub(m, "gif"), "url")
+		if !strings.HasPrefix(gif, "https://") {
+			gif = ""
+		}
+		price := int64(num(sub(sub(m, "pricing"), "USD"), "price"))
+		unlocked := str(m, "purchasedAt") != ""
+		// Fanvue is the source of truth: refresh media/unlock state on every fetch.
+		batch.Queue(`INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents,price_cents,media_uuids,media_type,gif_url,unlocked,created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+			ON CONFLICT (conversation_id,external_id) DO UPDATE SET media_uuids=$8, media_type=$9, gif_url=$10, unlocked=$11, price_cents=$7,
+			  text=CASE WHEN crm_messages.text='[media]' THEN $5 ELSE crm_messages.text END`,
+			wsID, convID, str(m, "uuid"), sender, str(m, "text"), tip, price, mediaIDs, mediaType, gif, unlocked, fanvueTime(m))
 	}
-	return nil
+	if batch.Len() == 0 {
+		return nil
+	}
+	return s.db.SendBatch(ctx, batch).Close()
+}
+
+var uuidRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)
+
+type MediaItem struct {
+	ID    string `json:"id"`
+	Type  string `json:"type"`
+	Thumb string `json:"thumb"`
+	Main  string `json:"main"`
+}
+
+// GET /w/{ws}/conversations/{id}/messages/{mid}/media — fresh Fanvue links for one message's media (cached 2 min).
+func (s *Server) messageMedia(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	var connID, creatorExt, fanExt, msgExt string
+	var ids []string
+	err = s.db.QueryRow(r.Context(), `SELECT cr.connection_id, cr.external_id, v.fan_external_id, m.external_id, m.media_uuids
+		FROM crm_messages m JOIN crm_conversations v ON v.id=m.conversation_id JOIN crm_creators cr ON cr.id=v.creator_id
+		WHERE m.id::text=$1 AND m.conversation_id=$2`, chiParam(r, "mid"), c.ID).Scan(&connID, &creatorExt, &fanExt, &msgExt, &ids)
+	if err != nil || len(ids) == 0 {
+		fail(w, 404, "not found")
+		return
+	}
+	key := msgExt + "|" + strings.Join(ids, ",")
+	if items, ok := s.mediaC.get(key); ok {
+		writeJSON(w, 200, map[string]any{"items": items})
+		return
+	}
+	token, _, _, err := s.fanvueAccess(r.Context(), connID)
+	if err != nil {
+		fail(w, 502, "Fanvue is not reachable")
+		return
+	}
+	body, err := fanvueDo(r.Context(), token, "GET", "/creators/"+url.PathEscape(creatorExt)+"/chats/"+url.PathEscape(fanExt)+"/messages/"+url.PathEscape(msgExt)+"/media",
+		url.Values{"mediaUuids": {strings.Join(ids, ",")}, "variants": {"thumbnail,thumbnail_gallery,main,blurred"}}, nil)
+	if err != nil {
+		fail(w, 502, "could not load media from Fanvue")
+		return
+	}
+	results := sub(body, "results")
+	items := make([]MediaItem, 0, len(ids))
+	for _, id := range ids {
+		res := sub(results, id)
+		pick := func(t string) obj {
+			arr, _ := res["variants"].([]any)
+			for _, v := range arr {
+				if o, ok := v.(map[string]any); ok && str(o, "variantType") == t {
+					return o
+				}
+			}
+			return obj{}
+		}
+		thumb := firstNonEmpty(str(pick("thumbnail"), "url"), str(pick("thumbnail_gallery"), "url"), str(pick("blurred"), "url"))
+		items = append(items, MediaItem{ID: id, Type: firstNonEmpty(str(res, "mediaType"), "image"), Thumb: thumb, Main: str(pick("main"), "url")})
+	}
+	s.mediaC.set(key, items)
+	writeJSON(w, 200, map[string]any{"items": items})
 }
 
 // sendFanvue sends a text message as the creator.

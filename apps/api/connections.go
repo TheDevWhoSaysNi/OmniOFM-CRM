@@ -137,6 +137,7 @@ func (s *Server) syncNow(w http.ResponseWriter, r *http.Request) {
 	}
 	switch provider {
 	case "fanvue":
+		rosterAt.Delete(chiParam(r, "id")) // manual sync also refreshes creators
 		s.syncConnection(r.Context(), chiParam(r, "id"))
 	case "omniofm_chatbot":
 		s.provisionChatbot(r.Context(), m.WorkspaceID, chiParam(r, "id"), currentUser(r).Email)

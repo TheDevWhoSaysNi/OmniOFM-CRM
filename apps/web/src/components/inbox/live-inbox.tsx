@@ -26,7 +26,38 @@ type Conv = {
   lastMessage: string; lastMessageAt: string | null; lastSender: string; unread: number; needsHuman: boolean
   automationPaused: boolean; pauseReason: string; totalSpendCents: number; tags: string[]; notes: string
 }
-type Msg = { id: string; sender: string; sentByName: string; text: string; tipCents: number; priceCents: number; vaultTitle: string; createdAt: string }
+type Msg = {
+  id: string; sender: string; sentByName: string; text: string; tipCents: number; priceCents: number; vaultTitle: string
+  mediaCount: number; mediaType: string; gifUrl: string; unlocked: boolean; createdAt: string
+}
+type MediaItem = { id: string; type: string; thumb: string; main: string }
+
+// Loads fresh Fanvue links for one message's photos/videos (links expire, so they are fetched on view).
+function MessageMedia({ path, count }: { path: string; count: number }) {
+  const [items, setItems] = useState<MediaItem[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    api<{ items: MediaItem[] }>(path).then((r) => setItems(r.items)).catch(() => setFailed(true))
+  }, [path])
+  if (failed) return <div className="rounded-xl border bg-muted px-3 py-2 text-xs text-muted-foreground">{count} media file{count === 1 ? "" : "s"} (could not load)</div>
+  if (!items) return <div className="flex h-32 w-40 items-center justify-center rounded-xl bg-muted"><Loader2 className="size-4 animate-spin text-muted-foreground" /></div>
+  return (
+    <div className={cn("grid gap-1", items.length > 1 && "grid-cols-2")}>
+      {items.map((it) =>
+        it.type === "video" && it.main ? (
+          <video key={it.id} src={it.main} poster={it.thumb || undefined} controls preload="none" className="max-h-64 rounded-xl bg-black" />
+        ) : it.main || it.thumb ? (
+          <a key={it.id} href={it.main || it.thumb} target="_blank" rel="noreferrer">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={it.thumb || it.main} alt="" loading="lazy" className="max-h-64 rounded-xl object-cover" />
+          </a>
+        ) : (
+          <div key={it.id} className="flex h-24 w-32 items-center justify-center rounded-xl bg-muted text-xs text-muted-foreground">Locked media</div>
+        ),
+      )}
+    </div>
+  )
+}
 type Script = { id: string; shortcut: string; category: string; body: string; priceCents: number }
 type Creator = { id: string; displayName: string; handle: string }
 
@@ -111,17 +142,30 @@ export function LiveInbox() {
     return () => es.close()
   }, [base, loadList, loadChat])
 
+  // Like the Chatbot: refresh the open chat from Fanvue every 4s while the tab is visible.
+  useEffect(() => {
+    if (!activeId) return
+    const t = setInterval(() => { if (!document.hidden) loadChat(activeId, true) }, 4000)
+    return () => clearInterval(t)
+  }, [activeId, loadChat])
+
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
 
-  function open(id: string) {
+  function open(id: string, showOnMobile = true) {
     setActiveId(id)
     setActive(list?.find((c) => c.id === id) ?? null)
     setMsgs([])
     setText("")
-    setMobileChat(true)
+    if (showOnMobile) setMobileChat(true)
     setList((l) => l?.map((c) => (c.id === id ? { ...c, unread: 0 } : c)) ?? l)
     loadChat(id)
   }
+
+  // Open the first (most recent) conversation by default once the list loads.
+  useEffect(() => {
+    if (!activeId && list && list.length > 0) open(list[0].id, false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list, activeId])
 
   async function patch(body: Record<string, unknown>, ok?: string) {
     if (!active) return
@@ -264,11 +308,23 @@ export function LiveInbox() {
                   const mine = m.sender !== "fan"
                   return (
                     <div key={m.id} className={cn("flex max-w-[75%] flex-col gap-1", mine ? "ml-auto items-end" : "items-start")}>
-                      <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm",
-                        mine ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm border bg-background",
-                        m.sender === "bot" && "border border-brand/30 bg-brand/10 text-foreground")}>
-                        {m.text}
-                      </div>
+                      {m.mediaCount > 0 && activeId && <MessageMedia path={`${base}/conversations/${activeId}/messages/${m.id}/media`} count={m.mediaCount} />}
+                      {m.gifUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={m.gifUrl} alt="GIF" loading="lazy" className="max-h-48 rounded-xl" />
+                      )}
+                      {m.text && (
+                        <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm",
+                          mine ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm border bg-background",
+                          m.sender === "bot" && "border border-brand/30 bg-brand/10 text-foreground")}>
+                          {m.text}
+                        </div>
+                      )}
+                      {m.priceCents > 0 && (
+                        <Badge variant="outline" className={cn("text-xs", m.unlocked ? "border-emerald-500/40 text-emerald-700" : "text-muted-foreground")}>
+                          Pay-to-view {money(m.priceCents)} · {m.unlocked ? "Unlocked" : "Not unlocked"}
+                        </Badge>
+                      )}
                       {m.tipCents > 0 && <span className="text-xs font-medium text-money">Tipped {money(m.tipCents)}</span>}
                       <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                         {m.sender === "bot" && <><Bot className="size-3" /> Bot ·</>}
