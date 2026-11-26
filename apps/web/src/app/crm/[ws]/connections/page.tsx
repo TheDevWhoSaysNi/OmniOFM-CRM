@@ -245,14 +245,14 @@ export default function ConnectionsPage() {
                 {chatbot ? (
                   <Row name="OmniOFM Chatbot" desc="AI auto-replies, kill rules, handoffs & credits" method="Service token"
                     account="Workspace linked" synced={ago(chatbot.lastSyncedAt)} status={chatbot.status} error={chatbot.lastError}>
-                    {actions(chatbot, "Re-link")}
+                    {actions(chatbot, "Reconnect")}
                   </Row>
                 ) : (
                   <Row name="OmniOFM Chatbot" desc="AI auto-replies, kill rules, handoffs & credits" method="Service token"
                     status={data.chatbotConfigured ? "none" : "disabled"} error={data.chatbotConfigured ? "" : "Chatbot link is not configured on this server"}>
                     <Button size="sm" className="h-7 text-xs" disabled={!data.chatbotConfigured || !!busy}
                       onClick={() => run("chatbot", async () => { window.location.href = (await api<{ url: string }>(`${base}/connections/chatbot/start`)).url }, "Opening OmniOFM Chatbot…")}>
-                      {busy === "chatbot" && <Loader2 className="animate-spin" />} Link
+                      {busy === "chatbot" && <Loader2 className="animate-spin" />} Connect
                     </Button>
                   </Row>
                 )}

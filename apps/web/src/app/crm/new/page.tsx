@@ -286,12 +286,12 @@ export default function NewWorkspace() {
                     </div>
                   </div>
                   {chatbot && chatbot.status !== "error" ? (
-                    <Badge className="bg-emerald-600"><Check /> Linked</Badge>
+                    <Badge className="bg-emerald-600"><Check /> Connected</Badge>
                   ) : conns && !conns.chatbotConfigured ? (
                     <Badge variant="secondary">Not configured</Badge>
                   ) : (
                     <Button size="sm" variant="outline" onClick={linkChatbot} disabled={!conns || connBusy !== ""}>
-                      {connBusy === "chatbot" && <Loader2 className="animate-spin" />} {chatbot ? "Retry" : "Link"}
+                      {connBusy === "chatbot" && <Loader2 className="animate-spin" />} {chatbot ? "Reconnect" : "Connect"}
                     </Button>
                   )}
                 </div>
