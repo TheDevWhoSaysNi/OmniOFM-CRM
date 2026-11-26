@@ -2,12 +2,26 @@
 
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
+import { createUserWithEmailAndPassword, GoogleAuthProvider, sendEmailVerification, sendPasswordResetEmail, signInWithEmailAndPassword, signInWithPopup, signOut, updateProfile } from "firebase/auth"
+import { FirebaseError } from "firebase/app"
+import { firebaseAuth } from "@/lib/firebase"
+import { api, type Workspace } from "@/lib/api"
+
+function authMessage(e: unknown) {
+  const code = e instanceof FirebaseError ? e.code : ""
+  if (code.includes("invalid-credential") || code.includes("wrong-password") || code.includes("user-not-found")) return "Wrong email or password."
+  if (code.includes("email-already-in-use")) return "An account with this email already exists. Log in instead."
+  if (code.includes("weak-password")) return "Password must be at least 8 characters."
+  if (code.includes("popup-closed")) return ""
+  if (code.includes("too-many-requests")) return "Too many attempts. Try again later."
+  return e instanceof Error ? e.message : "Something went wrong."
+}
 
 function GoogleIcon() {
   return (
@@ -15,16 +29,70 @@ function GoogleIcon() {
   )
 }
 
-// TODO: wire to Firebase Auth → POST /api/crm/auth/session
 export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter()
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [info, setInfo] = useState("")
+  const [name, setName] = useState("")
+  const [email, setEmail] = useState("")
+  const [password, setPassword] = useState("")
   const isSignup = mode === "signup"
 
-  function submit(e?: React.FormEvent) {
-    e?.preventDefault()
+  // Invite links pass ?email= so the invitee signs in with the right address.
+  useEffect(() => {
+    const e = new URLSearchParams(window.location.search).get("email")
+    if (e) setEmail(e)
+  }, [])
+
+  // Firebase sign-in -> exchange ID token for our httpOnly session cookie -> route to workspace.
+  async function finish() {
+    const user = firebaseAuth.currentUser!
+    const idToken = await user.getIdToken(true)
+    await api("/auth/session", { method: "POST", body: { idToken, name } })
+    await signOut(firebaseAuth) // session cookie is the source of truth now
+    const next = new URLSearchParams(window.location.search).get("next")
+    if (isSignup && !user.emailVerified) setInfo("We sent you a verification email.")
+    if (next?.startsWith("/") && !next.startsWith("//")) return router.push(next)
+    const { workspaces } = await api<{ workspaces: Workspace[] }>("/me")
+    router.push(workspaces.length ? `/crm/${workspaces[0].slug}` : "/crm/new")
+  }
+
+  async function run(fn: () => Promise<unknown>) {
+    setError("")
     setLoading(true)
-    setTimeout(() => router.push(isSignup ? "/crm/new" : "/crm/demo"), 600)
+    try {
+      await fn()
+      await finish()
+    } catch (e) {
+      setError(authMessage(e))
+      setLoading(false)
+    }
+  }
+
+  function google() {
+    run(() => signInWithPopup(firebaseAuth, new GoogleAuthProvider()))
+  }
+
+  function submit(e: React.FormEvent) {
+    e.preventDefault()
+    run(async () => {
+      if (isSignup) {
+        const cred = await createUserWithEmailAndPassword(firebaseAuth, email, password)
+        if (name) await updateProfile(cred.user, { displayName: name })
+        await sendEmailVerification(cred.user).catch(() => {})
+      } else {
+        await signInWithEmailAndPassword(firebaseAuth, email, password)
+      }
+    })
+  }
+
+  async function forgot(e: React.MouseEvent) {
+    e.preventDefault()
+    setError("")
+    if (!email) return setError("Enter your email first.")
+    await sendPasswordResetEmail(firebaseAuth, email).catch(() => {})
+    setInfo("If that email has an account, a reset link is on its way.")
   }
 
   return (
@@ -36,7 +104,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         </p>
       </div>
 
-      <Button variant="outline" className="w-full" onClick={() => submit()} disabled={loading}>
+      <Button variant="outline" className="w-full" onClick={google} disabled={loading}>
         <GoogleIcon /> Continue with Google
       </Button>
 
@@ -48,20 +116,22 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
         {isSignup && (
           <div className="grid gap-2">
             <Label htmlFor="name">Full name</Label>
-            <Input id="name" placeholder="Jane Doe" required />
+            <Input id="name" placeholder="Jane Doe" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           </div>
         )}
         <div className="grid gap-2">
           <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" placeholder="you@agency.com" required />
+          <Input id="email" type="email" placeholder="you@agency.com" required value={email} onChange={(e) => setEmail(e.target.value)} />
         </div>
         <div className="grid gap-2">
           <div className="flex items-center justify-between">
             <Label htmlFor="password">Password</Label>
-            {!isSignup && <a href="#" className="text-xs text-muted-foreground underline-offset-4 hover:underline">Forgot password?</a>}
+            {!isSignup && <a href="#" onClick={forgot} className="text-xs text-muted-foreground underline-offset-4 hover:underline">Forgot password?</a>}
           </div>
-          <Input id="password" type="password" placeholder={isSignup ? "At least 8 characters" : ""} minLength={isSignup ? 8 : undefined} required />
+          <Input id="password" type="password" placeholder={isSignup ? "At least 8 characters" : ""} minLength={isSignup ? 8 : undefined} required value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {info && <p className="text-sm text-muted-foreground">{info}</p>}
         <Button type="submit" className="w-full bg-brand text-brand-foreground hover:bg-brand/90" disabled={loading}>
           {loading && <Loader2 className="animate-spin" />}
           {isSignup ? "Create account" : "Log in"}

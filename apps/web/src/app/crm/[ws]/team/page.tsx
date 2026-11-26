@@ -1,152 +1,301 @@
 "use client"
 
-import { useState } from "react"
-import { MoreHorizontal, UserPlus } from "lucide-react"
+import { useCallback, useEffect, useState } from "react"
+import { Check, Copy, Loader2, MoreHorizontal, UserPlus } from "lucide-react"
 import { toast } from "sonner"
-import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Checkbox } from "@/components/ui/checkbox"
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { PageBody, PageHeader } from "@/components/page-header"
-import { creators, initials, team as initialTeam } from "@/lib/mock"
+import { useWorkspace } from "@/components/workspace-provider"
+import { api, roleLabel, roleRank } from "@/lib/api"
+import { initials } from "@/lib/mock"
 
-const roleLabel: Record<string, string> = {
-  Owner: "Owner (Account Owner)",
-  Admin: "Admin",
-  Manager: "Manager (Management)",
-  Chatter: "Chatter (Member)",
+type Member = { userId: string; email: string; name: string; photoUrl: string; role: string; joinedAt: string }
+type Invite = { id: string; email: string; role: string; invitedBy: string; expiresAt: string; createdAt: string }
+
+const roleHelp: Record<string, string> = {
+  admin: "Manage team, connections, settings and billing",
+  manager: "Manage chatters, inbox, vault and campaigns",
+  chatter: "Chat only with assigned creators",
 }
 
-function InviteDialog({ onInvite }: { onInvite: (email: string, role: string, creatorNames: string[]) => void }) {
-  const [open, setOpen] = useState(false)
-  const [email, setEmail] = useState("")
-  const [role, setRole] = useState("Chatter")
-  const [selected, setSelected] = useState<string[]>([])
+const assignable = (myRole: string) => ["admin", "manager", "chatter"].filter((r) => roleRank[myRole] > roleRank[r])
 
-  function toggleCreator(first: string, checked: boolean) {
-    setSelected((prev) => (checked ? [...prev, first] : prev.filter((x) => x !== first)))
-  }
+const shortDate = (s: string) => new Date(s).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 
-  function submit() {
-    if (!email.trim()) return
-    onInvite(email.trim(), role, selected)
-    setEmail("")
-    setSelected([])
-    setOpen(false)
-  }
-
+function CopyLink({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false)
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild><Button size="sm" className="h-8"><UserPlus /> Add login / invite</Button></DialogTrigger>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Create login or invite member</DialogTitle>
-          <DialogDescription>Assign Account Owner, Admin, Management, or Chatter access.</DialogDescription>
-        </DialogHeader>
-        <div className="grid gap-4">
-          <div className="grid gap-2"><Label>Email</Label><Input type="email" placeholder="name@email.com" value={email} onChange={(e) => setEmail(e.target.value)} /></div>
-          <div className="grid gap-2"><Label>Role</Label>
-            <Select value={role} onValueChange={setRole}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="Owner">Owner (Account Owner)</SelectItem>
-                <SelectItem value="Admin">Admin</SelectItem>
-                <SelectItem value="Manager">Manager (Management)</SelectItem>
-                <SelectItem value="Chatter">Chatter (Member)</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="grid gap-2"><Label>Creator access</Label>
-            <div className="grid grid-cols-2 gap-2 rounded-lg border p-3">
-              {creators.map((c) => {
-                const first = c.name.split(" ")[0]
-                return (
-                  <label key={c.id} className="flex items-center gap-2 text-sm">
-                    <Checkbox checked={selected.includes(first)} onCheckedChange={(v) => toggleCreator(first, !!v)} /> {c.name}
-                  </label>
-                )
-              })}
-            </div>
-          </div>
-        </div>
-        <DialogFooter><Button onClick={submit}>Send invite</Button></DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <div className="flex gap-2">
+      <Input readOnly value={link} onFocus={(e) => e.target.select()} className="font-mono text-xs" />
+      <Button
+        size="icon"
+        variant="outline"
+        onClick={() => {
+          navigator.clipboard.writeText(link)
+          setCopied(true)
+          setTimeout(() => setCopied(false), 1500)
+        }}
+      >
+        {copied ? <Check /> : <Copy />}
+      </Button>
+    </div>
   )
 }
 
-const statusStyle: Record<string, string> = { "On shift": "bg-emerald-500/10 text-emerald-700", Active: "", Offline: "text-muted-foreground", Invited: "bg-amber-500/10 text-amber-700" }
+function InviteDialog({ base, myRole, onDone }: { base: string; myRole: string; onDone: () => void }) {
+  const [open, setOpen] = useState(false)
+  const [email, setEmail] = useState("")
+  const [role, setRole] = useState("chatter")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState("")
+  const [link, setLink] = useState("")
 
-export default function TeamPage() {
-  const [members, setMembers] = useState(initialTeam)
-  const chatters = members.filter((t) => t.role === "Chatter" || t.role === "Manager")
+  function reset(o: boolean) {
+    setOpen(o)
+    if (!o) {
+      setEmail("")
+      setRole("chatter")
+      setError("")
+      setLink("")
+    }
+  }
 
-  function handleInvite(email: string, role: string, creatorNames: string[]) {
-    const scope = role === "Owner" || role === "Admin" ? "All" : creatorNames.length ? creatorNames.join(", ") : "Unassigned"
-    setMembers((prev) => [...prev, { name: "—", email, role, creators: scope, status: "Invited" }])
-    toast(`Invite sent to ${email} as ${role}`)
+  async function submit(e: React.FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError("")
+    try {
+      const res = await api<{ link: string }>(`${base}/invites`, { method: "POST", body: { email, role } })
+      setLink(res.link)
+      onDone()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not send invite")
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <>
-      <PageHeader title="Team" description="Additional logins, roles and creator access">
-        <InviteDialog onInvite={handleInvite} />
+      <Button size="sm" className="h-8" onClick={() => setOpen(true)}><UserPlus /> Invite member</Button>
+      <Dialog open={open} onOpenChange={reset}>
+        <DialogContent>
+          {link ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Invitation created</DialogTitle>
+                <DialogDescription>
+                  Send this link to <span className="font-medium text-foreground">{email}</span>. It works once, only for that email, and expires in 7 days.
+                </DialogDescription>
+              </DialogHeader>
+              <CopyLink link={link} />
+              <DialogFooter><Button onClick={() => reset(false)}>Done</Button></DialogFooter>
+            </>
+          ) : (
+            <form onSubmit={submit} className="grid gap-4">
+              <DialogHeader>
+                <DialogTitle>Invite member</DialogTitle>
+                <DialogDescription>They&apos;ll join this workspace with the role you pick.</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-2">
+                <Label htmlFor="invite-email">Email address</Label>
+                <Input id="invite-email" type="email" required autoFocus placeholder="name@email.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+              </div>
+              <div className="grid gap-2">
+                <Label>Role</Label>
+                <Select value={role} onValueChange={setRole}>
+                  <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {assignable(myRole).map((r) => (
+                      <SelectItem key={r} value={r}>{roleLabel[r]} <span className="text-muted-foreground">· {roleHelp[r]}</span></SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {error && <p className="text-sm text-destructive">{error}</p>}
+              <DialogFooter>
+                <Button type="submit" disabled={busy}>{busy && <Loader2 className="animate-spin" />} Send invitation</Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
+export default function TeamPage() {
+  const { user, workspace, reload } = useWorkspace()
+  const base = `/w/${workspace.slug}`
+  const demo = workspace.id === "demo"
+  const isAdmin = roleRank[workspace.role] >= roleRank.admin
+  const [members, setMembers] = useState<Member[]>([])
+  const [invites, setInvites] = useState<Invite[]>([])
+  const [loading, setLoading] = useState(!demo)
+  const [shareLink, setShareLink] = useState<{ email: string; link: string } | null>(null)
+
+  const load = useCallback(() => {
+    if (demo) return
+    api<{ members: Member[]; invites: Invite[] }>(`${base}/members`)
+      .then((d) => {
+        setMembers(d.members)
+        setInvites(d.invites)
+      })
+      .catch((e) => toast.error(e.message))
+      .finally(() => setLoading(false))
+  }, [base, demo])
+
+  useEffect(load, [load])
+
+  async function act(fn: () => Promise<unknown>, ok: string) {
+    try {
+      await fn()
+      toast.success(ok)
+      load()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Something went wrong")
+    }
+  }
+
+  const canManage = (m: Member) => m.userId !== user.id && roleRank[workspace.role] > roleRank[m.role] && isAdmin
+
+  return (
+    <>
+      <PageHeader title="Team" description="Members, roles and invitations">
+        {isAdmin && !demo && <InviteDialog base={base} myRole={workspace.role} onDone={load} />}
       </PageHeader>
       <PageBody>
+        {demo && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">Create your own workspace to invite a real team.</p>}
+
         <Card className="py-0">
           <Table>
-            <TableHeader><TableRow><TableHead>Member</TableHead><TableHead>Role</TableHead><TableHead>Creators</TableHead><TableHead>Status</TableHead><TableHead /></TableRow></TableHeader>
+            <TableHeader>
+              <TableRow><TableHead>Member</TableHead><TableHead>Role</TableHead><TableHead>Joined</TableHead><TableHead /></TableRow>
+            </TableHeader>
             <TableBody>
+              {loading && (
+                <TableRow><TableCell colSpan={4} className="py-8 text-center"><Loader2 className="mx-auto size-4 animate-spin text-muted-foreground" /></TableCell></TableRow>
+              )}
               {members.map((m) => (
-                <TableRow key={m.email}>
+                <TableRow key={m.userId}>
                   <TableCell>
                     <div className="flex items-center gap-3">
-                      <Avatar className="size-8"><AvatarFallback>{initials(m.name === "—" ? m.email : m.name)}</AvatarFallback></Avatar>
-                      <div><div className="font-medium">{m.name}</div><div className="text-xs text-muted-foreground">{m.email}</div></div>
+                      <Avatar className="size-8">
+                        {m.photoUrl && <AvatarImage src={m.photoUrl} alt="" />}
+                        <AvatarFallback>{initials(m.name || m.email)}</AvatarFallback>
+                      </Avatar>
+                      <div>
+                        <div className="font-medium">{m.name || m.email}{m.userId === user.id && <span className="ml-1.5 text-xs text-muted-foreground">(you)</span>}</div>
+                        <div className="text-xs text-muted-foreground">{m.email}</div>
+                      </div>
                     </div>
                   </TableCell>
-                  <TableCell><Badge variant={m.role === "Owner" ? "default" : "secondary"}>{roleLabel[m.role] ?? m.role}</Badge></TableCell>
-                  <TableCell className="text-sm">{m.creators}</TableCell>
-                  <TableCell><Badge variant="outline" className={statusStyle[m.status]}>{m.status}</Badge></TableCell>
+                  <TableCell><Badge variant={m.role === "owner" ? "default" : "secondary"}>{roleLabel[m.role]}</Badge></TableCell>
+                  <TableCell className="text-sm text-muted-foreground">{shortDate(m.joinedAt)}</TableCell>
                   <TableCell className="text-right">
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal /></Button></DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => toast(`Invite link copied for ${m.email}`)}>Copy invite link</DropdownMenuItem>
-                        <DropdownMenuItem onClick={() => toast("Role updated")}>Change role</DropdownMenuItem>
-                        <DropdownMenuItem className="text-red-600" onClick={() => { setMembers((prev) => prev.filter((x) => x.email !== m.email)); toast(`Removed ${m.email}`) }}>Remove</DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
+                    {(canManage(m) || (m.userId === user.id && m.role !== "owner")) && (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal /></Button></DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          {canManage(m) && (
+                            <>
+                              <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>Change role</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                  {assignable(workspace.role).map((r) => (
+                                    <DropdownMenuItem key={r} disabled={r === m.role}
+                                      onSelect={() => act(() => api(`${base}/members/${m.userId}`, { method: "PATCH", body: { role: r } }), `${m.email} is now ${roleLabel[r]}`)}>
+                                      {roleLabel[r]}
+                                    </DropdownMenuItem>
+                                  ))}
+                                </DropdownMenuSubContent>
+                              </DropdownMenuSub>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem variant="destructive"
+                                onSelect={() => confirm(`Remove ${m.email} from ${workspace.name}?`) && act(() => api(`${base}/members/${m.userId}`, { method: "DELETE" }), "Member removed")}>
+                                Remove member
+                              </DropdownMenuItem>
+                            </>
+                          )}
+                          {m.userId === user.id && (
+                            <DropdownMenuItem variant="destructive"
+                              onSelect={() => confirm(`Leave ${workspace.name}?`) && api(`${base}/members/${m.userId}`, { method: "DELETE" }).then(() => (window.location.href = "/crm/new"))}>
+                              Leave workspace
+                            </DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}
             </TableBody>
           </Table>
         </Card>
+
+        {isAdmin && invites.length > 0 && (
+          <Card>
+            <CardHeader><CardTitle>Pending invitations</CardTitle><CardDescription>Invites expire after 7 days. Resend creates a fresh link and disables the old one.</CardDescription></CardHeader>
+            <CardContent className="px-0">
+              <Table>
+                <TableHeader><TableRow><TableHead className="pl-6">Email</TableHead><TableHead>Role</TableHead><TableHead>Invited by</TableHead><TableHead>Expires</TableHead><TableHead /></TableRow></TableHeader>
+                <TableBody>
+                  {invites.map((i) => (
+                    <TableRow key={i.id}>
+                      <TableCell className="pl-6 font-medium">{i.email}</TableCell>
+                      <TableCell><Badge variant="outline">{roleLabel[i.role]}</Badge></TableCell>
+                      <TableCell className="text-sm text-muted-foreground">{i.invitedBy}</TableCell>
+                      <TableCell className="text-sm text-muted-foreground">{shortDate(i.expiresAt)}</TableCell>
+                      <TableCell className="pr-6 text-right">
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal /></Button></DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => api<{ link: string }>(`${base}/invites/${i.id}/resend`, { method: "POST" })
+                              .then((r) => { setShareLink({ email: i.email, link: r.link }); load() })
+                              .catch((e) => toast.error(e.message))}>
+                              Resend / copy new link
+                            </DropdownMenuItem>
+                            <DropdownMenuItem variant="destructive" onSelect={() => act(() => api(`${base}/invites/${i.id}`, { method: "DELETE" }), "Invitation revoked")}>
+                              Revoke invitation
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        )}
+
         <Card>
-          <CardHeader><CardTitle>Creator access matrix</CardTitle><CardDescription>Chatters only see creators checked here.</CardDescription></CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader><TableRow><TableHead>Member</TableHead>{creators.map((c) => <TableHead key={c.id} className="text-center">{c.name.split(" ")[0]}</TableHead>)}</TableRow></TableHeader>
-              <TableBody>
-                {chatters.map((m) => (
-                  <TableRow key={m.email}>
-                    <TableCell className="font-medium">{m.name === "—" ? m.email : m.name}</TableCell>
-                    {creators.map((c) => (
-                      <TableCell key={c.id} className="text-center"><Checkbox defaultChecked={m.creators.includes(c.name.split(" ")[0])} /></TableCell>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </CardContent>
+          <CardHeader>
+            <CardTitle>Creator access</CardTitle>
+            <CardDescription>Chatters will only see the creators you assign them. Available once you connect creators on the Connections page.</CardDescription>
+          </CardHeader>
         </Card>
+
+        <Dialog open={!!shareLink} onOpenChange={(o) => { if (!o) { setShareLink(null); reload() } }}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>New invitation link</DialogTitle>
+              <DialogDescription>Send this to <span className="font-medium text-foreground">{shareLink?.email}</span>. The previous link no longer works.</DialogDescription>
+            </DialogHeader>
+            {shareLink && <CopyLink link={shareLink.link} />}
+          </DialogContent>
+        </Dialog>
       </PageBody>
     </>
   )

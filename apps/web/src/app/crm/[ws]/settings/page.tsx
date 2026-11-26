@@ -1,6 +1,7 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
+import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
@@ -9,11 +10,75 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { PageBody, PageHeader } from "@/components/page-header"
-import { workspace } from "@/lib/mock"
+import { workspace as mockWs } from "@/lib/mock"
+import { useWorkspace } from "@/components/workspace-provider"
+import { api, roleRank } from "@/lib/api"
+
+const timezones = [
+  ["America/New_York", "Eastern (New York)"], ["America/Chicago", "Central (Chicago)"], ["America/Denver", "Mountain (Denver)"],
+  ["America/Los_Angeles", "Pacific (Los Angeles)"], ["Europe/London", "London"], ["Europe/Berlin", "Berlin"],
+  ["Asia/Dubai", "Dubai"], ["Asia/Karachi", "Karachi"], ["Australia/Sydney", "Sydney"], ["UTC", "UTC"],
+]
 
 export default function SettingsPage() {
+  const router = useRouter()
+  const { workspace, reload } = useWorkspace()
+  const demo = workspace.id === "demo"
+  const isAdmin = roleRank[workspace.role] >= roleRank.admin
+  const isOwner = workspace.role === "owner"
+  const [name, setName] = useState(workspace.name)
+  const [kind, setKind] = useState<string>(workspace.kind)
+  const [timezone, setTimezone] = useState(workspace.timezone)
+  const [saving, setSaving] = useState(false)
+  const [admins, setAdmins] = useState<{ userId: string; email: string; name: string }[]>([])
   const [spendKillEnabled, setSpendKillEnabled] = useState(true)
-  const [spendLimit, setSpendLimit] = useState(String(workspace.botSpendKillDollars))
+  const [spendLimit, setSpendLimit] = useState(String(mockWs.botSpendKillDollars))
+
+  useEffect(() => {
+    if (!isOwner || demo) return
+    api<{ members: { userId: string; email: string; name: string; role: string }[] }>(`/w/${workspace.slug}/members`)
+      .then((d) => setAdmins(d.members.filter((m) => m.role === "admin")))
+      .catch(() => {})
+  }, [isOwner, demo, workspace.slug])
+
+  async function save() {
+    setSaving(true)
+    try {
+      await api(`/w/${workspace.slug}`, { method: "PATCH", body: { name, kind, timezone } })
+      toast.success("Workspace settings saved")
+      reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function transfer() {
+    if (!admins.length) return toast.error("Promote someone to Admin on the Team page first.")
+    const list = admins.map((a, i) => `${i + 1}. ${a.name || a.email} (${a.email})`).join("\n")
+    const pick = prompt(`Transfer ownership to which admin? You will become an admin.\n${list}\n\nEnter number:`)
+    const target = admins[Number(pick) - 1]
+    if (!target) return
+    try {
+      await api(`/w/${workspace.slug}/transfer`, { method: "POST", body: { userId: target.userId } })
+      toast.success(`${target.email} is now the owner`)
+      reload()
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not transfer")
+    }
+  }
+
+  async function remove() {
+    const confirmText = prompt(`This permanently deletes ${workspace.name} and all its data.\nType "${workspace.slug}" to confirm:`)
+    if (confirmText !== workspace.slug) return
+    try {
+      await api(`/w/${workspace.slug}`, { method: "DELETE", body: { confirm: confirmText } })
+      router.push("/crm/new")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not delete")
+    }
+  }
 
   return (
     <>
@@ -23,10 +88,10 @@ export default function SettingsPage() {
           <Card>
             <CardHeader><CardTitle>Workspace</CardTitle><CardDescription>Agency or solo creator mode, URL and timezone.</CardDescription></CardHeader>
             <CardContent className="grid gap-4">
-              <div className="grid gap-2"><Label>Name</Label><Input defaultValue={workspace.name} /></div>
-              <div className="grid gap-2"><Label>URL slug</Label><Input defaultValue="suncoast" /></div>
+              <div className="grid gap-2"><Label>Name</Label><Input value={name} maxLength={80} disabled={!isAdmin || demo} onChange={(e) => setName(e.target.value)} /></div>
+              <div className="grid gap-2"><Label>URL</Label><Input value={`crm.omniofm.com/${workspace.slug}`} disabled /></div>
               <div className="grid gap-2"><Label>Workspace mode</Label>
-                <Select defaultValue={workspace.mode}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <Select value={kind} onValueChange={setKind} disabled={!isAdmin || demo}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="agency">Agency managing multiple creators</SelectItem>
                     <SelectItem value="creator">Solo creator (single account)</SelectItem>
@@ -34,12 +99,12 @@ export default function SettingsPage() {
                 </Select>
               </div>
               <div className="grid gap-2"><Label>Timezone</Label>
-                <Select defaultValue="est"><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="est">Eastern (EST)</SelectItem><SelectItem value="pst">Pacific (PST)</SelectItem><SelectItem value="utc">UTC</SelectItem></SelectContent>
+                <Select value={timezone} onValueChange={setTimezone} disabled={!isAdmin || demo}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>{timezones.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </CardContent>
-            <CardFooter><Button onClick={() => toast("Workspace settings saved")}>Save changes</Button></CardFooter>
+            {isAdmin && !demo && <CardFooter><Button onClick={save} disabled={saving}>Save changes</Button></CardFooter>}
           </Card>
 
           <Card>
@@ -86,13 +151,13 @@ export default function SettingsPage() {
             <CardFooter><Button onClick={() => toast("Bot-kill rules saved")}>Save automation rules</Button></CardFooter>
           </Card>
 
-          <Card className="border-red-500/40">
+          {isOwner && !demo && <Card className="border-red-500/40">
             <CardHeader><CardTitle className="text-red-600">Danger zone</CardTitle><CardDescription>These actions can&apos;t be undone.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-2">
-              <Button variant="outline">Transfer ownership</Button>
-              <Button variant="destructive">Delete workspace</Button>
+              <Button variant="outline" onClick={transfer}>Transfer ownership</Button>
+              <Button variant="destructive" onClick={remove}>Delete workspace</Button>
             </CardContent>
-          </Card>
+          </Card>}
         </div>
       </PageBody>
     </>

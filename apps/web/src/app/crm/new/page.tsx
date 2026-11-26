@@ -12,6 +12,7 @@ import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Logo } from "@/components/logo"
 import { cn } from "@/lib/utils"
+import { api, ApiError, type Workspace } from "@/lib/api"
 
 const steps = [
   { icon: Building2, title: "Workspace" },
@@ -36,7 +37,35 @@ export default function NewWorkspace() {
   const [email, setEmail] = useState("")
   const [role, setRole] = useState("chatter")
 
-  const next = () => (step < 2 ? setStep(step + 1) : router.push("/crm/demo"))
+  const [name, setName] = useState("")
+  const [slug, setSlug] = useState("")
+  const [slugEdited, setSlugEdited] = useState(false)
+  const [created, setCreated] = useState<Workspace | null>(null)
+  const [error, setError] = useState("")
+  const [busy, setBusy] = useState(false)
+
+  const toSlug = (v: string) => v.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40)
+
+  async function createWorkspace() {
+    setError("")
+    setBusy(true)
+    try {
+      const ws = await api<Workspace>("/workspaces", { method: "POST", body: { name, slug, kind: mode } })
+      setCreated(ws)
+      setStep(1)
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return router.replace("/login?next=/crm/new")
+      setError(e instanceof Error ? e.message : "Could not create workspace")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const next = () => {
+    if (step === 0 && !created) return createWorkspace()
+    if (step < 2) return setStep(step + 1)
+    router.push(`/crm/${created!.slug}`)
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-muted/30">
@@ -65,14 +94,14 @@ export default function NewWorkspace() {
                 <CardDescription>Self-serve setup for agencies and solo creators. No manual approval needed.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
-                <div className="grid gap-2"><Label>Workspace name</Label><Input placeholder="Suncoast Agency" defaultValue="Suncoast Agency" /></div>
+                <div className="grid gap-2"><Label>Workspace name</Label><Input placeholder="Suncoast Agency" value={name} maxLength={80} disabled={!!created} onChange={(e) => { setName(e.target.value); if (!slugEdited) setSlug(toSlug(e.target.value)) }} /></div>
                 <div className="grid gap-2">
                   <Label>Workspace URL</Label>
-                  <div className="flex items-center rounded-md border pl-3 text-sm text-muted-foreground">crm.omniofm.com/<Input className="border-0 shadow-none focus-visible:ring-0" defaultValue="suncoast" /></div>
+                  <div className="flex items-center rounded-md border pl-3 text-sm text-muted-foreground">crm.omniofm.com/<Input className="border-0 shadow-none focus-visible:ring-0" placeholder="suncoast" value={slug} disabled={!!created} onChange={(e) => { setSlugEdited(true); setSlug(toSlug(e.target.value)) }} /></div>
                 </div>
                 <div className="grid gap-2">
                   <Label>What best describes you?</Label>
-                  <Select value={mode} onValueChange={(v) => setMode(v as "agency" | "creator")}>
+                  <Select value={mode} disabled={!!created} onValueChange={(v) => setMode(v as "agency" | "creator")}>
                     <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="agency">Agency managing multiple creators</SelectItem>
@@ -80,6 +109,7 @@ export default function NewWorkspace() {
                     </SelectContent>
                   </Select>
                 </div>
+                {error && <p className="text-sm text-destructive">{error}</p>}
               </CardContent>
             </>
           )}
@@ -157,7 +187,7 @@ export default function NewWorkspace() {
             <Button variant="ghost" onClick={() => setStep(step - 1)} disabled={step === 0}>Back</Button>
             <div className="flex gap-2">
               {step > 0 && <Button variant="ghost" onClick={next}>Skip</Button>}
-              <Button onClick={next}>{step === 2 ? "Finish setup" : "Continue"}</Button>
+              <Button onClick={next} disabled={busy || (step === 0 && !created && (name.trim().length < 2 || slug.length < 3))}>{step === 2 ? "Finish setup" : "Continue"}</Button>
             </div>
           </CardFooter>
         </Card>

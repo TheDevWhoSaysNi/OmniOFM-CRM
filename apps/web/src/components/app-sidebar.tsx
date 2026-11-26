@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import {
   BarChart3, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Users,
 } from "lucide-react"
@@ -13,10 +13,18 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { me, workspace } from "@/lib/mock"
+import { initials } from "@/lib/mock"
+import { api } from "@/lib/api"
+import { useWorkspace } from "@/components/workspace-provider"
 
 export function AppSidebar({ ws }: { ws: string }) {
   const pathname = usePathname()
+  const router = useRouter()
+  const { user, workspace, workspaces } = useWorkspace()
+  const logout = async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => {})
+    router.push("/login")
+  }
   const base = `/crm/${ws}`
   const groups = [
     { label: "Workspace", items: [
@@ -42,18 +50,19 @@ export function AppSidebar({ ws }: { ws: string }) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <SidebarMenuButton size="lg">
-                  <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-brand text-brand-foreground font-display font-bold">S</div>
+                  <div className="flex aspect-square size-8 items-center justify-center rounded-lg bg-brand text-brand-foreground font-display font-bold">{workspace.name[0]?.toUpperCase()}</div>
                   <div className="grid flex-1 text-left text-sm leading-tight">
                     <span className="truncate font-semibold">{workspace.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{workspace.plan} plan</span>
+                    <span className="truncate text-xs text-muted-foreground">{workspace.kind === "agency" ? "Agency" : "Solo creator"} · <span className="capitalize">{workspace.role}</span></span>
                   </div>
                   <ChevronsUpDown className="ml-auto" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent className="w-56" align="start">
                 <DropdownMenuLabel className="text-xs text-muted-foreground">Workspaces</DropdownMenuLabel>
-                <DropdownMenuItem>{workspace.name}</DropdownMenuItem>
-                <DropdownMenuItem>Luna Solo</DropdownMenuItem>
+                {(workspaces.length ? workspaces : [workspace]).map((w) => (
+                  <DropdownMenuItem key={w.id} asChild><Link href={`/crm/${w.slug}`}>{w.name}</Link></DropdownMenuItem>
+                ))}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem asChild><Link href="/crm/new">+ New workspace</Link></DropdownMenuItem>
               </DropdownMenuContent>
@@ -84,10 +93,10 @@ export function AppSidebar({ ws }: { ws: string }) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <SidebarMenuButton size="lg">
-                  <Avatar className="size-8 rounded-lg"><AvatarFallback className="rounded-lg">RE</AvatarFallback></Avatar>
+                  <Avatar className="size-8 rounded-lg"><AvatarFallback className="rounded-lg">{initials(user.name || user.email)}</AvatarFallback></Avatar>
                   <div className="grid flex-1 text-left text-sm leading-tight">
-                    <span className="truncate font-medium">{me.name}</span>
-                    <span className="truncate text-xs text-muted-foreground">{me.email}</span>
+                    <span className="truncate font-medium">{user.name || user.email}</span>
+                    <span className="truncate text-xs text-muted-foreground">{user.email}</span>
                   </div>
                   <ChevronsUpDown className="ml-auto" />
                 </SidebarMenuButton>
@@ -97,7 +106,7 @@ export function AppSidebar({ ws }: { ws: string }) {
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild><Link href="/login"><LogOut /> Log out</Link></DropdownMenuItem>
+                <DropdownMenuItem onSelect={logout}><LogOut /> Log out</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuItem>

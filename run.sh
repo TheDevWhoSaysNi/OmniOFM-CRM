@@ -96,7 +96,7 @@ start_app() {
   if [[ "$name" == web ]]; then
     ( cd "$dir" && exec npm run dev ) >>"$log_file" 2>&1 &
   else
-    ( cd "$dir" && exec node --watch src/server.ts ) >>"$log_file" 2>&1 &
+    ( cd "$dir" && exec go run . ) >>"$log_file" 2>&1 &
   fi
   echo $! >"$pid_file"
 
@@ -119,8 +119,9 @@ start_app() {
 
 cmd_setup() {
   command -v node >/dev/null || die "Node.js 22+ is required"
+  command -v go >/dev/null || die "Go 1.24+ is required"
   log "Installing dependencies ..."
-  ( cd "$ROOT" && npm install )
+  ( cd "$ROOT/apps/web" && npm install ) && ( cd "$ROOT/apps/api" && go mod download )
   for name in $APPS; do ensure_env "$name"; done
   log "Setup complete. Next: ./run.sh start"
 }
@@ -153,7 +154,7 @@ case "$cmd" in
     files=(); for name in "${targets[@]}"; do touch "$(app_log "$name")"; files+=("$(app_log "$name")"); done
     tail -n 20 -f "${files[@]}"
     ;;
-  test)    ( cd "$ROOT" && npm test ) ;;
+  test)    ( cd "$ROOT/apps/api" && go test ./... ) ;;
   *)
     sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
     ;;
