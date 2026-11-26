@@ -156,13 +156,13 @@ func requireRole(min string) func(http.Handler) http.Handler {
 func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	m := currentMember(r)
 	ws := Workspace{Role: m.Role}
-	err := s.db.QueryRow(r.Context(), `SELECT id,slug,name,kind,timezone FROM crm_workspaces WHERE id=$1`, m.WorkspaceID).
-		Scan(&ws.ID, &ws.Slug, &ws.Name, &ws.Kind, &ws.Timezone)
+	err := s.db.QueryRow(r.Context(), `SELECT id,slug,name,kind,timezone,
+		EXISTS(SELECT 1 FROM crm_chatter_shifts WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL)
+		FROM crm_workspaces WHERE id=$1`, m.WorkspaceID, currentUser(r).ID).
+		Scan(&ws.ID, &ws.Slug, &ws.Name, &ws.Kind, &ws.Timezone, &ws.OnShift)
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
-	s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_chatter_shifts WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL)`,
-		m.WorkspaceID, currentUser(r).ID).Scan(&ws.OnShift)
 	writeJSON(w, 200, ws)
 }

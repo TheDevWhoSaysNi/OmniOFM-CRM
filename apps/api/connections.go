@@ -82,7 +82,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	before := s.settings(r.Context(), m.WorkspaceID)
 	s.settingsC.del(m.WorkspaceID)
-	if _, err := s.db.Exec(r.Context(), `UPDATE crm_workspaces SET settings=$1 WHERE id=$2`, in, m.WorkspaceID); err != nil {
+	if _, err := s.db.Exec(r.Context(), `UPDATE crm_workspaces SET settings=$1::jsonb WHERE id=$2`, mustJSON(in), m.WorkspaceID); err != nil {
 		serverError(w, r, err)
 		return
 	}

@@ -21,9 +21,9 @@ func openDB(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Remote DB: cache statement descriptions so each query is one round trip
+	// Remote DB: send parse+bind+execute together so each query is one round trip
 	// (safe with Neon's pooler), and keep warm connections to skip TLS handshakes.
-	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeCacheDescribe
+	cfg.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeExec
 	cfg.MinConns = 4
 	cfg.MaxConnIdleTime = 30 * time.Minute
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

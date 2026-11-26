@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -87,8 +88,10 @@ func (s *Server) audit(r *http.Request, wsID, userID *string, action string, det
 	if detail == nil {
 		detail = map[string]any{}
 	}
-	s.db.Exec(r.Context(), `INSERT INTO crm_audit_log(workspace_id,user_id,action,detail,ip) VALUES ($1,$2,$3,$4,$5)`,
-		wsID, userID, action, detail, clientIP(r))
+	if _, err := s.db.Exec(r.Context(), `INSERT INTO crm_audit_log(workspace_id,user_id,action,detail,ip) VALUES ($1,$2,$3,$4::jsonb,$5)`,
+		wsID, userID, action, mustJSON(detail), clientIP(r)); err != nil {
+		log.Printf("audit %s: %v", action, err)
+	}
 }
 
 // POST /api/crm/auth/session {idToken} — verify Firebase token, upsert user, issue session cookie.
@@ -187,3 +190,9 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 }
 
 func currentUser(r *http.Request) *User { return r.Context().Value(userKey).(*User) }
+
+// mustJSON encodes v as a JSON string for jsonb params (exec mode can't encode Go structs itself).
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
