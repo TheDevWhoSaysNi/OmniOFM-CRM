@@ -20,15 +20,17 @@ const steps = [
 ]
 
 const platforms = [
-  { name: "Fanvue", method: "OAuth", soon: false },
+  { name: "Fanvue", method: "Agency or Solo OAuth", soon: false },
+  { name: "OmniOFM Chatbot", method: "Auto-sync roster & bot kill rules (optional)", soon: false },
   { name: "Stacked", method: "OAuth / API key", soon: false },
-  { name: "OnlyFans", method: "Vendor API", soon: true },
   { name: "Telegram", method: "Bot token", soon: false },
+  { name: "OnlyFans", method: "Vendor API", soon: true },
 ]
 
 export default function NewWorkspace() {
   const router = useRouter()
   const [step, setStep] = useState(0)
+  const [mode, setMode] = useState<"agency" | "creator">("agency")
   const [connected, setConnected] = useState<string[]>([])
   const [invites, setInvites] = useState<{ email: string; role: string }[]>([])
   const [email, setEmail] = useState("")
@@ -40,7 +42,7 @@ export default function NewWorkspace() {
     <div className="flex min-h-screen flex-col bg-muted/30">
       <header className="flex h-16 items-center justify-between border-b bg-background px-6">
         <Logo />
-        <span className="text-sm text-muted-foreground">Step {step + 1} of 3</span>
+        <span className="text-sm text-muted-foreground">Self-serve setup · Step {step + 1} of 3</span>
       </header>
       <div className="mx-auto w-full max-w-xl flex-1 px-4 py-10">
         <Progress value={((step + 1) / 3) * 100} className="mb-6" />
@@ -60,7 +62,7 @@ export default function NewWorkspace() {
             <>
               <CardHeader>
                 <CardTitle>Create your workspace</CardTitle>
-                <CardDescription>A workspace holds your creators, team and billing.</CardDescription>
+                <CardDescription>Self-serve setup for agencies and solo creators. No manual approval needed.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
                 <div className="grid gap-2"><Label>Workspace name</Label><Input placeholder="Suncoast Agency" defaultValue="Suncoast Agency" /></div>
@@ -70,11 +72,11 @@ export default function NewWorkspace() {
                 </div>
                 <div className="grid gap-2">
                   <Label>What best describes you?</Label>
-                  <Select defaultValue="agency">
+                  <Select value={mode} onValueChange={(v) => setMode(v as "agency" | "creator")}>
                     <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="agency">Agency managing creators</SelectItem>
-                      <SelectItem value="creator">Solo creator</SelectItem>
+                      <SelectItem value="agency">Agency managing multiple creators</SelectItem>
+                      <SelectItem value="creator">Solo creator (single account)</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -84,8 +86,12 @@ export default function NewWorkspace() {
           {step === 1 && (
             <>
               <CardHeader>
-                <CardTitle>Connect your first platform</CardTitle>
-                <CardDescription>You can add more later from Connections.</CardDescription>
+                <CardTitle>Connect platforms &amp; chatbot</CardTitle>
+                <CardDescription>
+                  {mode === "agency"
+                    ? "Sign in once with your agency login — all creators sync automatically to CRM (and Chatbot if linked) without per-model OAuth."
+                    : "Connect your creator account via OAuth. You can optionally link OmniOFM Chatbot or an external bot later."}
+                </CardDescription>
               </CardHeader>
               <CardContent className="grid gap-3">
                 {platforms.map((p) => {
@@ -110,8 +116,8 @@ export default function NewWorkspace() {
           {step === 2 && (
             <>
               <CardHeader>
-                <CardTitle>Invite your team</CardTitle>
-                <CardDescription>Chatters only see the creators you assign them.</CardDescription>
+                <CardTitle>Add logins &amp; invite your team</CardTitle>
+                <CardDescription>Assign Owner, Admin, Management, or Chatter roles. Chatters only see assigned creators.</CardDescription>
               </CardHeader>
               <CardContent className="grid gap-4">
                 <form

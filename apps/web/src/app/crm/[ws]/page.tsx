@@ -1,5 +1,5 @@
 import Link from "next/link"
-import { AlertTriangle, ArrowRight, Bot, Plug, UserRoundCheck } from "lucide-react"
+import { AlertTriangle, ArrowRight, Bot, MessageSquare, Plug, RefreshCw, UserRoundCheck } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -9,7 +9,7 @@ import { PageBody, PageHeader } from "@/components/page-header"
 import { KpiStrip } from "@/components/kpi-strip"
 import { RevenueChart } from "@/components/revenue-chart"
 import { PlatformBadge } from "@/components/platform-badge"
-import { connections, conversations, creatorById, creators, initials, team, usd } from "@/lib/mock"
+import { connections, conversations, creatorById, creators, initials, team, usd, workspace } from "@/lib/mock"
 
 export default async function Overview({ params }: { params: Promise<{ ws: string }> }) {
   const { ws } = await params
@@ -20,7 +20,14 @@ export default async function Overview({ params }: { params: Promise<{ ws: strin
 
   return (
     <>
-      <PageHeader title="Overview" description="Today across all creators" />
+      <PageHeader title="Overview" description="Today across all creators">
+        <Badge variant="secondary" className="hidden gap-1 sm:inline-flex">
+          <RefreshCw className="size-3" /> {workspace.mode === "agency" ? "Agency · Auto-sync on" : "Solo creator"}
+        </Badge>
+        <Button size="sm" className="h-8 bg-brand text-brand-foreground hover:bg-brand/90" asChild>
+          <Link href={`/crm/${ws}/inbox`}><MessageSquare /> Open inbox</Link>
+        </Button>
+      </PageHeader>
       <PageBody>
         <KpiStrip items={[
           { label: "Earned today", value: "$7,720", delta: 12.4, hint: "vs. yesterday" },
@@ -69,8 +76,13 @@ export default async function Overview({ params }: { params: Promise<{ ws: strin
                   </Link>
                 </li>
               ))}
-              <li className="flex items-center gap-3 bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground">
-                <Bot className="size-4" /> Chatbot credits <span className="font-data ml-auto text-foreground">12,480</span>
+              <li>
+                <Link href={`/crm/${ws}/billing`} className="flex items-center gap-3 bg-muted/40 px-4 py-2.5 text-xs text-muted-foreground hover:bg-muted/70">
+                  <Bot className="size-4" />
+                  <span>Chatbot credits</span>
+                  <span className="font-data ml-auto font-medium text-foreground">{workspace.chatbotCredits.toLocaleString()}</span>
+                  <span className="text-brand">Top up</span>
+                </Link>
               </li>
             </ul>
           </Card>
@@ -78,12 +90,16 @@ export default async function Overview({ params }: { params: Promise<{ ws: strin
 
         <Card className="gap-0 pb-0">
           <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
-            <CardTitle>Creators</CardTitle>
+            <div>
+              <CardTitle>Creators</CardTitle>
+              <p className="mt-0.5 text-xs text-muted-foreground">New agency creators sync automatically into CRM &amp; linked Chatbot</p>
+            </div>
+            <Button variant="ghost" size="sm" className="h-7 text-xs" asChild><Link href={`/crm/${ws}/connections`}>Connections <ArrowRight /></Link></Button>
           </CardHeader>
           <Table>
             <TableHeader>
               <TableRow className="text-xs">
-                <TableHead className="pl-4">Creator</TableHead><TableHead>Platform</TableHead><TableHead className="text-right">Subs</TableHead>
+                <TableHead className="pl-4">Creator</TableHead><TableHead>Platform</TableHead><TableHead className="hidden sm:table-cell">Synced via</TableHead><TableHead className="text-right">Subs</TableHead>
                 <TableHead className="text-right">30d revenue</TableHead><TableHead className="hidden md:table-cell">Chatters</TableHead><TableHead className="pr-4 text-right">Bot</TableHead>
               </TableRow>
             </TableHeader>
@@ -91,16 +107,21 @@ export default async function Overview({ params }: { params: Promise<{ ws: strin
               {creators.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell className="pl-4">
-                    <div className="flex items-center gap-2.5">
+                    <Link href={`/crm/${ws}/inbox`} className="flex items-center gap-2.5 hover:underline">
                       <Avatar className="size-7"><AvatarFallback className="text-[10px]">{initials(c.name)}</AvatarFallback></Avatar>
                       <span className="font-medium">{c.name}</span>
-                    </div>
+                    </Link>
                   </TableCell>
                   <TableCell><PlatformBadge platform={c.platform} /></TableCell>
+                  <TableCell className="hidden text-xs text-muted-foreground sm:table-cell">{c.syncSource}</TableCell>
                   <TableCell className="font-data text-right">{c.subs.toLocaleString()}</TableCell>
                   <TableCell className="font-data text-right text-money">{usd(c.revenue30d)}</TableCell>
                   <TableCell className="hidden text-muted-foreground md:table-cell">{c.chatters.join(", ")}</TableCell>
-                  <TableCell className="pr-4 text-right text-xs">{c.bot ? <span className="text-foreground">On</span> : <span className="text-muted-foreground">Off</span>}</TableCell>
+                  <TableCell className="pr-4 text-right text-xs">
+                    {c.botState === "On" ? <Badge variant="secondary" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">On</Badge>
+                      : c.botState === "Paused (handoff)" ? <Badge variant="secondary" className="bg-amber-500/10 text-amber-700 dark:text-amber-300">Paused</Badge>
+                      : <span className="text-muted-foreground">Off</span>}
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -22,15 +22,21 @@ import { PlatformBadge } from "@/components/platform-badge"
 import { conversations, creatorById, creators, initials, scripts, threads, usd, vault, type Message } from "@/lib/mock"
 import { cn } from "@/lib/utils"
 
+type Note = { body: string; author: string; time: string }
 
 export function Inbox() {
   const [tab, setTab] = useState("all")
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
   const [activeId, setActiveId] = useState(conversations[0].id)
-  const [bot, setBot] = useState<Record<string, boolean>>({ t1: true, t3: true })
+  const [bot, setBot] = useState<Record<string, boolean>>(() => Object.fromEntries(conversations.map((c) => [c.id, c.botActive])))
+  const [killReason, setKillReason] = useState<Record<string, string>>(() => Object.fromEntries(conversations.map((c) => [c.id, c.botKillReason])))
   const [byThread, setByThread] = useState<Record<string, Message[]>>(threads)
   const [read, setRead] = useState<Record<string, boolean>>({ [conversations[0].id]: true })
+  const [tagsByThread, setTagsByThread] = useState<Record<string, string[]>>(() => Object.fromEntries(conversations.map((c) => [c.id, c.tags])))
+  const [notesByThread, setNotesByThread] = useState<Record<string, Note[]>>({
+    t1: [{ body: "Loves beach content. Works night shifts, best time 9pm–1am EST.", author: "Mia", time: "3 days ago" }],
+  })
   const [mobileChat, setMobileChat] = useState(false)
   const endRef = useRef<HTMLDivElement>(null)
   const [text, setText] = useState("")
@@ -72,9 +78,15 @@ export function Inbox() {
       ...(attached ? { ppv: { title: attached.title, price: Number(price) || attached.price, unlocked: false } } : {}),
     }
     setByThread((t) => ({ ...t, [activeId]: [...(t[activeId] ?? []), msg] }))
-    if (bot[activeId]) { setBot({ ...bot, [activeId]: false }); toast("Bot paused — you took over this chat") }
+    if (bot[activeId]) {
+      setBot((b) => ({ ...b, [activeId]: false }))
+      setKillReason((r) => ({ ...r, [activeId]: "Human replied" }))
+      toast("Bot paused — human reply took over this chat")
+    }
     setText(""); setPrice(""); setAttached(null)
   }
+
+  const activeReason = killReason[activeId]
 
   return (
     <div className="flex h-svh min-w-0">
@@ -126,6 +138,7 @@ export function Inbox() {
                   <span className="text-[11px] text-muted-foreground">{creatorById(c.creatorId).name.split(" ")[0]}</span>
                   {c.spend > 0 && <span className="text-[11px] font-medium text-money">{usd(c.spend)}</span>}
                   {c.handoff && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
+                  {bot[c.id] && <Badge variant="secondary" className="h-4 bg-emerald-500/10 px-1 text-[10px] text-emerald-700 dark:text-emerald-300">Bot</Badge>}
                   {unreadOf(c) > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{unreadOf(c)}</span>}
                 </div>
               </div>
@@ -144,10 +157,22 @@ export function Inbox() {
             <div className="truncate text-xs text-muted-foreground">Chatting as {activeCreator.name} · {active.online ? "Online now" : "Offline"}</div>
           </div>
           <div className="ml-auto flex items-center gap-2">
+            {!bot[activeId] && activeReason && (
+              <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">
+                Bot paused · {activeReason}
+              </Badge>
+            )}
             <div className="flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm">
               <Bot className="size-4" />
-              <span className="hidden sm:inline">OmniOFM Bot</span>
-              <Switch checked={!!bot[activeId]} onCheckedChange={(v) => { setBot({ ...bot, [activeId]: v }); toast(v ? "Bot resumed" : "Bot paused") }} />
+              <span className="hidden sm:inline">{active.botProvider}</span>
+              <Switch
+                checked={!!bot[activeId]}
+                onCheckedChange={(v) => {
+                  setBot({ ...bot, [activeId]: v })
+                  setKillReason({ ...killReason, [activeId]: v ? "" : "Manual kill" })
+                  toast(v ? `${active.botProvider} resumed` : `${active.botProvider} paused manually`)
+                }}
+              />
             </div>
             <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
             <Button variant="ghost" size="icon"><MoreVertical /></Button>
@@ -232,7 +257,15 @@ export function Inbox() {
       </div>
 
       {/* Fan sidebar */}
-      {showFan && <FanPanel conv={active} />}
+      {showFan && (
+        <FanPanel
+          conv={active}
+          tags={tagsByThread[activeId] ?? []}
+          onAddTag={(tag) => setTagsByThread((prev) => ({ ...prev, [activeId]: [...(prev[activeId] ?? []), tag] }))}
+          notes={notesByThread[activeId] ?? []}
+          onAddNote={(body) => setNotesByThread((prev) => ({ ...prev, [activeId]: [{ body, author: "You", time: "just now" }, ...(prev[activeId] ?? [])] }))}
+        />
+      )}
     </div>
   )
 }
@@ -272,7 +305,23 @@ function VaultPicker({ onPick, fanOwned }: { onPick: (v: (typeof vault)[number])
 
 export const gradients = ["from-[#dccbc1] to-[#cdb4a8]", "from-[#c8d0da] to-[#b3bfcc]", "from-[#cdd7c8] to-[#b8c6b1]", "from-[#d9c8d0] to-[#c7b0bb]", "from-[#e2d8c5] to-[#d1c3a9]", "from-[#c6d5d7] to-[#adc2c5]"]
 
-function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
+function FanPanel({
+  conv,
+  tags,
+  onAddTag,
+  notes,
+  onAddNote,
+}: {
+  conv: (typeof conversations)[number]
+  tags: string[]
+  onAddTag: (tag: string) => void
+  notes: Note[]
+  onAddNote: (body: string) => void
+}) {
+  const [addingTag, setAddingTag] = useState(false)
+  const [newTag, setNewTag] = useState("")
+  const [noteDraft, setNoteDraft] = useState("")
+
   // Demo profile: mike_88 has full history; other fans get figures derived from their spend.
   const isMike = conv.id === "t1"
   const purchases = isMike
@@ -281,6 +330,22 @@ function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
   const stats = isMike
     ? [["Lifetime", usd(conv.spend)], ["Top purchase", "$100"], ["PPV unlocks", "14"], ["Tips", "$420"]]
     : [["Lifetime", usd(conv.spend)], ["Top purchase", conv.spend ? usd(Math.min(conv.spend, 50)) : "—"], ["PPV unlocks", String(Math.round(conv.spend / 40))], ["Tips", usd(Math.round(conv.spend * 0.2))]]
+
+  function submitTag() {
+    const clean = newTag.trim()
+    if (clean && !tags.includes(clean)) onAddTag(clean)
+    setNewTag("")
+    setAddingTag(false)
+  }
+
+  function submitNote() {
+    const clean = noteDraft.trim()
+    if (!clean) return
+    onAddNote(clean)
+    setNoteDraft("")
+    toast("Team note saved")
+  }
+
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
       <div className="flex h-14 items-center border-b px-4 font-semibold">Fan profile</div>
@@ -290,8 +355,20 @@ function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
             <Avatar className="size-16"><AvatarFallback className="text-lg">{initials(conv.fan)}</AvatarFallback></Avatar>
             <div className="font-semibold">{conv.fan}</div>
             <div className="flex flex-wrap justify-center gap-1">
-              {conv.tags.map((t) => <Badge key={t} variant={t === "Whale" ? "default" : "secondary"}>{t}</Badge>)}
-              <Badge variant="outline" className="cursor-pointer">+ Tag</Badge>
+              {tags.map((t) => <Badge key={t} variant={t === "Whale" ? "default" : "secondary"}>{t}</Badge>)}
+              {addingTag ? (
+                <Input
+                  autoFocus
+                  placeholder="Tag…"
+                  className="h-6 w-24 text-xs"
+                  value={newTag}
+                  onChange={(e) => setNewTag(e.target.value)}
+                  onBlur={submitTag}
+                  onKeyDown={(e) => { if (e.key === "Enter") submitTag(); if (e.key === "Escape") setAddingTag(false) }}
+                />
+              ) : (
+                <Badge variant="outline" className="cursor-pointer" onClick={() => setAddingTag(true)}>+ Tag</Badge>
+              )}
             </div>
           </div>
           <div className="grid grid-cols-2 gap-2">
@@ -327,13 +404,27 @@ function FanPanel({ conv }: { conv: (typeof conversations)[number] }) {
           <Separator />
           <div>
             <div className="mb-2 flex items-center gap-1.5 text-sm font-medium"><StickyNote className="size-4" /> Team notes</div>
-            {isMike ? (
-              <div className="mb-2 rounded-lg bg-amber-500/10 p-3 text-sm">
-                Loves beach content. Works night shifts, best time 9pm–1am EST.
-                <div className="mt-1 text-xs text-muted-foreground">Mia · 3 days ago</div>
+            {notes.length > 0 ? (
+              <div className="mb-2 space-y-2">
+                {notes.map((n, i) => (
+                  <div key={i} className="rounded-lg bg-amber-500/10 p-3 text-sm">
+                    {n.body}
+                    <div className="mt-1 text-xs text-muted-foreground">{n.author} · {n.time}</div>
+                  </div>
+                ))}
               </div>
             ) : <p className="mb-2 text-sm text-muted-foreground">No notes yet.</p>}
-            <Textarea key={conv.id} placeholder="Add a note for the team…" className="min-h-16" />
+            <Textarea
+              key={conv.id}
+              placeholder="Add a note for the team… (Ctrl+Enter to save)"
+              className="min-h-16"
+              value={noteDraft}
+              onChange={(e) => setNoteDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitNote() } }}
+            />
+            {noteDraft.trim() && (
+              <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={submitNote}>Save note</Button>
+            )}
           </div>
         </div>
       </ScrollArea>

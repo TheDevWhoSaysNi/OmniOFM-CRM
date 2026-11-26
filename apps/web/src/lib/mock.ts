@@ -2,24 +2,32 @@
 
 export type Platform = "fanvue" | "stacked" | "onlyfans" | "telegram"
 
-export const workspace = { slug: "demo", name: "Suncoast Agency", plan: "Pro" }
+export const workspace = {
+  slug: "demo",
+  name: "Suncoast Agency",
+  plan: "Pro",
+  mode: "agency" as "agency" | "creator",
+  autoSyncCreators: true,
+  chatbotCredits: 12480,
+  botSpendKillDollars: 500,
+}
 
 export const me = { name: "Ryan Ellenburg", email: "ryan@agency.com", role: "owner" as const }
 
 export const creators = [
-  { id: "c1", name: "Ava Monroe", handle: "@avamonroe", platform: "fanvue" as Platform, subs: 4820, revenue30d: 38450, bot: true, status: "online", chatters: ["Mia", "Jay"] },
-  { id: "c2", name: "Luna Hart", handle: "@lunahart", platform: "fanvue" as Platform, subs: 3105, revenue30d: 27190, bot: true, status: "online", chatters: ["Jay"] },
-  { id: "c3", name: "Sofia Reyes", handle: "@sofiareyes", platform: "stacked" as Platform, subs: 1940, revenue30d: 15820, bot: false, status: "away", chatters: ["Kai"] },
-  { id: "c4", name: "Ivy Chen", handle: "@ivychen", platform: "onlyfans" as Platform, subs: 2670, revenue30d: 21340, bot: false, status: "offline", chatters: ["Mia", "Kai"] },
+  { id: "c1", name: "Ava Monroe", handle: "@avamonroe", platform: "fanvue" as Platform, syncSource: "Fanvue Agency", subs: 4820, revenue30d: 38450, bot: true, botState: "On" as const, status: "online", chatters: ["Mia", "Jay"] },
+  { id: "c2", name: "Luna Hart", handle: "@lunahart", platform: "fanvue" as Platform, syncSource: "OmniOFM Chatbot", subs: 3105, revenue30d: 27190, bot: true, botState: "Paused (handoff)" as const, status: "online", chatters: ["Jay"] },
+  { id: "c3", name: "Sofia Reyes", handle: "@sofiareyes", platform: "stacked" as Platform, syncSource: "Stacked OAuth", subs: 1940, revenue30d: 15820, bot: false, botState: "Off" as const, status: "away", chatters: ["Kai"] },
+  { id: "c4", name: "Ivy Chen", handle: "@ivychen", platform: "onlyfans" as Platform, syncSource: "Vendor API", subs: 2670, revenue30d: 21340, bot: false, botState: "Off" as const, status: "offline", chatters: ["Mia", "Kai"] },
 ]
 
 export const conversations = [
-  { id: "t1", fan: "mike_88", creatorId: "c1", platform: "fanvue" as Platform, last: "you there babe? 👀", time: "2m", unread: 2, spend: 1840, tags: ["Whale", "VIP"], handoff: false, online: true },
-  { id: "t2", fan: "jordan.k", creatorId: "c2", platform: "fanvue" as Platform, last: "how much for the beach set?", time: "6m", unread: 1, spend: 320, tags: ["Buyer"], handoff: true, online: true },
-  { id: "t3", fan: "theo_w", creatorId: "c1", platform: "fanvue" as Platform, last: "Bot: Sent you something special 💕", time: "14m", unread: 0, spend: 95, tags: [], handoff: false, online: false },
-  { id: "t4", fan: "danny_r", creatorId: "c3", platform: "stacked" as Platform, last: "unlocked it, wow", time: "32m", unread: 0, spend: 2410, tags: ["Whale"], handoff: false, online: true },
-  { id: "t5", fan: "chris.p", creatorId: "c4", platform: "onlyfans" as Platform, last: "can you do a custom?", time: "1h", unread: 3, spend: 640, tags: ["Customs"], handoff: true, online: false },
-  { id: "t6", fan: "sam_lee", creatorId: "c2", platform: "fanvue" as Platform, last: "good morning ☀️", time: "2h", unread: 0, spend: 0, tags: ["Time waster"], handoff: false, online: false },
+  { id: "t1", fan: "mike_88", creatorId: "c1", platform: "fanvue" as Platform, last: "you there babe? 👀", time: "2m", unread: 2, spend: 1840, tags: ["Whale", "VIP"], handoff: false, online: true, botActive: false, botKillReason: "Spend ≥ $500", botProvider: "OmniOFM Bot" },
+  { id: "t2", fan: "jordan.k", creatorId: "c2", platform: "fanvue" as Platform, last: "how much for the beach set?", time: "6m", unread: 1, spend: 320, tags: ["Buyer"], handoff: true, online: true, botActive: false, botKillReason: "Needs human", botProvider: "OmniOFM Bot" },
+  { id: "t3", fan: "theo_w", creatorId: "c1", platform: "fanvue" as Platform, last: "Bot: Sent you something special 💕", time: "14m", unread: 0, spend: 95, tags: [], handoff: false, online: false, botActive: true, botKillReason: "", botProvider: "OmniOFM Bot" },
+  { id: "t4", fan: "danny_r", creatorId: "c3", platform: "stacked" as Platform, last: "unlocked it, wow", time: "32m", unread: 0, spend: 2410, tags: ["Whale"], handoff: false, online: true, botActive: false, botKillReason: "Human replied", botProvider: "External Bot" },
+  { id: "t5", fan: "chris.p", creatorId: "c4", platform: "onlyfans" as Platform, last: "can you do a custom?", time: "1h", unread: 3, spend: 640, tags: ["Customs"], handoff: true, online: false, botActive: false, botKillReason: "Spend ≥ $500", botProvider: "External Bot" },
+  { id: "t6", fan: "sam_lee", creatorId: "c2", platform: "fanvue" as Platform, last: "good morning ☀️", time: "2h", unread: 0, spend: 0, tags: ["Time waster"], handoff: false, online: false, botActive: true, botKillReason: "", botProvider: "OmniOFM Bot" },
 ]
 
 export const messages = [
@@ -107,10 +115,25 @@ export const revenueSeries = [
   { day: "Nov 24", subs: 2550, tips: 900, ppv: 3960 }, { day: "Nov 25", subs: 2610, tips: 970, ppv: 4140 },
 ]
 
-export const connections = [
+export type ConnectionItem = {
+  name: string
+  desc: string
+  method: string
+  status: string
+  account: string
+  synced: string
+}
+
+export const connections: { group: string; items: ConnectionItem[] }[] = [
+  { group: "Creator platforms", items: [
+    { name: "Fanvue", desc: "Agency login (auto-syncs all creators) or solo OAuth", method: "OAuth 2.0", status: "Connected", account: "Suncoast Agency (2 creators)", synced: "Live" },
+    { name: "Stacked", desc: "DMs, PPV & earnings for Stacked creators", method: "OAuth / API key", status: "Connected", account: "@sofiareyes", synced: "4 min ago" },
+    { name: "Telegram", desc: "Inbound-first DM funnel & VIP bots", method: "Bot token", status: "Not connected", account: "", synced: "" },
+    { name: "OnlyFans", desc: "Approved vendor bridge (pending vendor selection)", method: "Vendor API", status: "Coming soon", account: "", synced: "" },
+  ]},
   { group: "Chat automation", items: [
-    { name: "OmniOFM Chatbot", desc: "AI auto-replies, handoffs, credits", method: "Service token", status: "Connected", account: "Workspace bound", synced: "Live" },
-    { name: "External chatbot", desc: "Any bot through webhook bridge", method: "Webhook", status: "Not connected", account: "", synced: "" },
+    { name: "OmniOFM Chatbot", desc: "AI auto-replies, kill rules, handoffs & credits", method: "Service token", status: "Connected", account: "Workspace bound", synced: "Live" },
+    { name: "External chatbot", desc: "Plug in any third-party bot via webhook bridge", method: "Webhook", status: "Not connected", account: "", synced: "" },
   ]},
   { group: "Ops & quality", items: [
     { name: "Agency QC", desc: "Chatter shifts, HQ hours, QA scores", method: "Service token", status: "Connected", account: "fanvue-agency-qc", synced: "10 min ago" },

@@ -1,40 +1,46 @@
 # OmniOFM CRM — Product & Functionality Spec
 
-**OmniOFM CRM** (`crm.omniofm.com`) is a **centralized chatting UI, analytics, and connected-services dashboard** for agencies and creators (comparable to **Infloww**, **CreatorHero**, and Fanvue's agency chat view).
+**OmniOFM CRM** (`crm.omniofm.com`) is a **web-first, chatting-first CRM, analytics, and connected-services dashboard** for agencies and solo creators — modeled on **Infloww**, **CreatorHero**, and **Fanvue's native agency chat UI**.
+
+- **Delivery model:** Standard browser tab (`https://crm.omniofm.com`), installable **PWA**, and optional thin Chrome launcher — no heavy desktop app with update/re-login friction (see [`DELIVERY.md`](./DELIVERY.md)).
+- **Self-serve onboarding:** Agencies and solo creators sign up, fill out forms, and connect accounts automatically with minimal human involvement.
 
 ---
 
 ## 1. Boundary: CRM vs. `OmniOFM-Chatbot`
 
-**Two separate products, logins, databases, and UIs:**
+**Two separate products, logins, databases, and UIs** (see [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md)):
 
-| Owns | [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) *(already built)* | `OmniOFM-CRM` *(this repo)* |
+| Owns | [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) | `OmniOFM-CRM` *(this repo)* |
 |---|---|---|
-| **Core Job** | Creator/agency onboarding, Fanvue/Stacked/Telegram OAuth, creator roster sync, AI persona/vibe, auto-replies, heat & handoff rules, AI credit ledger | Multi-service **Connections Hub**, unified human **Chatting UI**, **Vault**, **Scripts & Mass DMs**, **Earnings & Analytics**, and **Chatter Teams / Shifts** |
-| **Platform OAuth** | Owns Fanvue, Stacked, and Telegram onboarding & connection setup | **Does not rebuild Chatbot's OAuth/creator setup.** Connects to `OmniOFM-Chatbot` and other client websites/services via OAuth, API keys, service tokens, or webhooks |
-| **Chat Automation** | Runs the AI bot engine & heat thresholds | Does not run an AI bot; only sends enable/disable signals to connected chatbots if the client plugged one in |
-| **UI System** | Custom themed web app | **Clean default shadcn/ui** + Tailwind CSS v4 |
+| **Core Job** | Simple, customizable AI bot setup: creator/agency onboarding, AI persona/vibe, auto-replies, heat & handoff rules, AI credit ledger | Powerful, customizable **human chatting UI**, **Vault**, **Scripts & Mass DMs**, **Earnings & Analytics**, **Chatter Teams / Shifts**, and **Connections Hub** |
+| **Platform OAuth** | Owns Fanvue, Stacked, and Telegram OAuth for bot users; auto-syncs agency creators | **Auto-syncs creators from `OmniOFM-Chatbot`** when linked; **also supports direct platform OAuth/API connections** (Fanvue, Stacked, etc.) for CRM-only clients or clients using a third-party chatbot |
+| **Chat Automation** | Runs the AI bot engine, heat thresholds, and per-message credit debits | Does not run an AI LLM bot; sends **pause / kill / resume** signals to `OmniOFM-Chatbot` or connected external chatbots and displays credit balances |
+| **Pricing & Billing** | AI message credits (agency is responsible for keeping credits filled) | Separate CRM plan / seat subscription |
+| **UI System** | Simple setup wizard & bot controls | **Clean default shadcn/ui** + Tailwind CSS v4 (Infloww / CreatorHero / Fanvue-style layout) |
 
 ---
 
 ## 2. Design & Route Structure (`/crm/*`)
 
-- **UI System:** Default **shadcn/ui** (neutral SaaS theme, collapsible sidebar, data tables, sheets, popovers, dialogs, charts).
+- **UI System:** Default **shadcn/ui** (neutral SaaS theme, collapsible sidebar, data tables, sheets, popovers, dialogs, charts) modeled after **Fanvue's agency chat view**, **Infloww**, and **CreatorHero**.
 - **Routes:**
-  - Auth: `/crm/login`, `/crm/signup`, `/crm/invites/[token]`
-  - Setup: `/crm/new` (create CRM workspace), `/crm/[ws]/connections` (link client's existing services/websites)
+  - Auth & Invites: `/login`, `/signup`, `/invites/[token]`
+  - Setup: `/crm/new` (create agency or solo creator workspace), `/crm/[ws]/connections` (connect platforms, chatbots, and agency services)
   - Workspace: `/crm/[ws]` (Overview & Earnings), `/crm/[ws]/inbox` (Unified Chatting UI), `/crm/[ws]/vault`, `/crm/[ws]/campaigns` (Scripts & Mass DMs), `/crm/[ws]/analytics`, `/crm/[ws]/team`, `/crm/[ws]/billing`, `/crm/[ws]/settings`
 
 ---
 
-## 3. Suncoast & External Service Connections
+## 3. Platform, Chatbot & Service Connections (`/crm/[ws]/connections`)
 
-Clients connect their existing websites and services into one CRM view using each service's native auth method (Service Token, API Key, OAuth, or Webhook):
+Agencies connect once with their **agency login** (managing dozens of creators without asking each model to run OAuth), while **solo creators** connect their own single account. When an agency adds new creators on Fanvue or via `OmniOFM-Chatbot`, they **automatically sync** into the CRM workspace.
 
-| Service / Site | Auth / Link Method | Data Surfaced in CRM |
+| Service / Platform | Auth / Link Method | Data & Controls Surfaced in CRM |
 |---|---|---|
-| [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) | Service Token (`X-Omni-Service-Token`) or OAuth | Pulls synced creator roster & handoff queue; toggles automation on/off via `/internal/crm/enabled` |
-| **External Chatbots / Chat APIs** | API Key / Webhook Bridge (`CHATBOT_BRIDGE`) | Unified chat threads & pause/resume automation controls |
+| **Fanvue** *(Agency & Creator)* | OAuth 2.0 (PKCE) or synced via `OmniOFM-Chatbot` | Multi-creator roster, live threads, PPV/vault, tips, earnings (`read:chat`, etc.) |
+| **Stacked / OnlyFans / Telegram** | OAuth / API Key / Approved vendor bridge (or via Chatbot) | Creator roster, DMs, and earnings as platform integrations go live |
+| [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) | Service Token (`X-Omni-Service-Token`) | Auto-synced creator roster, license provisioning (`POST /api/chatbot/license`), credit balance (`GET /api/chatbot/credits`), handoff queue, and bot kill/resume (`/internal/crm/enabled`) |
+| **External Chatbots / Chat APIs** | API Key / Webhook Bridge (`CHATBOT_BRIDGE`) | Unified chat threads & pause/resume automation controls for third-party bots |
 | [`fanvue-agency-qc`](https://github.com/suncoast-servers/fanvue-agency-qc) | Service Token (`CRM_BRIDGE_SERVICE_TOKEN`) | Chatter shift sessions, HQ hours sync, QA scores & flags |
 | [`fanvue-intro-followups`](https://github.com/suncoast-servers/fanvue-intro-followups) | Service Token / Webhook | New subscriber follow-up delivery stats |
 | [`NiRepurpose-Pro`](https://github.com/suncoast-servers/NiRepurpose-Pro) / [`NiClean-web`](https://github.com/suncoast-servers/NiClean-web) | API Key / Webhook | Repurposed & metadata-cleaned media ready for CRM Vault |
@@ -45,49 +51,53 @@ Clients connect their existing websites and services into one CRM view using eac
 
 ## 4. Roles & Permissions
 
-One user can belong to multiple CRM workspaces with creator-level scoping for hired chatters:
+Agencies and creators can create additional team logins and invite members across one or more CRM workspaces with **creator-level scoping**:
 
 | Role | Scope | Permissions |
 |---|---|---|
-| **Owner** | Whole workspace | Full control: billing, delete workspace, transfer ownership, all settings |
-| **Admin** | Whole workspace | Connect/disconnect external websites & services, invite team, assign creators, view all earnings |
-| **Manager** | Assigned or all creators | Manage Vault, saved scripts, mass DMs, view chatter shift/QC analytics |
-| **Chatter** | Assigned creators only | Reply in `/crm/[ws]/inbox`, send Vault/PPV media, use scripts, view fan spend panel, log shifts (no billing, no service credentials, no raw Vault downloads) |
+| **Owner** *(Account Owner)* | Whole workspace | Full control: billing, chatbot credit management, delete workspace, transfer ownership, all settings |
+| **Admin** | Whole workspace | Connect/disconnect platforms, chatbots & services, invite team, assign creators, view all earnings |
+| **Manager** *(Management)* | Assigned or all creators | Manage Vault, saved scripts, mass DMs, view chatter shift/QC analytics |
+| **Chatter** *(Member)* | Assigned creators only | Reply in `/crm/[ws]/inbox`, pause/kill bot on a thread, send Vault/PPV media, use scripts, view fan spend panel, log shifts (no billing, no service credentials, no raw Vault downloads) |
 
 ---
 
 ## 5. Functional Requirements
 
-### F1 — Separate Auth & Workspaces (`/crm/login`, `/crm/signup`, `/crm/new`)
-- **F1.1** Firebase Auth (Google Sign-In + Email/Password for owners, managers, and chatters) verified on the backend into an isolated `httpOnly` CRM session cookie (`crm_session`).
-- **F1.2** Separate Postgres (Neon) database and separate workspace/invite lifecycle (`users`, `workspaces`, `workspace_members`, `workspace_invites`, `creator_assignments`).
+### F1 — Self-Serve Onboarding, Auth & Workspaces (`/login`, `/signup`, `/crm/new`)
+- **F1.1** Self-serve signup and workspace creation for both **Agencies** (multi-creator) and **Solo Creators** (single account), requiring minimal or zero manual ops support.
+- **F1.2** Firebase Auth (Google Sign-In + Email/Password for owners, admins, managers, and chatters) verified on the backend into an isolated `httpOnly` CRM session cookie (`crm_session`).
+- **F1.3** Separate PostgreSQL (Neon) database and workspace/invite lifecycle (`users`, `workspaces`, `workspace_members`, `workspace_invites`, `creator_assignments`).
+- **F1.4** Automatic creator provisioning: adding a new creator under a connected agency automatically registers them in the CRM (and linked `OmniOFM-Chatbot` workspace).
 
-### F2 — Multi-Method Service Connections Hub (`/crm/[ws]/connections`)
-- Connect client websites and services via OAuth, API Key, Service Token, or Webhook URL + secret.
-- Displays connection status (`Connected`, `Expired`, `Error`, `Not connected`), last sync timestamp, and disconnect/rotate actions. All secrets encrypted at rest (**AES-256-GCM**) and never returned to the browser.
+### F2 — Multi-Method Connections Hub (`/crm/[ws]/connections`)
+- Connect platforms, `OmniOFM-Chatbot`, external chatbots, and internal services via OAuth, API Key, Service Token, or Webhook URL + secret.
+- Displays connection status (`Connected`, `Needs reconnect`, `Error`, `Not connected`), last sync timestamp, and sync/reconnect/disconnect actions.
+- All secrets encrypted at rest (**AES-256-GCM**) and never returned to the browser.
 
-### F3 — Unified Chatting UI (`/crm/[ws]/inbox`)
-Infloww / CreatorHero-style multi-creator inbox powered by connected services:
-- **F3.1** Searchable thread list across synced creators with filters (`All`, `Unread`, `Needs human`, `Whales / VIPs`).
+### F3 — Unified Chatting UI & Bot Kill Controls (`/crm/[ws]/inbox`)
+Infloww / CreatorHero / Fanvue-style multi-creator inbox:
+- **F3.1** Searchable thread list across synced creators with filters (`All`, `Unread`, `Needs human`, `Whales`, `Online`).
 - **F3.2** Composer with emoji picker, GIFs, Vault media picker, PPV pricing, quoted replies, and `/` script autocomplete.
 - **F3.3** Local cache + SSE live updates for instant thread switching.
-- **F3.4** Optional external-bot pause indicator when a connected chatbot is linked (manual chatter reply signals handoff).
+- **F3.4** **Bot Kill & Handoff Controls:** Displays whether an AI bot (`OmniOFM-Chatbot` or external bot) is active on a thread/creator and supports configurable kill rules — **auto-pause when a human chatter replies**, **manual kill/resume switch**, and **spend/heat threshold handoffs** (e.g., pause bot once a fan pays a set amount so a human closes high-value upsells).
 
 ### F4 — Fan Spender Panel
-Side panel inside the inbox displaying lifetime spend, tips, PPV unlock history, subscription status, custom tags (`VIP`, `Whale`), and shared chatter notes.
+Side panel inside the inbox displaying lifetime spend, tips, PPV unlock history, subscription status, custom tags (`VIP`, `Whale`, `Buyer`, `Customs`), and shared chatter notes.
 
 ### F5 — Vault (`/crm/[ws]/vault`)
-Central media library synced from connected tools (`NiRepurpose-Pro`, platform vaults, uploads) with tags, pricing tiers, purchase tracking (flags media a fan already bought), and no raw downloads for chatters.
+Central media library synced from connected tools (`NiRepurpose-Pro`, platform vaults, uploads) with tags, pricing tiers, purchase tracking (flags media a fan already bought so chatters do not resend it), and no raw downloads for chatters.
 
 ### F6 — Scripts & Mass Campaigns (`/crm/[ws]/campaigns`)
-Categorized sales scripts (`/` shortcuts inside chat), smart fan segments, scheduled mass messages, and auto-unsend timers.
+Categorized sales scripts (`/` shortcuts inside chat), smart fan segments (`Spent > $100`, `Expired 30d`, `All subs`), scheduled mass messages, and auto-unsend timers.
 
 ### F7 — Earnings & Analytics (`/crm/[ws]`, `/crm/[ws]/analytics`)
-- Aggregated gross/net earnings across connected sites/services broken down by creator, source (`Subscriptions`, `Tips`, `PPV`, `Posts`), and date range (`Today`, `7d`, `30d`, custom).
+- Aggregated gross/net earnings across connected platforms/services broken down by creator, source (`Subscriptions`, `Tips`, `PPV`, `Posts`), and date range (`Today`, `7d`, `30d`, custom).
 - Chatter performance: messages sent, response speed, PPV conversion rate, revenue per chatter, and shift hours synced with `fanvue-agency-qc`.
 
-### F8 — CRM Billing (`/crm/[ws]/billing`)
-Separate CRM subscription/seat billing (independent from `OmniOFM-Chatbot` message credits).
+### F8 — CRM Billing & Chatbot Credits (`/crm/[ws]/billing`)
+- **CRM subscription billing:** Plan/seat billing for CRM access (independent from chatbot usage).
+- **Chatbot credits visibility:** When `OmniOFM-Chatbot` is linked, display the agency's live credit balance and usage from the entitlement service (`GET /api/chatbot/credits`); agencies are responsible for keeping credits funded.
 
 ---
 
@@ -95,23 +105,23 @@ Separate CRM subscription/seat billing (independent from `OmniOFM-Chatbot` messa
 
 | Route | Purpose | Minimum Role |
 |---|---|---|
-| `/crm/login` & `/crm/signup` | Firebase auth (Google + Email/Password) | Public |
-| `/crm/new` | Create CRM workspace | Signed-in |
+| `/login`, `/signup`, `/invites/[token]` | Firebase auth (Google + Email/Password) & team invite acceptance | Public |
+| `/crm/new` | Self-serve Agency or Solo Creator workspace setup | Signed-in |
 | `/crm/[ws]` | Overview: today's earnings, active chats, handoffs, connected service health | Chatter+ (scoped) |
-| `/crm/[ws]/inbox` | Unified multi-creator chatting UI + fan spend panel + Vault/scripts | Chatter+ |
+| `/crm/[ws]/inbox` | Unified multi-creator chatting UI + bot kill toggle + fan spend panel + Vault/scripts | Chatter+ |
 | `/crm/[ws]/vault` | Media library, tags, conversion stats, purchase-safe previews | Chatter+ (upload: Manager+) |
 | `/crm/[ws]/campaigns` | Saved scripts & mass DM campaigns | Manager+ |
-| `/crm/[ws]/analytics` | Earnings across connected websites/services + chatter shift analytics | Manager+ |
-| `/crm/[ws]/connections` | Connect client's websites/services (OAuth, API keys, service tokens, webhooks) | Admin+ |
-| `/crm/[ws]/team` | Invites, roles, creator assignments | Admin+ |
-| `/crm/[ws]/billing` | CRM plan/seats billing | Owner / Admin |
-| `/crm/[ws]/settings` | Workspace settings & danger zone | Owner / Admin |
+| `/crm/[ws]/analytics` | Earnings across connected platforms/services + chatter shift analytics | Manager+ |
+| `/crm/[ws]/connections` | Connect platforms, chatbots & services (OAuth, API keys, service tokens, webhooks) | Admin+ |
+| `/crm/[ws]/team` | Create logins/invites, assign roles (`Owner/Admin/Manager/Chatter`) & creators | Admin+ |
+| `/crm/[ws]/billing` | CRM plan/seats billing + linked Chatbot credit balance | Owner / Admin |
+| `/crm/[ws]/settings` | Workspace settings, default bot-kill rules & danger zone | Owner / Admin |
 
 ---
 
 ## 7. Open Questions for Ryan
 
-1. **Infloww / CreatorHero reference:** Can you share a demo login or screenshots for the exact inbox & fan-spend layout?
-2. **v1 Connections:** Which client websites/services must connect in v1 (`OmniOFM-Chatbot` + `fanvue-agency-qc` first, or also `NiRepurpose-Pro` / `usaphones.io` / external chatbots)?
-3. **Auth:** Confirm Firebase Google + Email/Password for hired chatters.
-4. **Infra & Billing:** Confirm `crm.omniofm.com`, VPS port, dedicated Neon DB, and CRM pricing model (per seat, per creator, or monthly tier).
+1. **Infloww / CreatorHero / Fanvue UI Reference:** Can you share a demo login or screenshots of Infloww, CreatorHero, and Fanvue's agency chat UI so the inbox & fan-spend panel match exact chatter workflows?
+2. **v1 Platform & Service Priority:** Confirm v1 launch scope — Fanvue + `OmniOFM-Chatbot` + `fanvue-agency-qc` first, followed by Stacked / Telegram / OnlyFans (once vendor & credentials are set) and `NiRepurpose-Pro` / `usaphones.io`?
+3. **Bot Kill & Auto-Resume Rules:** Confirm exact default rules between CRM and Chatbot (e.g., pause on human reply, spend threshold amount, and whether bot stays off until manually re-enabled or auto-resumes after a cooldown).
+4. **Infra, Auth & Billing:** Confirm Firebase Google + Email/Password for chatters, `crm.omniofm.com` / `crm-dev.omniofm.com` VPS setup, dedicated Neon DB, and CRM pricing model (per seat, per creator, or monthly tier) vs. Chatbot AI credits.
