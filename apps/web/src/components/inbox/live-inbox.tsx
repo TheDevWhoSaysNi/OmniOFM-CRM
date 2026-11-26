@@ -207,7 +207,7 @@ export function LiveInbox() {
                   <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
                   <span className="text-xs text-muted-foreground">{ago(c.lastMessageAt)}</span>
                 </div>
-                <p className="truncate text-xs text-muted-foreground">{c.lastMessage}</p>
+                <p className="truncate text-xs text-muted-foreground">{c.lastMessage || <span className="italic">No messages yet</span>}</p>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
                   {c.totalSpendCents > 0 && <span className="text-[11px] font-medium text-money">{money(c.totalSpendCents)}</span>}

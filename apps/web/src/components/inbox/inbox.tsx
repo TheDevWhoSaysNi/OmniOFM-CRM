@@ -5,7 +5,7 @@ import {
   ArrowLeft, Bot, Check, DollarSign, Image as ImageIcon, Lock, MoreVertical, PanelRight, Paperclip, Search, Send, Smile, Sparkles, StickyNote,
 } from "lucide-react"
 import { toast } from "sonner"
-import { SidebarTrigger } from "@/components/ui/sidebar"
+import { SidebarTrigger, useSidebar } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -29,6 +29,16 @@ type Note = { body: string; author: string; time: string }
 // Real workspaces use the live inbox; /crm/demo keeps the mock demo.
 export function Inbox() {
   const { workspace } = useWorkspace()
+  const { setOpen } = useSidebar()
+  const collapsedOnMount = useRef(false)
+
+  useEffect(() => {
+    if (!collapsedOnMount.current) {
+      collapsedOnMount.current = true
+      setOpen(false)
+    }
+  }, [setOpen])
+
   return workspace.id === "demo" ? <DemoInbox /> : <LiveInbox />
 }
 

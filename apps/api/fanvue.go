@@ -462,13 +462,25 @@ func chatArgs(wsID, creatorID string, chat obj) []any {
 		return nil
 	}
 	last := sub(chat, "lastMessage")
-	sender := "creator"
-	if str(last, "senderRole") == "FAN" {
+	sender := ""
+	switch {
+	case str(last, "senderRole") == "FAN":
 		sender = "fan"
+	case len(last) > 0:
+		sender = "creator"
+	}
+	// Chats with no messages yet (new subscribers) have no lastMessage: use the chat's own times, no text.
+	text := str(last, "text")
+	if text == "" && len(last) > 0 {
+		text = "[media]"
+	}
+	at, err := time.Parse(time.RFC3339, firstNonEmpty(str(last, "sentAt", "createdAt"), str(chat, "lastMessageAt", "createdAt")))
+	if err != nil {
+		at = time.Now()
 	}
 	return []any{wsID, creatorID, str(fan, "uuid"), str(fan, "handle"), firstNonEmpty(str(fan, "displayName", "display_name"), str(fan, "handle")),
 		firstNonEmpty(str(fan, "avatarUrl", "avatar_url"), str(sub(fan, "avatar"), "url")),
-		truncate(firstNonEmpty(str(last, "text"), "[media]"), 500), fanvueTime(last), sender,
+		truncate(text, 500), at, sender,
 		int(num(chat, "unreadMessagesCount", "unreadCount", "unread")), sender == "fan"}
 }
 
