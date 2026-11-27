@@ -1,0 +1,74 @@
+# OmniOFM Chatbot vs OmniOFM CRM
+
+**In one line:** the **Chatbot is the agent** (the AI that replies to fans). The **CRM is the human workspace** that uses the agent through its API and adds everything a chatting team needs.
+
+```
+Fanvue ⇄ Chatbot (agent: AI replies) ⇄ API ⇄ CRM (human inbox + team tools)
+```
+
+Based on Ryan's decisions of 2026-11-27. See [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md) for the full pilot rules.
+
+---
+
+## OmniOFM Chatbot: the agent
+
+| | |
+|---|---|
+| **Job** | Answer fans automatically in the creator's voice |
+| **Who** | An agency or creator who wants automation |
+| **Runs the AI** | Yes. The only app that replies automatically |
+| **Owns** | Bot settings (persona, on/off, heat and spend rules: agency defaults + per-creator overrides), credits, handoff detection, Discord alerts |
+| **Own UI** | Simple: set up the bot, watch it, pause it, reply by hand (for bot-only customers) |
+| **API for other apps** | Pause, resume, take over, read bot state and open handoffs |
+
+## OmniOFM CRM: the workspace that uses the agent
+
+| | |
+|---|---|
+| **Job** | A team of human chatters works every fan and creator from one place (Infloww / CreatorHero style) |
+| **Who** | Agency staff: owner, admin, manager, chatters |
+| **Runs the AI** | No. It calls the Chatbot API to see the bot, pause it or take over |
+| **Adds** | One inbox for many creators and platforms, vault and pay-to-view, scripts, mass messages, creator assignment per chatter, roles, shifts, fan spend and notes |
+| **Other bots** | Can connect other bots later (webhook bot connection) |
+
+---
+
+## Side by side
+
+| Feature | Chatbot | CRM |
+|---|---|---|
+| AI auto-replies | ✅ Runs it | ❌ Uses the Chatbot API |
+| Bot settings (persona, heat, spend) | ✅ | ❌ |
+| See what the bot is doing | ✅ | ✅ via API |
+| Pause bot per fan (until resumed / for a set time) | ✅ | ✅ via API, synced |
+| Take over a chat | ✅ | ✅ via API, synced |
+| Handoffs + Discord alert | ✅ Creates them | ✅ Shows them, synced |
+| Manual replies | ✅ Simple | ✅ Full inbox |
+| Vault, pay-to-view, scripts, mass messages | ❌ | ✅ |
+| Chatter roles, assignments, shifts | ❌ | ✅ |
+| Credits | ✅ One shared pool | Shows the pool + usage per creator |
+| Team and invites | Shared (one team for both) | Shared |
+| Fanvue connection | Shared | Shared |
+| Reporting / dashboard metrics | From Owais's HQ | From Owais's HQ |
+| Public signup, checkout, CRM pricing | On hold | On hold |
+
+---
+
+## How they talk (API)
+
+The CRM calls the Chatbot with the header `X-Omni-Service-Token`:
+
+| Endpoint | What it does |
+|---|---|
+| `POST /internal/crm/provision` | Link a CRM workspace to a Chatbot workspace |
+| `POST /internal/crm/enabled` | Turn the bot on or off for the whole workspace |
+| `POST /internal/crm/pause` | Pause the bot for one fan (`minutes` empty = until resumed). Also takes over open handoffs |
+| `POST /internal/crm/resume` | Give the chat back to the bot |
+| `POST /internal/crm/bot-state` | Bot state per fan + open handoffs, so the CRM can mirror them |
+
+**The rule:** the Chatbot holds the real bot state, because its bot obeys it. The CRM sends commands and copies the state about every 8 seconds.
+
+## Owners
+
+- **Umer:** the inbox and the bot (both apps).
+- **Owais:** HQ reporting and dashboard metrics. Both apps use his numbers.
