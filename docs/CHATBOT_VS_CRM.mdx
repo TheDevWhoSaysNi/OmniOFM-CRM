@@ -6,7 +6,9 @@
 Fanvue ⇄ Chatbot (agent: AI replies) ⇄ API ⇄ CRM (human inbox + team tools)
 ```
 
-Based on Ryan's decisions of 2026-11-27. See [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md) for the full pilot rules.
+Ryan's words: *"Chatbot is a chatbot."* It just chats for the creator or agency, with a simple UI and many settings. The "CRM" is *"not really a CRM, it is mainly a chatting UI"*, like **Infloww**, **CreatorHero** or **Fanvue's own agency chat**: a separate system and cost, very customizable and powerful.
+
+Based on Ryan's messages of 2026-11-26 and decisions of 2026-11-27. See [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md) for the full pilot rules.
 
 ---
 
@@ -67,6 +69,37 @@ The CRM calls the Chatbot with the header `X-Omni-Service-Token`:
 | `POST /internal/crm/bot-state` | Bot state per fan + open handoffs, so the CRM can mirror them |
 
 **The rule:** the Chatbot holds the real bot state, because its bot obeys it. The CRM sends commands and copies the state about every 8 seconds.
+
+## Who uses it
+
+| User | How they connect | Uses |
+|---|---|---|
+| **Agency** (like Ryan's) | One agency Fanvue login covers all its models. No per-model OAuth. Models give full permission when they sign up | Chatbot and/or CRM for every model |
+| **Solo creator** | Their own OAuth for their one account | Chatbot and/or CRM |
+
+Both apps need extra logins with roles: **owner, admin, management, member**.
+
+## Rules for both apps
+
+- **New creators added automatically:** when an agency adds a creator on Fanvue, they appear in both the Chatbot and the CRM.
+- **Bot kill rules:** the bot stops when a human replies, when someone turns it off, or when a fan pays over a set amount.
+- **Credits:** the agency holds the credits and must keep them filled.
+- **Self-serve (long term):** sign up on a web page, fill in the forms, connect, with as few humans involved as possible. On hold for the pilot (2026-11-27).
+- **CRM as a separate paid product (long term):** pricing on hold for the pilot.
+
+## Not done yet
+
+| Gap | Needed from |
+|---|---|
+| CRM look and workflow matching Infloww / CreatorHero / Fanvue agency chat | A login or screen recording from Ryan |
+| What "very customizable" means for the CRM | Ryan |
+| One creator roster shared by both apps (auto-add) | Build after the shared team |
+| Other bots in the CRM | Webhook bot connection exists; real adapters later |
+
+## Next steps (Ryan's order)
+
+1. Make both apps look nice.
+2. Test the bot with the LLM (playground, issue #6).
 
 ## Owners
 
