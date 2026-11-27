@@ -461,7 +461,19 @@ const upsertChatSQL = `INSERT INTO crm_conversations(workspace_id,creator_id,fan
 		last_message_text,last_message_at,last_sender,unread,needs_human)
 	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 	ON CONFLICT (creator_id,fan_external_id) DO UPDATE SET fan_handle=$4, fan_name=$5, fan_avatar_url=$6,
-		last_message_text=$7, last_message_at=$8, last_sender=$9, unread=$10, needs_human=$11
+		last_message_text=$7, last_message_at=$8,
+		last_sender = CASE
+			WHEN crm_conversations.last_sender='chatter' AND $9<>'fan' AND crm_conversations.last_message_at IS NOT NULL
+			     AND abs(extract(epoch FROM crm_conversations.last_message_at - $8)) < 15
+			THEN 'chatter' ELSE $9 END,
+		unread = CASE
+			WHEN crm_conversations.last_sender='chatter' AND $9<>'fan' AND crm_conversations.last_message_at IS NOT NULL
+			     AND abs(extract(epoch FROM crm_conversations.last_message_at - $8)) < 15
+			THEN 0 ELSE $10 END,
+		needs_human = CASE
+			WHEN crm_conversations.last_sender='chatter' AND $9<>'fan' AND crm_conversations.last_message_at IS NOT NULL
+			     AND abs(extract(epoch FROM crm_conversations.last_message_at - $8)) < 15
+			THEN false ELSE $11 END
 	WHERE crm_conversations.last_message_at IS DISTINCT FROM $8
 	RETURNING id`
 
@@ -561,7 +573,19 @@ func (s *Server) fetchMessages(ctx context.Context, convID string) error {
 	if batch.Len() == 0 {
 		return nil
 	}
-	return s.db.SendBatch(ctx, batch).Close()
+	if err := s.db.SendBatch(ctx, batch).Close(); err != nil {
+		return err
+	}
+	s.db.Exec(ctx, `UPDATE crm_conversations v SET
+		last_message_text = CASE WHEN m.text <> '' THEN left(m.text, 500) ELSE '[media]' END,
+		last_message_at = m.created_at,
+		last_sender = m.sender
+	FROM (
+		SELECT text, created_at, sender FROM crm_messages
+		WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 1
+	) m
+	WHERE v.id = $1 AND (v.last_message_at IS NULL OR m.created_at > v.last_message_at)`, convID)
+	return nil
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)

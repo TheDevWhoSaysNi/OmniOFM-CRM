@@ -15,6 +15,7 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { initials } from "@/lib/mock"
 import { api } from "@/lib/api"
+import { clearInboxCache } from "@/lib/inbox-cache"
 import { useWorkspace } from "@/components/workspace-provider"
 
 export function AppSidebar({ ws }: { ws: string }) {
@@ -26,6 +27,7 @@ export function AppSidebar({ ws }: { ws: string }) {
     reload()
   }
   const logout = async () => {
+    clearInboxCache()
     await api("/auth/logout", { method: "POST" }).catch(() => {})
     router.push("/login")
   }

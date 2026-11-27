@@ -39,7 +39,7 @@ export function Inbox() {
     }
   }, [setOpen])
 
-  return workspace.id === "demo" ? <DemoInbox /> : <LiveInbox />
+  return workspace.id === "demo" ? <DemoInbox /> : <LiveInbox key={workspace.slug} />
 }
 
 function DemoInbox() {

@@ -69,7 +69,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	defer done()
 	ping := time.NewTicker(25 * time.Second)
 	defer ping.Stop()
-	fmt.Fprint(w, ": ok\n\n")
+	hello, _ := json.Marshal(map[string]any{"webhooksLive": s.cfg.FanvueWebhookSecret != ""})
+	fmt.Fprintf(w, "event: hello\ndata: %s\n\n", hello)
 	fl.Flush()
 	for {
 		rc.SetWriteDeadline(time.Now().Add(time.Minute))
@@ -212,6 +213,20 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
 		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
+	c.Unread = 0
+	if len(msgs) > 0 {
+		last := msgs[len(msgs)-1]
+		if c.LastMessageAt == nil || last.CreatedAt.After(*c.LastMessageAt) {
+			txt := last.Text
+			if txt == "" {
+				txt = "[media]"
+			}
+			c.LastMessage = truncate(txt, 500)
+			t := last.CreatedAt
+			c.LastMessageAt = &t
+			c.LastSender = last.Sender
+		}
+	}
 	out := map[string]any{"conversation": c, "messages": msgs}
 	if syncErr != nil {
 		out["syncWarning"] = "Could not refresh from Fanvue; showing saved messages."
@@ -251,13 +266,26 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	st := s.settings(r.Context(), m.WorkspaceID)
-	s.db.Exec(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text) VALUES ($1,$2,$3,'chatter',$4,$5)
-		ON CONFLICT DO NOTHING`, m.WorkspaceID, c.ID, extID, u.ID, in.Text)
+	msg := Message{
+		ID:         newToken(),
+		Sender:     "chatter",
+		SentByName: firstNonEmpty(u.Name, u.Email),
+		Text:       in.Text,
+		CreatedAt:  time.Now(),
+	}
+	var dbID string
+	var dbAt time.Time
+	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text) VALUES ($1,$2,$3,'chatter',$4,$5)
+		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4
+		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text).Scan(&dbID, &dbAt); err == nil {
+		msg.ID = dbID
+		msg.CreatedAt = dbAt
+	}
 	s.db.Exec(r.Context(), `UPDATE crm_conversations SET last_message_text=$2, last_message_at=now(), last_sender='chatter', unread=0, needs_human=false,
 		automation_paused = automation_paused OR $3, pause_reason = CASE WHEN $3 AND NOT automation_paused THEN 'Human replied' ELSE pause_reason END
 		WHERE id=$1`, c.ID, truncate(in.Text, 500), st.KillOnHumanReply)
 	s.hub.publish(m.WorkspaceID, event{Type: "message", ID: c.ID})
-	writeJSON(w, 201, map[string]any{"ok": true})
+	writeJSON(w, 201, map[string]any{"ok": true, "message": msg})
 }
 
 // PATCH /w/{ws}/conversations/{id} {tags?, notes?, automationPaused?, pauseMinutes?}

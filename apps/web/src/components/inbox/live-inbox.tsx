@@ -26,6 +26,7 @@ const PAUSE_OPTIONS = [
   { value: "240", label: "Pause 4 hours", minutes: 240, short: "4 hours" },
 ]
 import { api } from "@/lib/api"
+import { readCachedChats, readCachedMsgs, saveCachedChats, saveCachedMsgs, updateCachedChatsInWorkspace } from "@/lib/inbox-cache"
 import { initials } from "@/lib/mock"
 import { cn } from "@/lib/utils"
 
@@ -84,19 +85,24 @@ function ago(iso: string | null) {
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 
 export function LiveInbox() {
-  const { workspace } = useWorkspace()
+  const { user, workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const [tab, setTab] = useState("all")
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
   const [creators, setCreators] = useState<Creator[]>([])
   const [scripts, setScripts] = useState<Script[]>([])
-  const [list, setList] = useState<Conv[] | null>(null)
+  const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
+  const [syncingList, setSyncingList] = useState(false)
+  const [listError, setListError] = useState("")
   const [activeId, setActiveId] = useState<string | null>(null)
   const [active, setActive] = useState<Conv | null>(null)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [warning, setWarning] = useState("")
   const [loadingChat, setLoadingChat] = useState(false)
+  const [syncingMsgs, setSyncingMsgs] = useState(false)
+  const [streaming, setStreaming] = useState(false)
+  const [webhooksLive, setWebhooksLive] = useState(false)
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
   const [mobileChat, setMobileChat] = useState(false)
@@ -105,69 +111,169 @@ export function LiveInbox() {
   const endRef = useRef<HTMLDivElement>(null)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
+  const listSeqRef = useRef(0)
+  const chatSeqRef = useRef(0)
+  const needsResyncRef = useRef(false)
 
   useEffect(() => {
     api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
     api<{ scripts: Script[] }>(`${base}/scripts`).then((d) => setScripts(d.scripts)).catch(() => {})
   }, [base])
 
+  useEffect(() => {
+    if (!q.trim()) {
+      const cached = readCachedChats<Conv>(workspace.slug, tab, creator)
+      if (cached) setList(cached)
+    }
+  }, [workspace.slug, tab, creator, q])
+
   const loadList = useCallback(() => {
+    const seq = ++listSeqRef.current
+    const search = q.trim()
     const p = new URLSearchParams({ filter: tab })
-    if (q.trim()) p.set("q", q.trim())
+    if (search) p.set("q", search)
     if (creator !== "all") p.set("creator", creator)
-    api<{ conversations: Conv[] }>(`${base}/conversations?${p}`)
-      .then((d) => setList(d.conversations))
-      .catch((e) => toast.error(e.message))
-  }, [base, tab, q, creator])
+    setSyncingList(true)
+    return api<{ conversations: Conv[] }>(`${base}/conversations?${p}`)
+      .then((d) => {
+        if (seq !== listSeqRef.current) return
+        if (!search) saveCachedChats(workspace.slug, tab, creator, d.conversations)
+        setList(d.conversations)
+        setListError("")
+      })
+      .catch((e) => {
+        if (seq !== listSeqRef.current) return
+        setListError(e instanceof Error ? e.message : "Could not sync conversations")
+        setList((prev) => prev ?? [])
+      })
+      .finally(() => {
+        if (seq === listSeqRef.current) setSyncingList(false)
+      })
+  }, [base, workspace.slug, tab, q, creator])
 
   useEffect(() => {
-    const t = setTimeout(loadList, q ? 250 : 0)
+    const t = setTimeout(() => { void loadList() }, q ? 250 : 0)
     return () => clearTimeout(t)
   }, [loadList, q])
 
   const loadChat = useCallback((id: string, quiet = false) => {
+    const seq = ++chatSeqRef.current
     if (!quiet) setLoadingChat(true)
-    api<{ conversation: Conv; messages: Msg[]; syncWarning?: string }>(`${base}/conversations/${id}`)
+    setSyncingMsgs(true)
+    return api<{ conversation: Conv; messages: Msg[]; syncWarning?: string }>(`${base}/conversations/${id}`)
       .then((d) => {
-        if (activeRef.current !== id) return
-        setActive(d.conversation)
+        if (activeRef.current !== id || seq !== chatSeqRef.current) return
+        const conv = { ...d.conversation, unread: 0 }
+        saveCachedMsgs(workspace.slug, id, d.messages)
+        setActive(conv)
         setMsgs(d.messages)
         setWarning(d.syncWarning ?? "")
+        setList((prev) => prev?.map((c) => (c.id === id ? conv : c)) ?? prev)
+        updateCachedChatsInWorkspace<Conv>(workspace.slug, (rows) =>
+          rows.map((c) => (c.id === id ? conv : c)),
+        )
       })
-      .catch((e) => toast.error(e.message))
-      .finally(() => setLoadingChat(false))
-  }, [base])
+      .catch((e) => {
+        if (activeRef.current !== id || seq !== chatSeqRef.current) return
+        const msg = e instanceof Error ? e.message : "Could not refresh messages"
+        if (!quiet) toast.error(msg)
+        else setWarning((prev) => prev || "Connection interrupted; showing locally saved messages.")
+      })
+      .finally(() => {
+        if (seq === chatSeqRef.current) {
+          setLoadingChat(false)
+          setSyncingMsgs(false)
+        }
+      })
+  }, [base, workspace.slug])
 
-  // Live updates: refetch list, and the open chat if it changed.
+  // Live updates via SSE: refetch list and active chat on server events, and resync on reconnect.
   useEffect(() => {
     const es = new EventSource(`/api/crm${base}/stream`)
+    const resyncIfNeeded = () => {
+      if (!needsResyncRef.current) return
+      needsResyncRef.current = false
+      void loadList()
+      if (activeRef.current) void loadChat(activeRef.current, true)
+    }
+    es.addEventListener("hello", (e) => {
+      setStreaming(true)
+      try {
+        const d = JSON.parse((e as MessageEvent).data || "{}") as { webhooksLive?: boolean }
+        setWebhooksLive(Boolean(d.webhooksLive))
+      } catch {
+        setWebhooksLive(false)
+      }
+      resyncIfNeeded()
+    })
+    es.onopen = () => {
+      setStreaming(true)
+      resyncIfNeeded()
+    }
     es.onmessage = (e) => {
       try {
-        const ev = JSON.parse(e.data) as { type: string; id: string }
-        loadList()
-        if (ev.id && ev.id === activeRef.current) loadChat(ev.id, true)
+        const ev = JSON.parse(e.data) as { type: string; id?: string }
+        void loadList()
+        if (activeRef.current && (!ev.id || ev.id === activeRef.current)) {
+          void loadChat(activeRef.current, true)
+        }
       } catch {}
     }
-    return () => es.close()
+    es.onerror = () => {
+      setStreaming(false)
+      needsResyncRef.current = true
+    }
+    return () => {
+      es.close()
+      setStreaming(false)
+    }
   }, [base, loadList, loadChat])
 
-  // Like the Chatbot: refresh the open chat from Fanvue every 4s while the tab is visible.
+  // Safety-net background polling + instant catch-up on tab focus / visibility / reconnect so chats never go out of sync.
+  useEffect(() => {
+    const listInterval = streaming && webhooksLive ? 25_000 : 10_000
+    const t = setInterval(() => {
+      if (!document.hidden) void loadList()
+    }, listInterval)
+    const resync = () => {
+      if (document.hidden) return
+      void loadList()
+      if (activeRef.current) void loadChat(activeRef.current, true)
+    }
+    document.addEventListener("visibilitychange", resync)
+    window.addEventListener("focus", resync)
+    window.addEventListener("online", resync)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener("visibilitychange", resync)
+      window.removeEventListener("focus", resync)
+      window.removeEventListener("online", resync)
+    }
+  }, [loadList, loadChat, streaming, webhooksLive])
+
+  // Poll the open chat from Fanvue while the tab is visible.
   useEffect(() => {
     if (!activeId) return
-    const t = setInterval(() => { if (!document.hidden) loadChat(activeId, true) }, 4000)
+    const chatInterval = streaming && webhooksLive ? 15_000 : 4_000
+    const t = setInterval(() => { if (!document.hidden) void loadChat(activeId, true) }, chatInterval)
     return () => clearInterval(t)
-  }, [activeId, loadChat])
+  }, [activeId, loadChat, streaming, webhooksLive])
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
 
   function open(id: string, showOnMobile = true) {
+    const cachedMsgs = readCachedMsgs<Msg>(workspace.slug, id)
     setActiveId(id)
     setActive(list?.find((c) => c.id === id) ?? null)
-    setMsgs([])
+    setMsgs(cachedMsgs ?? [])
+    setWarning("")
     setText("")
     if (showOnMobile) setMobileChat(true)
     setList((l) => l?.map((c) => (c.id === id ? { ...c, unread: 0 } : c)) ?? l)
-    loadChat(id)
+    updateCachedChatsInWorkspace<Conv>(workspace.slug, (rows) =>
+      rows.map((c) => (c.id === id ? { ...c, unread: 0 } : c)),
+    )
+    void loadChat(id, Boolean(cachedMsgs?.length))
   }
 
   // Open the first (most recent) conversation by default once the list loads.
@@ -178,25 +284,90 @@ export function LiveInbox() {
 
   async function patch(body: Record<string, unknown>, ok?: string) {
     if (!active) return
+    const targetId = active.id
+    const applyLocal = (c: Conv): Conv => {
+      if (c.id !== targetId) return c
+      const next = { ...c }
+      if (Array.isArray(body.tags)) next.tags = body.tags as string[]
+      if (typeof body.notes === "string") next.notes = body.notes
+      if (typeof body.automationPaused === "boolean") {
+        next.automationPaused = body.automationPaused
+        next.needsHuman = false
+        if (!body.automationPaused) {
+          next.pauseReason = ""
+          next.pausedUntil = null
+        } else {
+          const mins = typeof body.pauseMinutes === "number" ? body.pauseMinutes : 0
+          next.pausedUntil = mins > 0 ? new Date(Date.now() + mins * 60_000).toISOString() : null
+        }
+      }
+      return next
+    }
+    setActive((prev) => (prev ? applyLocal(prev) : prev))
+    setList((prev) => prev?.map(applyLocal) ?? prev)
+    updateCachedChatsInWorkspace<Conv>(workspace.slug, (rows) => rows.map(applyLocal))
+
     try {
-      const r = await api<{ warning?: string }>(`${base}/conversations/${active.id}`, { method: "PATCH", body })
+      const r = await api<{ warning?: string }>(`${base}/conversations/${targetId}`, { method: "PATCH", body })
       if (r?.warning) toast.warning(r.warning)
       else if (ok) toast(ok)
-      loadChat(active.id, true)
-      loadList()
+      void loadChat(targetId, true)
+      void loadList()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not save")
+      void loadChat(targetId, true)
+      void loadList()
     }
   }
 
   async function send(vaultAssetId?: string) {
     if (!active || (!text.trim() && !vaultAssetId) || sending) return
+    const targetId = active.id
+    const bodyText = text.trim() || "PPV"
     setSending(true)
     try {
-      await api(`${base}/conversations/${active.id}/messages`, { method: "POST", body: { text: text.trim() || "PPV", ...(vaultAssetId ? { vaultAssetId } : {}) } })
+      const res = await api<{ ok: boolean; message?: Msg }>(`${base}/conversations/${targetId}/messages`, {
+        method: "POST",
+        body: { text: bodyText, ...(vaultAssetId ? { vaultAssetId } : {}) },
+      })
+      const created: Msg = res.message ?? {
+        id: `local-${Date.now()}`,
+        sender: "chatter",
+        sentByName: user.name || user.email,
+        text: bodyText,
+        tipCents: 0,
+        priceCents: 0,
+        vaultTitle: "",
+        mediaCount: 0,
+        mediaType: "",
+        gifUrl: "",
+        unlocked: false,
+        createdAt: new Date().toISOString(),
+      }
+      setMsgs((prev) => {
+        const next = prev.some((m) => m.id === created.id) ? prev : [...prev, created]
+        saveCachedMsgs(workspace.slug, targetId, next)
+        return next
+      })
+      const nowIso = created.createdAt || new Date().toISOString()
+      const updateConv = (rows: Conv[]) =>
+        rows
+          .map((c) =>
+            c.id === targetId
+              ? { ...c, lastMessage: bodyText.slice(0, 500), lastMessageAt: nowIso, lastSender: "chatter", unread: 0, needsHuman: false }
+              : c,
+          )
+          .sort((a, b) => (b.lastMessageAt ? Date.parse(b.lastMessageAt) : 0) - (a.lastMessageAt ? Date.parse(a.lastMessageAt) : 0))
+      setActive((prev) =>
+        prev && prev.id === targetId
+          ? { ...prev, lastMessage: bodyText.slice(0, 500), lastMessageAt: nowIso, lastSender: "chatter", unread: 0, needsHuman: false }
+          : prev,
+      )
+      setList((prev) => (prev ? updateConv(prev) : prev))
+      updateCachedChatsInWorkspace<Conv>(workspace.slug, updateConv)
       setText("")
-      loadChat(active.id, true)
-      loadList()
+      void loadChat(targetId, true)
+      void loadList()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Message not sent")
     } finally {
@@ -214,8 +385,21 @@ export function LiveInbox() {
         <div className="flex h-14 items-center gap-2 border-b px-3">
           <SidebarTrigger />
           <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
-          <Badge variant="secondary" className="ml-auto">{totalUnread} unread</Badge>
+          <span
+            title={streaming ? "Live updates connected" : "Background sync active"}
+            className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
+          >
+            <span className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+            {syncingList ? "Syncing…" : null}
+          </span>
+          <Badge variant="secondary">{totalUnread} unread</Badge>
         </div>
+        {listError && (
+          <div className="flex items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-3 shrink-0" />
+            <span className="truncate">{listError}</span>
+          </div>
+        )}
         <div className="space-y-2 border-b p-3">
           <div className="relative">
             <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
@@ -288,7 +472,10 @@ export function LiveInbox() {
               </Avatar>
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-sm font-medium">{fanLabel(active)} <Badge variant="outline" className="capitalize">{active.platform}</Badge></div>
-                <div className="truncate text-xs text-muted-foreground">Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</div>
+                <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+                  <span>Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</span>
+                  {syncingMsgs && <span className="text-[11px] opacity-75">· Syncing…</span>}
+                </div>
               </div>
               <div className="ml-auto flex items-center gap-2">
                 {active.automationPaused && (

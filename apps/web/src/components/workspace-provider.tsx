@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation"
 import { Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { api, ApiError, type User, type Workspace } from "@/lib/api"
+import { clearInboxCache } from "@/lib/inbox-cache"
 import { me as mockMe, workspace as mockWs } from "@/lib/mock"
 
 type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; reload: () => void }
@@ -123,6 +124,7 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
             type="button"
             className="underline"
             onClick={async () => {
+              clearInboxCache()
               await api("/auth/logout", { method: "POST" }).catch(() => {})
               router.push(`/login?next=${encodeURIComponent(pathname)}`)
             }}
