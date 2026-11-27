@@ -23,7 +23,7 @@ export const useWorkspace = () => useContext(WorkspaceContext)
 type LoadState =
   | { status: "loading"; ws: string }
   | { status: "ready"; ws: string; ctx: Omit<Ctx, "reload"> }
-  | { status: "missing"; ws: string; workspaces?: Workspace[] }
+  | { status: "missing"; ws: string; workspaces?: Workspace[]; email?: string }
   | { status: "error"; ws: string; message: string }
 
 const isTransient = (e: unknown) => !(e instanceof ApiError) || e.status >= 500 || e.status === 429
@@ -81,9 +81,9 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
           return
         }
         if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
-          const me = await api<{ workspaces: Workspace[] }>("/me", { signal: ctrl.signal }).catch(() => null)
+          const me = await api<{ user: User; workspaces: Workspace[] }>("/me", { signal: ctrl.signal }).catch(() => null)
           if (ctrl.signal.aborted) return
-          setState({ status: "missing", ws, workspaces: me?.workspaces })
+          setState({ status: "missing", ws, workspaces: me?.workspaces, email: me?.user.email })
           return
         }
         setState((prev) => {
@@ -106,6 +106,11 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3 p-4 text-sm">
         <p className="font-medium">Workspace not found</p>
+        {active.email && (
+          <p className="text-xs text-muted-foreground">
+            You&apos;re signed in as {active.email}, which isn&apos;t a member of &ldquo;{ws}&rdquo;.
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-center gap-3 text-muted-foreground">
           {active.workspaces?.[0] && (
             <Link href={`/crm/${active.workspaces[0].slug}`} className="underline">
@@ -114,6 +119,16 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
           )}
           <Link href="/crm/new" className="underline">Create a workspace</Link>
           <button type="button" onClick={reload} className="underline">Retry</button>
+          <button
+            type="button"
+            className="underline"
+            onClick={async () => {
+              await api("/auth/logout", { method: "POST" }).catch(() => {})
+              router.push(`/login?next=${encodeURIComponent(pathname)}`)
+            }}
+          >
+            Switch account
+          </button>
         </div>
       </div>
     )
