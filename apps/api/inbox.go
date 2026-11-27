@@ -103,6 +103,7 @@ type Conversation struct {
 	NeedsHuman       bool       `json:"needsHuman"`
 	AutomationPaused bool       `json:"automationPaused"`
 	PauseReason      string     `json:"pauseReason"`
+	PausedUntil      *time.Time `json:"pausedUntil"`
 	TotalSpendCents  int64      `json:"totalSpendCents"`
 	Tags             []string   `json:"tags"`
 	Notes            string     `json:"notes"`
@@ -114,12 +115,12 @@ const scopeSQL = `($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.
 func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["manager"] }
 
 const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
-	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.total_spend_cents,v.tags,v.notes`
+	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes`
 
 func scanConv(row pgx.CollectableRow) (Conversation, error) {
 	var x Conversation
 	return x, row.Scan(&x.ID, &x.CreatorID, &x.CreatorName, &x.Platform, &x.FanHandle, &x.FanName, &x.FanAvatarURL, &x.LastMessage,
-		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.TotalSpendCents, &x.Tags, &x.Notes)
+		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes)
 }
 
 // GET /w/{ws}/conversations?filter=all|unread|human|whales&q=&creator=
@@ -259,7 +260,8 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, map[string]any{"ok": true})
 }
 
-// PATCH /w/{ws}/conversations/{id} {tags?, notes?, automationPaused?}
+// PATCH /w/{ws}/conversations/{id} {tags?, notes?, automationPaused?, pauseMinutes?}
+// pauseMinutes: 0/absent = paused until resumed, else 5..10080. Pausing also takes over (clears needs-human).
 func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
 	m := currentMember(r)
 	c, err := s.loadConv(r)
@@ -271,6 +273,7 @@ func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
 		Tags             *[]string `json:"tags"`
 		Notes            *string   `json:"notes"`
 		AutomationPaused *bool     `json:"automationPaused"`
+		PauseMinutes     int       `json:"pauseMinutes"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
@@ -296,20 +299,34 @@ func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
 		}
 		s.db.Exec(r.Context(), `UPDATE crm_conversations SET notes=$2 WHERE id=$1`, c.ID, *in.Notes)
 	}
+	warning := ""
 	if in.AutomationPaused != nil {
-		reason := ""
-		if *in.AutomationPaused {
-			reason = "Paused by " + currentUser(r).Name
+		paused, mins := *in.AutomationPaused, in.PauseMinutes
+		if paused && mins != 0 && (mins < 5 || mins > 7*24*60) {
+			fail(w, 400, "pause must be 5 minutes to 7 days")
+			return
 		}
-		s.db.Exec(r.Context(), `UPDATE crm_conversations SET automation_paused=$2, pause_reason=$3, needs_human=$2 WHERE id=$1`, c.ID, *in.AutomationPaused, reason)
+		reason, until := "", (*time.Time)(nil)
+		if paused {
+			reason = "Paused by " + currentUser(r).Name
+			if mins > 0 {
+				t := time.Now().Add(time.Duration(mins) * time.Minute)
+				until = &t
+			}
+		}
+		s.db.Exec(r.Context(), `UPDATE crm_conversations SET automation_paused=$2, pause_reason=$3, paused_until=$4, needs_human=false WHERE id=$1`,
+			c.ID, paused, reason, until)
+		if err := s.botControl(r.Context(), m.WorkspaceID, c.ID, paused, mins, currentUser(r).Name); err != nil {
+			warning = "Saved here, but the Chatbot could not be updated: " + err.Error()
+		}
 	}
 	s.hub.publish(m.WorkspaceID, event{Type: "conversation", ID: c.ID})
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "warning": warning})
 }
 
 // resumeLoop auto-resumes paused conversations after 24h of inactivity when the workspace chose "24h".
 func (s *Server) resumeLoop(ctx context.Context) {
-	t := time.NewTicker(10 * time.Minute)
+	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
 		select {
@@ -318,7 +335,11 @@ func (s *Server) resumeLoop(ctx context.Context) {
 		case <-t.C:
 			s.db.Exec(ctx, `UPDATE crm_conversations v SET automation_paused=false, pause_reason='', needs_human=false
 				FROM crm_workspaces w WHERE w.id=v.workspace_id AND w.settings->>'afterPause'='24h'
-				AND v.automation_paused AND v.last_message_at < now() - interval '24 hours'`)
+				AND v.automation_paused AND v.paused_until IS NULL AND v.last_message_at < now() - interval '24 hours'`)
+			// Timed pauses that ran out, unless a chatter replied in the last 10 minutes (still handling the chat).
+			s.db.Exec(ctx, `UPDATE crm_conversations SET automation_paused=false, pause_reason='', paused_until=NULL
+				WHERE automation_paused AND paused_until <= now()
+				AND NOT (last_sender='chatter' AND last_message_at > now() - interval '10 minutes')`)
 		}
 	}
 }

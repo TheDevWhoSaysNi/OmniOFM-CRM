@@ -7,16 +7,51 @@
 
 ---
 
+## Pilot decisions (Ryan, 2026-11-27)
+
+These replace any older note below that disagrees with them. They apply to the internal pilot with our two agency accounts.
+
+**Owners:** Umer owns the inbox and the bot. Owais owns HQ reporting and dashboard metrics. If the inbox needs reporting or shift data, use Owais's numbers so both apps match.
+
+### Feature list: who has what
+
+| Feature | Chatbot | CRM | Rule |
+|---|---|---|---|
+| Manual replies (human chat) | Yes | Yes | Both apps can see what the bot is doing, pause it and take over |
+| Handoffs | Yes | Yes | Shown in both, plus a Discord alert for the pilot. Taking over in one app updates the other |
+| Pause per subscriber | Yes | Yes | Two modes: until manually resumed, or for a set time. Both cancel queued bot replies. The timer does not restart the bot while a chatter is still in the chat |
+| Fanvue connection | Shared | Shared | One shared connection setup for the two agency accounts |
+| Team and invites | Shared | Shared | One team and one set of invites for both apps. Only admins can open the dashboard in the first test |
+| Bot settings (heat, spend triggers) | Yes | Pause and take over only | Agency defaults, with overrides per creator |
+| Credits | Yes | Show only | One shared Chatbot credit pool, with usage shown per creator |
+| Reporting, dashboard metrics, shift data | Show Owais's numbers | Show Owais's numbers | Owned by Owais (HQ) |
+| Public signup, checkout, CRM pricing | On hold | On hold | Parked for the pilot |
+
+### What changes from the earlier plan
+
+| Before | Now |
+|---|---|
+| Human chat moves to the CRM only | Human chat stays in **both** apps |
+| Handoffs mainly in the Chatbot, "Open in CRM" link | Handoffs in **both**, synced, plus a Discord alert |
+| Separate login and team per app | **One** team and one set of invites |
+| Each app connects to Fanvue on its own | **Shared** Fanvue connection |
+| Bot settings only per creator | Agency defaults + per-creator overrides |
+| Separate CRM plan / seat subscription | **On hold**. Only the shared credit pool for the pilot |
+| CRM analytics built in the CRM | Reporting numbers come from Owais's HQ |
+| Self-serve signup and checkout | **On hold** |
+
+---
+
 ## 1. Boundary: CRM vs. `OmniOFM-Chatbot`
 
-**Two separate products, logins, databases, and UIs** (see [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md)):
+**Two products with separate UIs** that share one team, one Fanvue connection and one credit pool for the pilot (see [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md)):
 
 | Owns | [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) | `OmniOFM-CRM` *(this repo)* |
 |---|---|---|
 | **Core Job** | Simple, customizable AI bot setup: creator/agency onboarding, AI persona/vibe, auto-replies, heat & handoff rules, AI credit ledger | Powerful, customizable **human chatting UI**, **Vault**, **Scripts & Mass DMs**, **Earnings & Analytics**, **Chatter Teams / Shifts**, and **Connections Hub** |
 | **Platform OAuth** | Owns Fanvue, Stacked, and Telegram OAuth for bot users; auto-syncs agency creators | **Auto-syncs creators from `OmniOFM-Chatbot`** when linked; **also supports direct platform OAuth/API connections** (Fanvue, Stacked, etc.) for CRM-only clients or clients using a third-party chatbot |
 | **Chat Automation** | Runs the AI bot engine, heat thresholds, and per-message credit debits | Does not run an AI LLM bot; sends **pause / kill / resume** signals to `OmniOFM-Chatbot` or connected external chatbots and displays credit balances |
-| **Pricing & Billing** | AI message credits (agency is responsible for keeping credits filled) | Separate CRM plan / seat subscription |
+| **Pricing & Billing** | One shared AI credit pool (usage shown per creator) | Shows the shared pool. CRM pricing **on hold** |
 | **UI System** | Simple setup wizard & bot controls | **Clean default shadcn/ui** + Tailwind CSS v4 (Infloww / CreatorHero / Fanvue-style layout) |
 
 ---
@@ -96,7 +131,7 @@ Categorized sales scripts (`/` shortcuts inside chat), smart fan segments (`Spen
 - Chatter performance: messages sent, response speed, PPV conversion rate, revenue per chatter, and shift hours synced with `fanvue-agency-qc`.
 
 ### F8 — CRM Billing & Chatbot Credits (`/crm/[ws]/billing`)
-- **CRM subscription billing:** Plan/seat billing for CRM access (independent from chatbot usage).
+- **CRM subscription billing:** **On hold** for the pilot (Ryan, 2026-11-27).
 - **Chatbot credits visibility:** When `OmniOFM-Chatbot` is linked, display the agency's live credit balance and usage from the entitlement service (`GET /api/chatbot/credits`); agencies are responsible for keeping credits funded.
 
 ---
@@ -120,6 +155,8 @@ Categorized sales scripts (`/` shortcuts inside chat), smart fan segments (`Spen
 ---
 
 ## 7. Open Questions for Ryan
+
+> Questions 3 and 4 (pause rules, pricing) are answered in **Pilot decisions** at the top.
 
 1. **Infloww / CreatorHero / Fanvue UI Reference:** Can you share a demo login or screenshots of Infloww, CreatorHero, and Fanvue's agency chat UI so the inbox & fan-spend panel match exact chatter workflows?
 2. **v1 Platform & Service Priority:** Confirm v1 launch scope — Fanvue + `OmniOFM-Chatbot` + `fanvue-agency-qc` first, followed by Stacked / Telegram / OnlyFans (once vendor & credentials are set) and `NiRepurpose-Pro` / `usaphones.io`?

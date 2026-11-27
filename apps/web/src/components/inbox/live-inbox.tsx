@@ -13,11 +13,18 @@ import { Input } from "@/components/ui/input"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
-import { Switch } from "@/components/ui/switch"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWorkspace } from "@/components/workspace-provider"
+
+// Pause the bot for one fan (Ryan, 2026-11-27): until resumed, or for a set time. Synced with OmniOFM Chatbot.
+const PAUSE_OPTIONS = [
+  { value: "hold", label: "Take over · pause until I resume", minutes: 0, short: "" },
+  { value: "30", label: "Pause 30 minutes", minutes: 30, short: "30 minutes" },
+  { value: "60", label: "Pause 1 hour", minutes: 60, short: "1 hour" },
+  { value: "240", label: "Pause 4 hours", minutes: 240, short: "4 hours" },
+]
 import { api } from "@/lib/api"
 import { initials } from "@/lib/mock"
 import { cn } from "@/lib/utils"
@@ -25,7 +32,7 @@ import { cn } from "@/lib/utils"
 type Conv = {
   id: string; creatorId: string; creatorName: string; platform: string; fanHandle: string; fanName: string; fanAvatarUrl: string
   lastMessage: string; lastMessageAt: string | null; lastSender: string; unread: number; needsHuman: boolean
-  automationPaused: boolean; pauseReason: string; totalSpendCents: number; tags: string[]; notes: string
+  automationPaused: boolean; pauseReason: string; pausedUntil?: string | null; totalSpendCents: number; tags: string[]; notes: string
 }
 type Msg = {
   id: string; sender: string; sentByName: string; text: string; tipCents: number; priceCents: number; vaultTitle: string
@@ -172,8 +179,9 @@ export function LiveInbox() {
   async function patch(body: Record<string, unknown>, ok?: string) {
     if (!active) return
     try {
-      await api(`${base}/conversations/${active.id}`, { method: "PATCH", body })
-      if (ok) toast(ok)
+      const r = await api<{ warning?: string }>(`${base}/conversations/${active.id}`, { method: "PATCH", body })
+      if (r?.warning) toast.warning(r.warning)
+      else if (ok) toast(ok)
       loadChat(active.id, true)
       loadList()
     } catch (e) {
@@ -283,15 +291,26 @@ export function LiveInbox() {
                 <div className="truncate text-xs text-muted-foreground">Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</div>
               </div>
               <div className="ml-auto flex items-center gap-2">
-                {active.automationPaused && active.pauseReason && (
-                  <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">Bot paused · {active.pauseReason}</Badge>
+                {active.automationPaused && (
+                  <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">
+                    {active.pausedUntil ? `Bot paused until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Bot paused"}
+                    {active.pauseReason && ` · ${active.pauseReason}`}
+                  </Badge>
                 )}
-                <div className="flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm">
-                  <Bot className="size-4" />
-                  <span className="hidden sm:inline">Bot</span>
-                  <Switch checked={!active.automationPaused}
-                    onCheckedChange={(on) => patch({ automationPaused: !on }, on ? "Bot resumed for this chat" : "Bot paused for this chat")} />
-                </div>
+                <Select value="" onValueChange={(v) => {
+                  const o = PAUSE_OPTIONS.find((x) => x.value === v)
+                  if (v === "resume") patch({ automationPaused: false }, "Bot resumed for this chat")
+                  else if (o) patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
+                }}>
+                  <SelectTrigger size="sm" className="gap-1.5" aria-label="Bot control">
+                    <Bot className="size-4" />
+                    <SelectValue placeholder={active.automationPaused ? (active.needsHuman ? "Take over" : "Bot paused") : "Bot on"} />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    {PAUSE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                    {active.automationPaused && <SelectItem value="resume">Resume bot</SelectItem>}
+                  </SelectContent>
+                </Select>
                 <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
               </div>
             </div>

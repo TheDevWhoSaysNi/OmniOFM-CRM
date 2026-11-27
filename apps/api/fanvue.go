@@ -317,6 +317,7 @@ func (s *Server) syncLoop(ctx context.Context) {
 				s.syncConnection(ctx, id)
 			}
 		}
+		s.mirrorAllBotState(ctx)
 		select {
 		case <-ctx.Done():
 			return

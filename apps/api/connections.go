@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -167,6 +168,11 @@ func (s *Server) deleteConnection(w http.ResponseWriter, r *http.Request) {
 // ---- OmniOFM Chatbot (service token) ----
 
 func (s *Server) chatbotCall(ctx context.Context, path string, body any) error {
+	return s.chatbotDo(ctx, path, body, nil)
+}
+
+// chatbotDo POSTs to the Chatbot and decodes the reply into out (when not nil).
+func (s *Server) chatbotDo(ctx context.Context, path string, body any, out any) error {
 	if s.cfg.ChatbotURL == "" || s.cfg.ChatbotToken == "" {
 		return nil // not configured: nothing to notify
 	}
@@ -186,12 +192,16 @@ func (s *Server) chatbotCall(ctx context.Context, path string, body any) error {
 		return fmt.Errorf("chatbot unreachable")
 	}
 	defer res.Body.Close()
-	var out struct {
-		Error string `json:"error"`
-	}
-	json.NewDecoder(res.Body).Decode(&out)
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 4<<20))
 	if res.StatusCode >= 300 {
-		return fmt.Errorf("chatbot: %s", firstNonEmpty(out.Error, res.Status))
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(raw, &e)
+		return fmt.Errorf("chatbot: %s", firstNonEmpty(e.Error, res.Status))
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
 	}
 	return nil
 }
