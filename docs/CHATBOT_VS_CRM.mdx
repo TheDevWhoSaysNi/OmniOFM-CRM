@@ -125,19 +125,21 @@ Behavior tags: **Lonely One** (wants connection), **Quick Buyer** (buys fast, li
 
 ### Chatbot: when the bot hands over to a human
 
+Rules run before the AI, so these always reach a human (`ruleHandoffReason` in `@omniofm/core`).
+
 | Trigger | Status |
 |---|---|
 | Fan tips or pays over the set amount | ✅ |
 | Heat score over the threshold | ✅ |
 | Age red flag (under 18) | ✅ |
 | Too many bot turns | ✅ |
-| Fan asks for a **custom, call, video or to meet** | ⬜ |
-| Fan asks **if it's a bot** or really her | ⬜ |
-| **Complaints, refunds, chargebacks**, price arguing | ⬜ |
-| Fan is a **whale**, or spends a lot in one session | 🟡 (spend trigger exists; whale tag to add) |
-| Fan sends a **voice note, photo or video** | ⬜ |
-| **Emotional distress** or a legal red flag | ⬜ |
-| Conversation **going in circles** | ⬜ |
+| Fan asks for a **custom, call, video or to meet** | ✅ |
+| Fan asks **if it's a bot** or really her | ✅ |
+| **Complaints, refunds, chargebacks**, price arguing | ✅ |
+| Fan is a **whale**, or spends a lot in one session | ✅ ($500 in 4h or $2,000 total, creator bot) |
+| Fan sends a **voice note, photo or video** | ✅ |
+| **Emotional distress** or a legal red flag | ✅ |
+| Conversation **going in circles** | ✅ |
 
 ## Not done yet
 

@@ -7,3 +7,4 @@ dist/
 .DS_Store
 .run/
 *adminsdk*.json
+apps/api/api

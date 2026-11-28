@@ -21,12 +21,14 @@ import { campaigns as mockCampaigns, scripts as mockScripts } from "@/lib/mock"
 type Campaign = {
   id: string; name: string; creatorId: string | null; creatorName: string; segment: string; message: string
   status: string; sentCount: number; failedCount: number; audience: number; sentAt: string | null; createdAt: string
+  scheduledAt?: string | null; autoUnsend?: boolean; unsentCount?: number
 }
 type Script = { id: string; shortcut: string; category: string; body: string; priceCents: number }
 type Creator = { id: string; displayName: string }
 
-const segments: Record<string, string> = { all: "All fans", spenders: "Spent anything", whales: "Whales", no_spend: "Never spent" }
-const statusVariant: Record<string, "default" | "secondary" | "outline" | "destructive"> = { sent: "default", sending: "secondary", draft: "outline", failed: "destructive" }
+// Whales and the "No mass" list are always left out (Ryan: whales get personal messages only).
+const segments: Record<string, string> = { all: "All fans", spenders: "Spent anything", no_spend: "Never spent", ghosts: "Ghosts (silent fans)" }
+const statusVariant: Record<string, "default" | "secondary" | "outline" | "destructive"> = { sent: "default", sending: "secondary", draft: "outline", scheduled: "secondary", failed: "destructive" }
 
 const demoCampaigns: Campaign[] = mockCampaigns.map((c) => ({
   id: c.id, name: c.name, creatorId: null, creatorName: c.creator, segment: "all", message: "", status: c.status === "Sent" ? "sent" : "draft",
@@ -40,13 +42,19 @@ function NewCampaign({ base, creators, onDone }: { base: string; creators: Creat
   const [creatorId, setCreatorId] = useState("all")
   const [segment, setSegment] = useState("all")
   const [message, setMessage] = useState("")
+  const [when, setWhen] = useState("")
+  const [autoUnsend, setAutoUnsend] = useState(true)
   const [busy, setBusy] = useState(false)
 
   async function save() {
     setBusy(true)
     try {
-      await api(`${base}/campaigns`, { method: "POST", body: { name, creatorId: creatorId === "all" ? null : creatorId, segment, message } })
-      toast.success("Draft saved")
+      await api(`${base}/campaigns`, { method: "POST", body: {
+        name, creatorId: creatorId === "all" ? null : creatorId, segment, message, autoUnsend,
+        ...(when ? { scheduledAt: new Date(when).toISOString() } : {}),
+      } })
+      toast.success(when ? "Scheduled" : "Draft saved")
+      setWhen("")
       setOpen(false)
       setName("")
       setMessage("")
@@ -63,7 +71,7 @@ function NewCampaign({ base, creators, onDone }: { base: string; creators: Creat
       <Button size="sm" className="h-8" onClick={() => setOpen(true)}><Plus /> New mass DM</Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-lg">
-          <DialogHeader><DialogTitle>New mass message</DialogTitle><DialogDescription>Saved as a draft. You&apos;ll see the audience size before sending.</DialogDescription></DialogHeader>
+          <DialogHeader><DialogTitle>New mass message</DialogTitle><DialogDescription>Keep it a short, curious opener to get a reply. Send the PPV only after the fan answers. Whales and the &quot;No mass&quot; list never get mass messages.</DialogDescription></DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-2"><Label>Name</Label><Input maxLength={80} placeholder="Weekend drop" value={name} onChange={(e) => setName(e.target.value)} /></div>
             <div className="grid grid-cols-2 gap-3">
@@ -79,8 +87,17 @@ function NewCampaign({ base, creators, onDone }: { base: string; creators: Creat
               </div>
             </div>
             <div className="grid gap-2"><Label>Message</Label><Textarea maxLength={2000} placeholder="Hey babe, I've got something special for you tonight…" value={message} onChange={(e) => setMessage(e.target.value)} /></div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid gap-2"><Label>Schedule (optional)</Label>
+                <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+              </div>
+              <label className="flex items-end gap-2 pb-2 text-sm">
+                <input type="checkbox" className="size-4" checked={autoUnsend} onChange={(e) => setAutoUnsend(e.target.checked)} />
+                Unsend if not opened in 24h
+              </label>
+            </div>
           </div>
-          <DialogFooter><Button onClick={save} disabled={busy || !name.trim() || !message.trim()}>{busy && <Loader2 className="animate-spin" />} Save draft</Button></DialogFooter>
+          <DialogFooter><Button onClick={save} disabled={busy || !name.trim() || !message.trim()}>{busy && <Loader2 className="animate-spin" />} {when ? "Schedule" : "Save draft"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
     </>
@@ -191,20 +208,20 @@ export default function CampaignsPage() {
                     <TableRow key={c.id}>
                       <TableCell>
                         <div className="font-medium">{c.name}</div>
-                        <div className="text-xs text-muted-foreground">{c.creatorName} · {c.sentAt ? new Date(c.sentAt).toLocaleString() : "not sent"}</div>
+                        <div className="text-xs text-muted-foreground">{c.creatorName} · {c.sentAt ? new Date(c.sentAt).toLocaleString() : c.scheduledAt ? `scheduled ${new Date(c.scheduledAt).toLocaleString()}` : "not sent"}</div>
                       </TableCell>
-                      <TableCell><Badge variant="outline">{segments[c.segment] ?? c.segment}</Badge>{c.status === "draft" && <span className="ml-2 text-xs text-muted-foreground">{c.audience} fans</span>}</TableCell>
-                      <TableCell>{c.sentCount.toLocaleString()}{c.failedCount > 0 && <span className="ml-1 text-xs text-destructive">({c.failedCount} failed)</span>}</TableCell>
+                      <TableCell><Badge variant="outline">{segments[c.segment] ?? c.segment}</Badge>{(c.status === "draft" || c.status === "scheduled") && <span className="ml-2 text-xs text-muted-foreground">{c.audience} fans</span>}</TableCell>
+                      <TableCell>{c.sentCount.toLocaleString()}{c.failedCount > 0 && <span className="ml-1 text-xs text-destructive">({c.failedCount} failed)</span>}{(c.unsentCount ?? 0) > 0 && <span className="ml-1 text-xs text-muted-foreground">({c.unsentCount} unsent, not opened)</span>}</TableCell>
                       <TableCell><Badge variant={statusVariant[c.status]} className="capitalize">{c.status === "sending" && <Loader2 className="animate-spin" />}{c.status}</Badge></TableCell>
                       <TableCell className="text-right">
-                        {c.status === "draft" && !demo && (
+                        {(c.status === "draft" || c.status === "scheduled") && !demo && (
                           <div className="flex justify-end gap-1">
                             <Button size="sm" variant="outline" className="h-7" disabled={c.audience === 0}
                               onClick={() => confirm(`Send "${c.name}" to ${c.audience} fans now? This can't be undone.`) && act(() => api(`${base}/campaigns/${c.id}/send`, { method: "POST" }), "Sending started")}>
                               <Send /> Send
                             </Button>
                             <Button size="icon" variant="ghost" className="size-7"
-                              onClick={() => confirm(`Delete draft "${c.name}"?`) && act(() => api(`${base}/campaigns/${c.id}`, { method: "DELETE" }), "Draft deleted")}>
+                              onClick={() => confirm(`Delete "${c.name}"?`) && act(() => api(`${base}/campaigns/${c.id}`, { method: "DELETE" }), "Deleted")}>
                               <Trash2 />
                             </Button>
                           </div>

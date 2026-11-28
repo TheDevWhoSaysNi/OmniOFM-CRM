@@ -74,7 +74,7 @@ Agencies connect once with their **agency login** (managing dozens of creators w
 |---|---|---|
 | **Fanvue** *(Agency & Creator)* | OAuth 2.0 (PKCE) or synced via `OmniOFM-Chatbot` | Multi-creator roster, live threads, PPV/vault, tips, earnings (`read:chat`, etc.) |
 | **Stacked / OnlyFans / Telegram** | OAuth / API Key / Approved vendor bridge (or via Chatbot) | Creator roster, DMs, and earnings as platform integrations go live |
-| [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) | Service Token (`X-Omni-Service-Token`) | Auto-synced creator roster, license provisioning (`POST /api/chatbot/license`), credit balance (`GET /api/chatbot/credits`), handoff queue, and bot kill/resume (`/internal/crm/enabled`) |
+| [`OmniOFM-Chatbot`](https://github.com/suncoast-servers/OmniOFM-Chatbot) | Service Token (`X-Omni-Service-Token`) | Auto-synced creator roster, license provisioning (`POST /api/chatbot/license`), credit balance (`GET /api/chatbot/credits`), handoff queue, bot on/off (`/internal/crm/enabled`), pause/resume one fan (`/internal/crm/pause`, `/internal/crm/resume`) and bot state + open handoffs (`/internal/crm/bot-state`, mirrored every ~8 s) |
 | **External Chatbots / Chat APIs** | API Key / Webhook Bridge (`CHATBOT_BRIDGE`) | Unified chat threads & pause/resume automation controls for third-party bots |
 | [`fanvue-agency-qc`](https://github.com/suncoast-servers/fanvue-agency-qc) | Service Token (`CRM_BRIDGE_SERVICE_TOKEN`) | Chatter shift sessions, HQ hours sync, QA scores & flags |
 | [`fanvue-intro-followups`](https://github.com/suncoast-servers/fanvue-intro-followups) | Service Token / Webhook | New subscriber follow-up delivery stats |
@@ -102,7 +102,7 @@ Agencies and creators can create additional team logins and invite members acros
 ### F1 — Self-Serve Onboarding, Auth & Workspaces (`/login`, `/signup`, `/crm/new`)
 - **F1.1** Self-serve signup and workspace creation for both **Agencies** (multi-creator) and **Solo Creators** (single account), requiring minimal or zero manual ops support.
 - **F1.2** Firebase Auth (Google Sign-In + Email/Password for owners, admins, managers, and chatters) verified on the backend into an isolated `httpOnly` CRM session cookie (`crm_session`).
-- **F1.3** Separate PostgreSQL (Neon) database and workspace/invite lifecycle (`users`, `workspaces`, `workspace_members`, `workspace_invites`, `creator_assignments`).
+- **F1.3** Same PostgreSQL (Neon) as the Chatbot; every CRM table starts with `crm_` (`crm_users`, `crm_workspaces`, `crm_workspace_members`, `crm_workspace_invites`, `crm_creator_assignments`, …).
 - **F1.4** Automatic creator provisioning: adding a new creator under a connected agency automatically registers them in the CRM (and linked `OmniOFM-Chatbot` workspace).
 
 ### F2 — Multi-Method Connections Hub (`/crm/[ws]/connections`)
@@ -112,19 +112,31 @@ Agencies and creators can create additional team logins and invite members acros
 
 ### F3 — Unified Chatting UI & Bot Kill Controls (`/crm/[ws]/inbox`)
 Infloww / CreatorHero / Fanvue-style multi-creator inbox:
-- **F3.1** Searchable thread list across synced creators with filters (`All`, `Unread`, `Needs human`, `Whales`, `Online`).
+- **F3.1** Searchable thread list across synced creators with views: `All`, `Unread`, `Needs human`, `Whales`, plus (Ryan, 2026-11-28):
+  - **My shift:** fan wrote last and is unread or within the last 24 h; whales first, then oldest first. Reply speed is the #1 driver of sales.
+  - **Follow up:** we spoke last over 24 h ago, or got a PPV and didn't buy (6 h+). Skips Time Wasters.
+- **F3.1a** **Shift hand-over notes** for the next shift (notes button in the inbox).
 - **F3.2** Composer with emoji picker, GIFs, Vault media picker, PPV pricing, quoted replies, and `/` script autocomplete.
 - **F3.3** Local cache + SSE live updates for instant thread switching.
-- **F3.4** **Bot Kill & Handoff Controls:** Displays whether an AI bot (`OmniOFM-Chatbot` or external bot) is active on a thread/creator and supports configurable kill rules — **auto-pause when a human chatter replies**, **manual kill/resume switch**, and **spend/heat threshold handoffs** (e.g., pause bot once a fan pays a set amount so a human closes high-value upsells).
+- **F3.4** **Bot Kill & Handoff Controls:** Displays whether an AI bot (`OmniOFM-Chatbot` or external bot) is active on a thread/creator and supports configurable kill rules — **auto-pause when a human chatter replies**, **manual kill/resume switch**, and **spend/heat threshold handoffs** (e.g., pause bot once a fan pays a set amount so a human closes high-value upsells). Pause per fan: until resumed or for a set time (30 m / 1 h / 4 h); the timer doesn't restart the bot while a chatter acted in the last 10 min.
 
 ### F4 — Fan Spender Panel
-Side panel inside the inbox displaying lifetime spend, tips, PPV unlock history, subscription status, custom tags (`VIP`, `Whale`, `Buyer`, `Customs`), and shared chatter notes.
+Side panel inside the inbox displaying lifetime spend, tips, PPV unlock history, subscription status, tags and shared chatter notes.
+- **LAWN profile:** Location, Age, Work, Name.
+- **Preset tags (one click):** Whale, Time Waster, GFE, Lonely One, Quick Buyer, Content-Only, Ghost, No mass.
+- **Auto tags:** **Whale** at $500+ within 4 h or $2,000+ total; **Ghost** when silent for X days (default 7), removed when the fan writes again.
 
 ### F5 — Vault (`/crm/[ws]/vault`)
 Central media library synced from connected tools (`NiRepurpose-Pro`, platform vaults, uploads) with tags, pricing tiers, purchase tracking (flags media a fan already bought so chatters do not resend it), and no raw downloads for chatters.
+- **Send from the inbox:** vault media with an optional PPV price ($3–$500); uploaded to Fanvue once per creator and reused.
+- **Purchase check:** blocks resending an item the fan already got or bought, unless the chatter clicks "Send anyway".
+- **Price ladder:** hint showing the fan's highest bought PPV and the next vault price above it. Bundles: to build.
 
 ### F6 — Scripts & Mass Campaigns (`/crm/[ws]/campaigns`)
-Categorized sales scripts (`/` shortcuts inside chat), smart fan segments (`Spent > $100`, `Expired 30d`, `All subs`), scheduled mass messages, and auto-unsend timers.
+Categorized sales scripts (`/` shortcuts inside chat), fan segments (`All`, `Spenders`, `No spend`, `Ghosts`), scheduled mass messages, and auto-unsend.
+- **Rules (Ryan, 2026-11-28):** short curiosity openers, never a cold PPV (PPV only after the fan replies).
+- **Never** sent to whales or fans tagged **No mass**; whales get personal messages only.
+- **Auto-unsend:** messages still unread after ~24 h are deleted (Fanvue `isRead` + delete message).
 
 ### F7 — Earnings & Analytics (`/crm/[ws]`, `/crm/[ws]/analytics`)
 - Aggregated gross/net earnings across connected platforms/services broken down by creator, source (`Subscriptions`, `Tips`, `PPV`, `Posts`), and date range (`Today`, `7d`, `30d`, custom).
@@ -156,7 +168,7 @@ Categorized sales scripts (`/` shortcuts inside chat), smart fan segments (`Spen
 
 ## 7. Open Questions for Ryan
 
-> Questions 3 and 4 (pause rules, pricing) are answered in **Pilot decisions** at the top.
+> Questions 3 and 4 (pause rules, pricing) are answered in **Pilot decisions** at the top. The chatter workflow (shift, fan types, PPV, mass rules) was answered on 2026-11-28 and is in F3–F6. Build status: [`CRM_IMPLEMENTATION_PLAN.mdx`](./CRM_IMPLEMENTATION_PLAN.mdx).
 
 1. **Infloww / CreatorHero / Fanvue UI Reference:** Can you share a demo login or screenshots of Infloww, CreatorHero, and Fanvue's agency chat UI so the inbox & fan-spend panel match exact chatter workflows?
 2. **v1 Platform & Service Priority:** Confirm v1 launch scope — Fanvue + `OmniOFM-Chatbot` + `fanvue-agency-qc` first, followed by Stacked / Telegram / OnlyFans (once vendor & credentials are set) and `NiRepurpose-Pro` / `usaphones.io`?

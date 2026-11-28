@@ -68,16 +68,16 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | One inbox across all creators: search, filters (All, Unread, Needs human, Whales) | ✅ |
 | Live updates, photos, videos, GIFs, pay-to-view badges, image preview | ✅ |
 | Reply to fans | ✅ |
-| **Shift view: unread + last 24 hours, oldest first** | ⬜ |
-| **Whales and top spenders on top** | ⬜ |
-| **Follow-up list:** fans who went quiet, or got a PPV and didn't buy | ⬜ |
+| **Shift view: unread + last 24 hours, oldest first** | ✅ "My shift" view |
+| **Whales and top spenders on top** | ✅ in the shift view |
+| **Follow-up list:** fans who went quiet, or got a PPV and didn't buy | ✅ "Follow up" view (skips Time Wasters) |
 | Fan panel: spend, tags, notes | ✅ |
-| **LAWN profile fields:** Location, Age, Work, Name | ⬜ |
-| **Preset fan types:** Whale, Time Waster, GFE | ⬜ (free tags exist) |
-| **Behavior tags:** Lonely One, Quick Buyer, Content-Only, Ghost | ⬜ |
-| **Auto-tag Whale:** $500+ within a few hours, or $2,000+ total | ⬜ |
-| **Auto-tag Ghost:** subscribed but silent for X days | ⬜ |
-| **Shift hand-over note** for the next shift | ⬜ |
+| **LAWN profile fields:** Location, Age, Work, Name | ✅ fan panel |
+| **Preset fan types:** Whale, Time Waster, GFE | ✅ quick tags |
+| **Behavior tags:** Lonely One, Quick Buyer, Content-Only, Ghost | ✅ quick tags |
+| **Auto-tag Whale:** $500+ within a few hours, or $2,000+ total | ✅ every 2 min (4-hour window) |
+| **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
+| **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
 | Emoji, quoted replies, `/` script shortcuts in the composer | 🟡 scripts exist; composer shortcuts to build |
 
 ## Phase 4: Bot control (with the Chatbot)
@@ -97,16 +97,16 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | Feature | Status |
 |---|---|
 | Vault upload, tags, prices (R2) | ✅ |
-| **Send vault media and PPV from the inbox** | ⬜ (reuse the Chatbot's send-media) |
-| **Purchase history check:** warn before resending something the fan owns | ⬜ |
-| **Price ladder:** start cheap, step up as the fan buys | ⬜ |
+| **Send vault media and PPV from the inbox** | ✅ uploaded to Fanvue once per creator (not yet tested live) |
+| **Purchase history check:** warn before resending something the fan owns | ✅ blocks with "Send anyway" |
+| **Price ladder:** start cheap, step up as the fan buys | ✅ hint with the next vault price |
 | Bundles | ⬜ |
 | Saved scripts | ✅ |
 | Mass message campaigns | 🟡 basic send |
-| **Mass message rules:** short opener, PPV only after the fan replies | ⬜ |
-| **Never mass message whales** or fans on the **no-mass-message list** | ⬜ |
-| **Auto-unsend unopened mass messages after ~24 h** | ⬜ (if the Fanvue API allows) |
-| Scheduled mass messages | ⬜ |
+| **Mass message rules:** short opener, PPV only after the fan replies | ✅ text-only openers + guidance |
+| **Never mass message whales** or fans on the **no-mass-message list** | ✅ always excluded ("No mass" tag) |
+| **Auto-unsend unopened mass messages after ~24 h** | ✅ uses Fanvue `isRead` + delete message (not yet tested live) |
+| Scheduled mass messages | ✅ |
 
 ## Phase 6: Shifts, reporting, billing
 

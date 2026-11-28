@@ -121,6 +121,8 @@ func main() {
 	s.initCaches()
 	go s.syncLoop(ctx)
 	go s.resumeLoop(ctx)
+	go s.autoTagLoop(ctx)
+	go s.campaignLoop(ctx)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -200,6 +202,8 @@ func (s *Server) routes() http.Handler {
 					r.Get("/vault", s.listVault)
 					r.Get("/scripts", s.listScripts)
 					r.Post("/shift", s.setShift)
+					r.Get("/shift-notes", s.listShiftNotes)
+					r.Post("/shift-notes", s.addShiftNote)
 
 					// Manager+.
 					r.Group(func(r chi.Router) {

@@ -108,6 +108,7 @@ type Conversation struct {
 	TotalSpendCents  int64      `json:"totalSpendCents"`
 	Tags             []string   `json:"tags"`
 	Notes            string     `json:"notes"`
+	Lawn             Lawn       `json:"lawn"`
 }
 
 // scopeSQL limits chatters to assigned creators. $2 = see-all flag, $3 = user id.
@@ -116,27 +117,39 @@ const scopeSQL = `($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.
 func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["manager"] }
 
 const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
-	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes`
+	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn`
 
 func scanConv(row pgx.CollectableRow) (Conversation, error) {
 	var x Conversation
 	return x, row.Scan(&x.ID, &x.CreatorID, &x.CreatorName, &x.Platform, &x.FanHandle, &x.FanName, &x.FanAvatarURL, &x.LastMessage,
-		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes)
+		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes, &x.Lawn)
 }
 
-// GET /w/{ws}/conversations?filter=all|unread|human|whales&q=&creator=
+// GET /w/{ws}/conversations?filter=all|shift|unread|human|whales|followup&q=&creator=
+// shift: fans waiting on a reply (unread or last 24h), whales first, then oldest first (Ryan: reply speed sells).
+// followup: fans who went quiet after our message, or got a PPV and didn't buy.
 func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	q := r.URL.Query()
 	where := []string{"v.workspace_id=$1", scopeSQL}
 	args := []any{m.WorkspaceID, seeAll(m), u.ID}
+	order := "v.last_message_at DESC NULLS LAST"
 	switch q.Get("filter") {
 	case "unread":
 		where = append(where, "v.unread > 0")
 	case "human":
 		where = append(where, "(v.needs_human OR v.automation_paused)")
 	case "whales":
-		where = append(where, fmt.Sprintf("v.total_spend_cents >= %d", s.settings(r.Context(), m.WorkspaceID).SpendKillDollars*100))
+		where = append(where, "('Whale' = ANY(v.tags) OR v.total_spend_cents >= 200000)")
+	case "shift":
+		where = append(where, "v.last_sender='fan' AND (v.unread > 0 OR v.last_message_at > now() - interval '24 hours')")
+		order = "('Whale' = ANY(v.tags)) DESC, v.total_spend_cents DESC, v.last_message_at ASC NULLS LAST"
+	case "followup":
+		where = append(where, `NOT ('Time Waster' = ANY(v.tags)) AND (
+			(v.last_sender IN ('creator','chatter','bot') AND v.last_message_at < now() - interval '24 hours' AND v.last_message_at > now() - interval '30 days')
+			OR EXISTS(SELECT 1 FROM crm_messages pm WHERE pm.conversation_id=v.id AND pm.sender<>'fan' AND pm.price_cents > 0 AND NOT pm.unlocked
+				AND pm.created_at < now() - interval '6 hours' AND pm.created_at > now() - interval '14 days'))`)
+		order = "v.total_spend_cents DESC, v.last_message_at ASC NULLS LAST"
 	}
 	if c := q.Get("creator"); c != "" {
 		args = append(args, c)
@@ -147,7 +160,7 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 		where = append(where, fmt.Sprintf("(v.fan_handle ILIKE $%[1]d OR v.fan_name ILIKE $%[1]d OR v.last_message_text ILIKE $%[1]d)", len(args)))
 	}
 	rows, _ := s.db.Query(r.Context(), `SELECT `+convCols+` FROM crm_conversations v JOIN crm_creators c ON c.id=v.creator_id
-		WHERE `+strings.Join(where, " AND ")+` ORDER BY v.last_message_at DESC NULLS LAST LIMIT 200`, args...)
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY `+order+` LIMIT 200`, args...)
 	list, err := pgx.CollectRows(rows, scanConv)
 	if err != nil {
 		serverError(w, r, err)
@@ -227,7 +240,7 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 			c.LastSender = last.Sender
 		}
 	}
-	out := map[string]any{"conversation": c, "messages": msgs}
+	out := map[string]any{"conversation": c, "messages": msgs, "ladder": s.ladder(r.Context(), currentMember(r).WorkspaceID, c.ID)}
 	if syncErr != nil {
 		out["syncWarning"] = "Could not refresh from Fanvue; showing saved messages."
 	}
@@ -245,24 +258,54 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text         string `json:"text"`
 		VaultAssetID string `json:"vaultAssetId"`
+		PriceCents   int64  `json:"priceCents"` // PPV price; 0 = the vault price
+		Force        bool   `json:"force"`      // send even if the fan already has this media
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
 		return
 	}
 	in.Text = strings.TrimSpace(in.Text)
-	if in.Text == "" || len(in.Text) > 4000 {
+	if (in.Text == "" && in.VaultAssetID == "") || len(in.Text) > 4000 {
 		fail(w, 400, "message must be 1-4000 characters")
 		return
 	}
+	var mediaType string
 	if in.VaultAssetID != "" {
-		// Media attach to Fanvue needs their upload flow; not wired yet, so refuse rather than send text only.
-		fail(w, 501, "sending vault media to Fanvue is not supported yet")
-		return
+		var vaultPrice int64
+		if err := s.db.QueryRow(r.Context(), `SELECT a.price_cents, a.media_type FROM crm_vault_assets a JOIN crm_conversations v ON v.id=$3
+			WHERE a.id::text=$1 AND a.workspace_id=$2 AND (a.creator_id IS NULL OR a.creator_id=v.creator_id)`,
+			in.VaultAssetID, m.WorkspaceID, c.ID).Scan(&vaultPrice, &mediaType); err != nil {
+			fail(w, 404, "vault item not found for this creator")
+			return
+		}
+		if in.PriceCents == 0 {
+			in.PriceCents = vaultPrice
+		}
+		if in.PriceCents != 0 && (in.PriceCents < 300 || in.PriceCents > 50000) {
+			fail(w, 400, "price must be $3 to $500")
+			return
+		}
+		// Ryan: always check purchase history; resending what a fan owns causes refunds.
+		if sent, bought := s.priorSend(r.Context(), c.ID, in.VaultAssetID); sent && !in.Force {
+			msg := "You already sent this to this fan."
+			if bought {
+				msg = "This fan already bought this. Resending it can cause a refund."
+			}
+			writeJSON(w, 409, map[string]any{"error": msg, "code": "already_sent", "bought": bought})
+			return
+		}
+	} else {
+		in.PriceCents = 0
 	}
-	extID, err := s.sendFanvue(r.Context(), c.ID, in.Text)
+	extID, err := s.sendFanvueMedia(r.Context(), c.ID, in.Text, in.VaultAssetID, in.PriceCents)
 	if err != nil {
-		fail(w, 502, "Fanvue did not accept the message")
+		log.Printf("send %s: %v", c.ID, err)
+		msg := "Fanvue did not accept the message"
+		if strings.HasPrefix(err.Error(), "Fanvue ") {
+			msg = err.Error()
+		}
+		fail(w, 502, msg)
 		return
 	}
 	st := s.settings(r.Context(), m.WorkspaceID)
@@ -275,15 +318,16 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var dbID string
 	var dbAt time.Time
-	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text) VALUES ($1,$2,$3,'chatter',$4,$5)
-		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4
-		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text).Scan(&dbID, &dbAt); err == nil {
+	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text,vault_asset_id,price_cents,media_type)
+		VALUES ($1,$2,$3,'chatter',$4,$5,NULLIF($6,'')::uuid,$7,$8)
+		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4, vault_asset_id=EXCLUDED.vault_asset_id
+		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text, in.VaultAssetID, in.PriceCents, mediaType).Scan(&dbID, &dbAt); err == nil {
 		msg.ID = dbID
 		msg.CreatedAt = dbAt
 	}
 	s.db.Exec(r.Context(), `UPDATE crm_conversations SET last_message_text=$2, last_message_at=now(), last_sender='chatter', unread=0, needs_human=false,
 		automation_paused = automation_paused OR $3, pause_reason = CASE WHEN $3 AND NOT automation_paused THEN 'Human replied' ELSE pause_reason END
-		WHERE id=$1`, c.ID, truncate(in.Text, 500), st.KillOnHumanReply)
+		WHERE id=$1`, c.ID, truncate(firstNonEmpty(in.Text, "Sent media"), 500), st.KillOnHumanReply)
 	s.hub.publish(m.WorkspaceID, event{Type: "message", ID: c.ID})
 	writeJSON(w, 201, map[string]any{"ok": true, "message": msg})
 }
@@ -300,6 +344,7 @@ func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Tags             *[]string `json:"tags"`
 		Notes            *string   `json:"notes"`
+		Lawn             *Lawn     `json:"lawn"`
 		AutomationPaused *bool     `json:"automationPaused"`
 		PauseMinutes     int       `json:"pauseMinutes"`
 	}
@@ -326,6 +371,13 @@ func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.db.Exec(r.Context(), `UPDATE crm_conversations SET notes=$2 WHERE id=$1`, c.ID, *in.Notes)
+	}
+	if in.Lawn != nil {
+		if !in.Lawn.valid() {
+			fail(w, 400, "profile fields are too long")
+			return
+		}
+		s.db.Exec(r.Context(), `UPDATE crm_conversations SET lawn=$2::jsonb WHERE id=$1`, c.ID, mustJSON(in.Lawn.clean()))
 	}
 	warning := ""
 	if in.AutomationPaused != nil {

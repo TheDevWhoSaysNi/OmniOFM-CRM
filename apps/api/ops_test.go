@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 )
 
 // Seeds a Fanvue connection, two creators and conversations directly (no Fanvue calls),
@@ -26,7 +28,7 @@ func TestOpsFlow(t *testing.T) {
 	c.s.db.QueryRow(ctx, `INSERT INTO crm_creators(workspace_id,connection_id,external_id,display_name) VALUES ($1,$2,'cA','Ava') RETURNING id`, wsID, connID).Scan(&crA)
 	c.s.db.QueryRow(ctx, `INSERT INTO crm_creators(workspace_id,connection_id,external_id,display_name) VALUES ($1,$2,'cB','Bea') RETURNING id`, wsID, connID).Scan(&crB)
 	c.s.db.QueryRow(ctx, `INSERT INTO crm_conversations(workspace_id,creator_id,fan_external_id,fan_handle,last_message_at,unread,total_spend_cents)
-		VALUES ($1,$2,'f1','mike',now(),2,90000) RETURNING id`, wsID, crA).Scan(&convA)
+		VALUES ($1,$2,'f1','mike',now(),2,200000) RETURNING id`, wsID, crA).Scan(&convA)
 	c.s.db.QueryRow(ctx, `INSERT INTO crm_conversations(workspace_id,creator_id,fan_external_id,fan_handle,last_message_at)
 		VALUES ($1,$2,'f2','jo',now()) RETURNING id`, wsID, crB).Scan(&convB)
 	c.s.db.Exec(ctx, `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents) VALUES ($1,$2,'m1','fan','hi',500)`, wsID, convA)
@@ -59,6 +61,36 @@ func TestOpsFlow(t *testing.T) {
 	_, out = c.do(owner, "GET", ws+"/conversations?filter=whales", nil)
 	if n := len(out["conversations"].([]any)); n != 1 {
 		t.Fatalf("whales: %d", n)
+	}
+	// Shift view: fans waiting (last sender fan), whale first. Follow-up: we spoke last over a day ago.
+	c.s.db.Exec(ctx, `UPDATE crm_conversations SET last_sender='fan', tags='{Whale}' WHERE id=$1`, convA)
+	c.s.db.Exec(ctx, `UPDATE crm_conversations SET last_sender='fan', last_message_at=now()-interval '2 hours' WHERE id=$1`, convB)
+	_, out = c.do(owner, "GET", ws+"/conversations?filter=shift", nil)
+	if l := out["conversations"].([]any); len(l) != 2 || l[0].(map[string]any)["id"] != convA {
+		t.Fatalf("shift view: %v", l)
+	}
+	c.s.db.Exec(ctx, `UPDATE crm_conversations SET last_sender='chatter', last_message_at=now()-interval '2 days' WHERE id=$1`, convB)
+	_, out = c.do(owner, "GET", ws+"/conversations?filter=followup", nil)
+	if l := out["conversations"].([]any); len(l) != 1 || l[0].(map[string]any)["id"] != convB {
+		t.Fatalf("followup view: %v", l)
+	}
+	// LAWN profile.
+	code, out = c.do(owner, "PATCH", ws+"/conversations/"+convA, map[string]any{"lawn": map[string]string{"location": " Texas ", "age": "34", "work": "Nurse", "name": "Mike"}})
+	c.expect(200, code, out, "lawn")
+	_, out = c.do(owner, "GET", ws+"/conversations?q=mik", nil)
+	if l := out["conversations"].([]any)[0].(map[string]any)["lawn"].(map[string]any); l["location"] != "Texas" || l["work"] != "Nurse" {
+		t.Fatalf("lawn saved: %v", l)
+	}
+	code, out = c.do(owner, "PATCH", ws+"/conversations/"+convA, map[string]any{"lawn": map[string]string{"name": strings.Repeat("x", 81)}})
+	c.expect(400, code, out, "lawn too long")
+	// Shift hand-over notes (any member).
+	code, out = c.do(chatter, "POST", ws+"/shift-notes", map[string]any{"text": "Follow up with Mike, promised a custom"})
+	c.expect(201, code, out, "shift note")
+	code, out = c.do(chatter, "POST", ws+"/shift-notes", map[string]any{"text": "  "})
+	c.expect(400, code, out, "empty shift note")
+	_, out = c.do(owner, "GET", ws+"/shift-notes", nil)
+	if n := len(out["notes"].([]any)); n != 1 {
+		t.Fatalf("shift notes: %d", n)
 	}
 	_, out = c.do(owner, "GET", ws+"/conversations?q=mik", nil)
 	if n := len(out["conversations"].([]any)); n != 1 {
@@ -114,8 +146,19 @@ func TestOpsFlow(t *testing.T) {
 	code, out = c.do(owner, "POST", ws+"/campaigns", map[string]any{"name": "Drop", "segment": "spenders", "message": "new set!"})
 	c.expect(201, code, out, "campaign")
 	_, out = c.do(owner, "GET", ws+"/campaigns", nil)
-	if k := out["campaigns"].([]any)[0].(map[string]any); k["audience"].(float64) != 2 || k["status"] != "draft" {
+	// Whale (convA) is never mass messaged, so only convB is in the audience.
+	if k := out["campaigns"].([]any)[0].(map[string]any); k["audience"].(float64) != 1 || k["status"] != "draft" || k["autoUnsend"] != true {
 		t.Fatalf("campaign: %v", k)
+	}
+	code, out = c.do(owner, "POST", ws+"/campaigns", map[string]any{"name": "W", "segment": "whales", "message": "hi"})
+	c.expect(400, code, out, "whale campaign")
+	c.s.db.Exec(ctx, `UPDATE crm_conversations SET tags='{No mass}' WHERE id=$1`, convB)
+	code, out = c.do(owner, "POST", ws+"/campaigns", map[string]any{"name": "Later", "segment": "all", "message": "hey you",
+		"scheduledAt": time.Now().Add(time.Hour).Format(time.RFC3339)})
+	c.expect(201, code, out, "scheduled campaign")
+	_, out = c.do(owner, "GET", ws+"/campaigns", nil)
+	if k := out["campaigns"].([]any)[0].(map[string]any); k["status"] != "scheduled" || k["audience"].(float64) != 0 {
+		t.Fatalf("scheduled campaign (no-mass list excluded): %v", k)
 	}
 	code, out = c.do(chatter, "GET", ws+"/campaigns", nil)
 	c.expect(403, code, out, "chatter campaigns")

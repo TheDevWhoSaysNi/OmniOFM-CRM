@@ -651,20 +651,30 @@ func (s *Server) messageMedia(w http.ResponseWriter, r *http.Request) {
 
 // sendFanvue sends a text message as the creator.
 func (s *Server) sendFanvue(ctx context.Context, convID, text string) (string, error) {
-	var connID, creatorExt, fanExt string
-	if err := s.db.QueryRow(ctx, `SELECT c.connection_id,c.external_id,v.fan_external_id FROM crm_conversations v
-		JOIN crm_creators c ON c.id=v.creator_id WHERE v.id=$1`, convID).Scan(&connID, &creatorExt, &fanExt); err != nil {
-		return "", err
-	}
-	token, mode, _, err := s.fanvueAccess(ctx, connID)
+	return s.sendFanvueMedia(ctx, convID, text, "", 0)
+}
+
+// sendFanvueMedia sends text and, optionally, one vault asset (uploaded to Fanvue once) with a PPV price in cents.
+func (s *Server) sendFanvueMedia(ctx context.Context, convID, text, assetID string, priceCents int64) (string, error) {
+	token, base, creatorID, fanExt, err := s.fanvueTarget(ctx, convID)
 	if err != nil {
 		return "", err
 	}
-	path := "/chats/" + url.PathEscape(fanExt) + "/message"
-	if mode == "agency" {
-		path = "/creators/" + url.PathEscape(creatorExt) + "/chats/" + url.PathEscape(fanExt) + "/message"
+	body := map[string]any{}
+	if text != "" {
+		body["text"] = text
 	}
-	res, err := fanvueDo(ctx, token, "POST", path, nil, map[string]string{"text": text})
+	if assetID != "" {
+		media, err := s.fanvueMediaFor(ctx, token, base, creatorID, assetID)
+		if err != nil {
+			return "", err
+		}
+		body["mediaUuids"] = []string{media}
+		if priceCents > 0 {
+			body["price"] = priceCents
+		}
+	}
+	res, err := fanvueDo(ctx, token, "POST", base+"/chats/"+url.PathEscape(fanExt)+"/message", nil, body)
 	if err != nil {
 		return "", err
 	}
