@@ -87,6 +87,58 @@ Both apps need extra logins with roles: **owner, admin, management, member**.
 - **Self-serve (long term):** sign up on a web page, fill in the forms, connect, with as few humans involved as possible. On hold for the pilot (2026-11-27).
 - **CRM as a separate paid product (long term):** pricing on hold for the pilot.
 
+## Required functionality (Ryan's chatter workflow, 2026-11-28)
+
+Reply speed is the **#1 driver of sales**. Full status per item: [`CRM_IMPLEMENTATION_PLAN.mdx`](./CRM_IMPLEMENTATION_PLAN.mdx).
+
+### CRM: a chatter's shift
+
+1. Open the inbox: unread chats and the **last 24 hours, oldest first**.
+2. Answer **top spenders and whales first**, then everyone else.
+3. **Follow up** with fans who went quiet, or got a PPV and didn't buy.
+4. **Profile new fans with LAWN** (Location, Age, Work, Name) and tag them.
+5. Send the **scheduled mass message**.
+6. Clean up the lists and **leave notes** for the next shift.
+
+### CRM: selling PPV
+
+- **Price ladder:** start with a cheaper PPV, step up as the fan buys. Bundles are an option.
+- **Always check purchase history first.** Resending something a fan owns causes refunds and lost trust.
+
+### CRM: fan types and tags
+
+The chatter also judges by feel, so tags can be set by hand.
+
+| Type | Rule | Treatment |
+|---|---|---|
+| **Whale** | $500+ in one sitting (a few hours) **or** $2,000+ total | Personal attention, **never mass messaged** |
+| **Time Waster** | Chats a lot, wants free stuff, haggles, rarely buys | Short replies, little effort |
+| **GFE** | Girlfriend experience: pays for connection and feeling exclusive | Keep the relationship going |
+
+Behavior tags: **Lonely One** (wants connection), **Quick Buyer** (buys fast, little chat), **Content-Only** (buys, doesn't talk), **Ghost** (subscribed, silent for X days).
+
+### CRM: mass messages
+
+- Short, **curiosity-based openers** to get a reply. **Never open with a cold PPV**; the PPV goes out only after the fan replies.
+- **Never** send to the **no-mass-message list**. **Whales get personal messages only.**
+- **Auto-unsend unopened mass messages after about 24 hours.**
+
+### Chatbot: when the bot hands over to a human
+
+| Trigger | Status |
+|---|---|
+| Fan tips or pays over the set amount | ✅ |
+| Heat score over the threshold | ✅ |
+| Age red flag (under 18) | ✅ |
+| Too many bot turns | ✅ |
+| Fan asks for a **custom, call, video or to meet** | ⬜ |
+| Fan asks **if it's a bot** or really her | ⬜ |
+| **Complaints, refunds, chargebacks**, price arguing | ⬜ |
+| Fan is a **whale**, or spends a lot in one session | 🟡 (spend trigger exists; whale tag to add) |
+| Fan sends a **voice note, photo or video** | ⬜ |
+| **Emotional distress** or a legal red flag | ⬜ |
+| Conversation **going in circles** | ⬜ |
+
 ## Not done yet
 
 | Gap | Needed from |
