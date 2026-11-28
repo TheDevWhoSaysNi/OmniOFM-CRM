@@ -122,7 +122,7 @@ func (s *Server) fanvueMediaFor(ctx context.Context, token, base, creatorID, ass
 
 // priorSend reports whether this asset was already sent in the conversation, and whether the fan bought it.
 func (s *Server) priorSend(ctx context.Context, convID, assetID string) (sent, bought bool) {
-	s.db.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or(unlocked), false) FROM crm_messages WHERE conversation_id=$1 AND vault_asset_id=$2`,
+	s.db.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or(unlocked), false) FROM crm_messages WHERE conversation_id=$1 AND (vault_asset_id=$2 OR $2 = ANY(bundle_asset_ids))`,
 		convID, assetID).Scan(&sent, &bought)
 	return
 }

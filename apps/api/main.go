@@ -37,6 +37,7 @@ type Config struct {
 	ChatbotToken  string
 
 	EntitlementURL string
+	AdminOnly      bool // CRM_ADMIN_ONLY=true: first test, only owners and admins can open a workspace (Ryan, 2026-11-27)
 	EntitlementKey string
 
 	R2Account, R2Key, R2Secret, R2Bucket string
@@ -62,6 +63,7 @@ func loadConfig() Config {
 		ChatbotWebURL:       strings.TrimRight(os.Getenv("CHATBOT_WEB_URL"), "/"),
 		ChatbotToken:        os.Getenv("CHATBOT_SERVICE_TOKEN"),
 		EntitlementURL:      os.Getenv("ENTITLEMENT_SERVICE_URL"),
+		AdminOnly:           os.Getenv("CRM_ADMIN_ONLY") == "true",
 		EntitlementKey:      os.Getenv("ENTITLEMENT_API_KEY"),
 		R2Account:           os.Getenv("R2_ACCOUNT_ID"),
 		R2Key:               os.Getenv("R2_ACCESS_KEY_ID"),
@@ -183,7 +185,7 @@ func (s *Server) routes() http.Handler {
 				r.Get("/stream", s.stream)
 
 				// Vault upload has its own size limit.
-				r.With(requireRole("manager")).Post("/vault", s.uploadVault)
+				r.With(requireRole("management")).Post("/vault", s.uploadVault)
 
 				r.Group(func(r chi.Router) {
 					r.Use(limitBody(1 << 20))
@@ -207,7 +209,7 @@ func (s *Server) routes() http.Handler {
 
 					// Manager+.
 					r.Group(func(r chi.Router) {
-						r.Use(requireRole("manager"))
+						r.Use(requireRole("management"))
 						r.Put("/creators/{id}/assignments", s.setAssignments)
 						r.Patch("/vault/{id}", s.updateVault)
 						r.Delete("/vault/{id}", s.deleteVault)

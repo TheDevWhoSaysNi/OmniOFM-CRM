@@ -14,6 +14,7 @@ type Billing = {
   error?: string
   accountId?: string
   balanceCredits?: number
+  perCreator?: { creatorId: string; name: string; credits7d: number; credits30d: number }[]
   used7d?: number
   daysLeft?: number
   ledger?: { amount: number; reason: string; created_at: string }[]
@@ -56,6 +57,27 @@ export default function BillingPage() {
     <>
       <PageHeader title="Billing" description="Chatbot credits and CRM plan" />
       <PageBody>
+        {isAdmin && data?.configured && !data.error && (
+          <Card className="py-0">
+            <CardHeader className="pt-4"><CardTitle>Usage per creator</CardTitle><CardDescription>Bot replies × credits per message, from the shared pool</CardDescription></CardHeader>
+            <Table>
+              <TableHeader><TableRow><TableHead>Creator</TableHead><TableHead className="text-right">Last 7 days</TableHead><TableHead className="text-right">Last 30 days</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {(data.perCreator ?? []).length === 0 && (
+                  <TableRow><TableCell colSpan={3} className="py-6 text-center text-sm text-muted-foreground">No bot replies in the last 30 days</TableCell></TableRow>
+                )}
+                {(data.perCreator ?? []).map((c) => (
+                  <TableRow key={c.creatorId}>
+                    <TableCell className="text-sm">{c.name}</TableCell>
+                    <TableCell className="text-right font-data">{c.credits7d.toLocaleString()}</TableCell>
+                    <TableCell className="text-right font-data">{c.credits30d.toLocaleString()}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </Card>
+        )}
+
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2"><Bot className="size-4" /> Chatbot credits</CardTitle>

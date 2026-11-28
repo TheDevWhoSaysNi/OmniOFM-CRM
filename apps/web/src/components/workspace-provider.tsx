@@ -81,6 +81,10 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
           router.replace(`/login?next=${encodeURIComponent(pathnameRef.current)}`)
           return
         }
+        if (e instanceof ApiError && e.status === 403 && e.message.startsWith("Only admins")) {
+          setState({ status: "error", ws, message: e.message })
+          return
+        }
         if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
           const me = await api<{ user: User; workspaces: Workspace[] }>("/me", { signal: ctrl.signal }).catch(() => null)
           if (ctrl.signal.aborted) return

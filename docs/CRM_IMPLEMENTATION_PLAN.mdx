@@ -41,8 +41,8 @@ Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizabl
 | Transfer ownership, leave, delete workspace | ✅ |
 | Creators assigned per chatter (chatters see only their creators) | ✅ |
 | **One team and one set of invites shared with the Chatbot** | ⬜ |
-| Rename roles to match the Chatbot (owner, admin, management, member) | ⬜ |
-| Admin-only dashboard for the first test | ⬜ |
+| Rename roles to match the Chatbot (owner, admin, management, member) | ✅ migration 010 |
+| Admin-only dashboard for the first test | ✅ set `CRM_ADMIN_ONLY=true` |
 | Invite emails (needs an email provider: Resend or SES) | ⬜ waiting on Ryan |
 | Self-serve public signup | ⏸ |
 
@@ -78,7 +78,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Auto-tag Whale:** $500+ within a few hours, or $2,000+ total | ✅ every 2 min (4-hour window) |
 | **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
 | **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
-| Emoji, quoted replies, `/` script shortcuts in the composer | 🟡 scripts exist; composer shortcuts to build |
+| Emoji, quoted replies, `/` script shortcuts in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
 
 ## Phase 4: Bot control (with the Chatbot)
 
@@ -100,7 +100,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Send vault media and PPV from the inbox** | ✅ uploaded to Fanvue once per creator (not yet tested live) |
 | **Purchase history check:** warn before resending something the fan owns | ✅ blocks with "Send anyway" |
 | **Price ladder:** start cheap, step up as the fan buys | ✅ hint with the next vault price |
-| Bundles | ⬜ |
+| Bundles | ✅ pick up to 10 vault items, one PPV (price starts at their total) |
 | Saved scripts | ✅ |
 | Mass message campaigns | 🟡 basic send |
 | **Mass message rules:** short opener, PPV only after the fan replies | ✅ text-only openers + guidance |
@@ -114,7 +114,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 |---|---|
 | Clock in / out | ✅ |
 | Analytics page | 🟡 built; numbers must come from **Owais's HQ** |
-| Credits: one shared Chatbot pool, usage per creator | 🟡 balance shown; per-creator usage to build |
+| Credits: one shared Chatbot pool, usage per creator | ✅ billing page: bot replies × `CREDITS_PER_MESSAGE`, 7 and 30 days |
 | CRM plan / seat pricing and checkout | ⏸ |
 
 ## Phase 7: Look and launch

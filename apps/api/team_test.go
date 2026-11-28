@@ -115,16 +115,16 @@ func TestTeamFlow(t *testing.T) {
 	// Owner can't invite an owner; invalid email rejected.
 	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": "x@example.com", "role": "owner"})
 	c.expect(403, code, out, "invite owner role")
-	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": "nope", "role": "chatter"})
+	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": "nope", "role": "member"})
 	c.expect(400, code, out, "bad email")
 
 	// Invite the chatter.
 	chatterEmail := c.run + "-chatter@example.com"
-	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": strings.ToUpper(chatterEmail), "role": "chatter"})
+	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": strings.ToUpper(chatterEmail), "role": "member"})
 	c.expect(201, code, out, "invite chatter")
 	link := out["link"].(string)
 	token := link[strings.LastIndex(link, "/")+1:]
-	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": chatterEmail, "role": "chatter"})
+	code, out = c.do(owner, "POST", ws+"/invites", map[string]string{"email": chatterEmail, "role": "member"})
 	c.expect(409, code, out, "duplicate invite")
 
 	// Resend rotates the token: old link dies.
@@ -140,7 +140,7 @@ func TestTeamFlow(t *testing.T) {
 	// Public preview works.
 	code, out = c.do("", "GET", "/invites/"+token, nil)
 	c.expect(200, code, out, "preview")
-	if out["status"] != "pending" || out["role"] != "chatter" {
+	if out["status"] != "pending" || out["role"] != "member" {
 		t.Fatalf("preview: %v", out)
 	}
 
@@ -167,7 +167,7 @@ func TestTeamFlow(t *testing.T) {
 	if len(out["invites"].([]any)) != 0 {
 		t.Fatal("chatter must not see invites")
 	}
-	code, out = c.do(chatter, "POST", ws+"/invites", map[string]string{"email": "y@example.com", "role": "chatter"})
+	code, out = c.do(chatter, "POST", ws+"/invites", map[string]string{"email": "y@example.com", "role": "member"})
 	c.expect(403, code, out, "chatter invite")
 	code, out = c.do(chatter, "PATCH", ws, map[string]string{"name": "Hacked", "kind": "agency", "timezone": "UTC"})
 	c.expect(403, code, out, "chatter settings")

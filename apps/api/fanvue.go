@@ -651,11 +651,11 @@ func (s *Server) messageMedia(w http.ResponseWriter, r *http.Request) {
 
 // sendFanvue sends a text message as the creator.
 func (s *Server) sendFanvue(ctx context.Context, convID, text string) (string, error) {
-	return s.sendFanvueMedia(ctx, convID, text, "", 0)
+	return s.sendFanvueMedia(ctx, convID, text, nil, 0)
 }
 
 // sendFanvueMedia sends text and, optionally, one vault asset (uploaded to Fanvue once) with a PPV price in cents.
-func (s *Server) sendFanvueMedia(ctx context.Context, convID, text, assetID string, priceCents int64) (string, error) {
+func (s *Server) sendFanvueMedia(ctx context.Context, convID, text string, assetIDs []string, priceCents int64) (string, error) {
 	token, base, creatorID, fanExt, err := s.fanvueTarget(ctx, convID)
 	if err != nil {
 		return "", err
@@ -664,12 +664,16 @@ func (s *Server) sendFanvueMedia(ctx context.Context, convID, text, assetID stri
 	if text != "" {
 		body["text"] = text
 	}
-	if assetID != "" {
-		media, err := s.fanvueMediaFor(ctx, token, base, creatorID, assetID)
-		if err != nil {
-			return "", err
+	if len(assetIDs) > 0 {
+		uuids := make([]string, 0, len(assetIDs))
+		for _, id := range assetIDs {
+			media, err := s.fanvueMediaFor(ctx, token, base, creatorID, id)
+			if err != nil {
+				return "", err
+			}
+			uuids = append(uuids, media)
 		}
-		body["mediaUuids"] = []string{media}
+		body["mediaUuids"] = uuids
 		if priceCents > 0 {
 			body["price"] = priceCents
 		}

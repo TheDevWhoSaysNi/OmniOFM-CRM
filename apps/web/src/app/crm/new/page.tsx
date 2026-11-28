@@ -49,7 +49,7 @@ export default function NewWorkspace() {
   const [invites, setInvites] = useState<{ email: string; role: string; link: string }[]>([])
   const [inviteError, setInviteError] = useState("")
   const [email, setEmail] = useState("")
-  const [role, setRole] = useState("chatter")
+  const [role, setRole] = useState("member")
 
   const [name, setName] = useState("")
   const [slug, setSlug] = useState("")
@@ -321,8 +321,8 @@ export default function NewWorkspace() {
                     <SelectTrigger className="w-32"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="manager">Manager</SelectItem>
-                      <SelectItem value="chatter">Chatter</SelectItem>
+                      <SelectItem value="management">Management</SelectItem>
+                      <SelectItem value="member">Member</SelectItem>
                     </SelectContent>
                   </Select>
                   <Button type="submit" disabled={busy}>{busy && <Loader2 className="animate-spin" />} Invite</Button>

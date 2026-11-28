@@ -92,8 +92,8 @@ Agencies and creators can create additional team logins and invite members acros
 |---|---|---|
 | **Owner** *(Account Owner)* | Whole workspace | Full control: billing, chatbot credit management, delete workspace, transfer ownership, all settings |
 | **Admin** | Whole workspace | Connect/disconnect platforms, chatbots & services, invite team, assign creators, view all earnings |
-| **Manager** *(Management)* | Assigned or all creators | Manage Vault, saved scripts, mass DMs, view chatter shift/QC analytics |
-| **Chatter** *(Member)* | Assigned creators only | Reply in `/crm/[ws]/inbox`, pause/kill bot on a thread, send Vault/PPV media, use scripts, view fan spend panel, log shifts (no billing, no service credentials, no raw Vault downloads) |
+| **Management** | Assigned or all creators | Manage Vault, saved scripts, mass DMs, view chatter shift/QC analytics |
+| **Member** *(chatter)* | Assigned creators only | Reply in `/crm/[ws]/inbox`, pause/kill bot on a thread, send Vault/PPV media, use scripts, view fan spend panel, log shifts (no billing, no service credentials, no raw Vault downloads) |
 
 ---
 
@@ -102,6 +102,7 @@ Agencies and creators can create additional team logins and invite members acros
 ### F1 — Self-Serve Onboarding, Auth & Workspaces (`/login`, `/signup`, `/crm/new`)
 - **F1.1** Self-serve signup and workspace creation for both **Agencies** (multi-creator) and **Solo Creators** (single account), requiring minimal or zero manual ops support.
 - **F1.2** Firebase Auth (Google Sign-In + Email/Password for owners, admins, managers, and chatters) verified on the backend into an isolated `httpOnly` CRM session cookie (`crm_session`).
+- **F1.2a** First test: `CRM_ADMIN_ONLY=true` lets only owners and admins open a workspace.
 - **F1.3** Same PostgreSQL (Neon) as the Chatbot; every CRM table starts with `crm_` (`crm_users`, `crm_workspaces`, `crm_workspace_members`, `crm_workspace_invites`, `crm_creator_assignments`, …).
 - **F1.4** Automatic creator provisioning: adding a new creator under a connected agency automatically registers them in the CRM (and linked `OmniOFM-Chatbot` workspace).
 
@@ -130,7 +131,7 @@ Side panel inside the inbox displaying lifetime spend, tips, PPV unlock history,
 Central media library synced from connected tools (`NiRepurpose-Pro`, platform vaults, uploads) with tags, pricing tiers, purchase tracking (flags media a fan already bought so chatters do not resend it), and no raw downloads for chatters.
 - **Send from the inbox:** vault media with an optional PPV price ($3–$500); uploaded to Fanvue once per creator and reused.
 - **Purchase check:** blocks resending an item the fan already got or bought, unless the chatter clicks "Send anyway".
-- **Price ladder:** hint showing the fan's highest bought PPV and the next vault price above it. Bundles: to build.
+- **Price ladder:** hint showing the fan's highest bought PPV and the next vault price above it. Bundles: pick up to 10 items for one PPV; the price starts at their total.
 
 ### F6 — Scripts & Mass Campaigns (`/crm/[ws]/campaigns`)
 Categorized sales scripts (`/` shortcuts inside chat), fan segments (`All`, `Spenders`, `No spend`, `Ghosts`), scheduled mass messages, and auto-unsend.
@@ -144,7 +145,7 @@ Categorized sales scripts (`/` shortcuts inside chat), fan segments (`All`, `Spe
 
 ### F8 — CRM Billing & Chatbot Credits (`/crm/[ws]/billing`)
 - **CRM subscription billing:** **On hold** for the pilot (Ryan, 2026-11-27).
-- **Chatbot credits visibility:** When `OmniOFM-Chatbot` is linked, display the agency's live credit balance and usage from the entitlement service (`GET /api/chatbot/credits`); agencies are responsible for keeping credits funded.
+- **Chatbot credits visibility:** When `OmniOFM-Chatbot` is linked, display the agency's live credit balance, usage from the entitlement service, and **usage per creator** (bot replies × `CREDITS_PER_MESSAGE`); agencies are responsible for keeping credits funded.
 
 ---
 
@@ -160,7 +161,7 @@ Categorized sales scripts (`/` shortcuts inside chat), fan segments (`All`, `Spe
 | `/crm/[ws]/campaigns` | Saved scripts & mass DM campaigns | Manager+ |
 | `/crm/[ws]/analytics` | Earnings across connected platforms/services + chatter shift analytics | Manager+ |
 | `/crm/[ws]/connections` | Connect platforms, chatbots & services (OAuth, API keys, service tokens, webhooks) | Admin+ |
-| `/crm/[ws]/team` | Create logins/invites, assign roles (`Owner/Admin/Manager/Chatter`) & creators | Admin+ |
+| `/crm/[ws]/team` | Create logins/invites, assign roles (`Owner/Admin/Management/Member`) & creators | Admin+ |
 | `/crm/[ws]/billing` | CRM plan/seats billing + linked Chatbot credit balance | Owner / Admin |
 | `/crm/[ws]/settings` | Workspace settings, default bot-kill rules & danger zone | Owner / Admin |
 

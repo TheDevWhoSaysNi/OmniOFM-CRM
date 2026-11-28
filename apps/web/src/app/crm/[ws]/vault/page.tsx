@@ -129,7 +129,7 @@ export default function VaultPage() {
   const { workspace } = useWorkspace()
   const demo = workspace.id === "demo"
   const base = `/w/${workspace.slug}`
-  const canManage = !demo && roleRank[workspace.role] >= roleRank.manager
+  const canManage = !demo && roleRank[workspace.role] >= roleRank.management
   const [assets, setAssets] = useState<Asset[]>(demo ? demoAssets : [])
   const [creators, setCreators] = useState<Creator[]>([])
   const [storage, setStorage] = useState(true)

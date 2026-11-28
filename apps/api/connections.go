@@ -331,7 +331,7 @@ func (s *Server) listCreators(w http.ResponseWriter, r *http.Request) {
 		  coalesce(array_agg(a.user_id::text) FILTER (WHERE a.user_id IS NOT NULL), '{}')
 		FROM crm_creators c LEFT JOIN crm_creator_assignments a ON a.creator_id=c.id
 		WHERE c.workspace_id=$1 AND ($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments x WHERE x.creator_id=c.id AND x.user_id=$3))
-		GROUP BY c.id ORDER BY c.active DESC, c.display_name`, m.WorkspaceID, roleRank[m.Role] >= roleRank["manager"], u.ID)
+		GROUP BY c.id ORDER BY c.active DESC, c.display_name`, m.WorkspaceID, roleRank[m.Role] >= roleRank["management"], u.ID)
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Creator, error) {
 		var c Creator
 		return c, row.Scan(&c.ID, &c.Handle, &c.DisplayName, &c.AvatarURL, &c.Platform, &c.Active, &c.Assigned)

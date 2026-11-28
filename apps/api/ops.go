@@ -10,7 +10,9 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -508,5 +510,30 @@ func (s *Server) billing(w http.ResponseWriter, r *http.Request) {
 		led.Entries = led.Entries[:50]
 	}
 	writeJSON(w, 200, map[string]any{"configured": true, "accountId": m.WorkspaceID, "balanceCredits": bal.BalanceCredits,
-		"used7d": used7, "daysLeft": daysLeft, "ledger": led.Entries})
+		"used7d": used7, "daysLeft": daysLeft, "ledger": led.Entries, "perCreator": s.creditsPerCreator(r.Context(), m.WorkspaceID)})
+}
+
+// creditsPerCreator: bot replies per creator in the last 7 and 30 days × credits per message (Ryan: one shared
+// pool, usage shown per creator). The Chatbot charges a flat CREDITS_PER_MESSAGE per bot reply.
+func (s *Server) creditsPerCreator(ctx context.Context, wsID string) []map[string]any {
+	per, _ := strconv.Atoi(os.Getenv("CREDITS_PER_MESSAGE"))
+	per = max(per, 1)
+	rows, err := s.db.Query(ctx, `SELECT c.id, c.display_name,
+		count(*) FILTER (WHERE m.created_at > now() - interval '7 days'), count(*)
+		FROM crm_messages m JOIN crm_conversations v ON v.id=m.conversation_id JOIN crm_creators c ON c.id=v.creator_id
+		WHERE m.workspace_id=$1 AND m.sender='bot' AND m.created_at > now() - interval '30 days'
+		GROUP BY c.id, c.display_name ORDER BY count(*) DESC`, wsID)
+	out := []map[string]any{}
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name string
+		var d7, d30 int64
+		if rows.Scan(&id, &name, &d7, &d30) == nil {
+			out = append(out, map[string]any{"creatorId": id, "name": name, "credits7d": d7 * int64(per), "credits30d": d30 * int64(per)})
+		}
+	}
+	return out
 }

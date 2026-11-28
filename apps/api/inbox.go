@@ -114,7 +114,7 @@ type Conversation struct {
 // scopeSQL limits chatters to assigned creators. $2 = see-all flag, $3 = user id.
 const scopeSQL = `($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.creator_id=v.creator_id AND a.user_id=$3))`
 
-func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["manager"] }
+func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["management"] }
 
 const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
 	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn`
@@ -256,26 +256,31 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Text         string `json:"text"`
-		VaultAssetID string `json:"vaultAssetId"`
-		PriceCents   int64  `json:"priceCents"` // PPV price; 0 = the vault price
-		Force        bool   `json:"force"`      // send even if the fan already has this media
+		Text          string   `json:"text"`
+		VaultAssetID  string   `json:"vaultAssetId"`
+		VaultAssetIDs []string `json:"vaultAssetIds"` // bundle: several items in one PPV
+		PriceCents    int64    `json:"priceCents"`    // PPV price; 0 = the vault price (sum for a bundle)
+		Force         bool     `json:"force"`         // send even if the fan already has this media
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
 		return
 	}
 	in.Text = strings.TrimSpace(in.Text)
-	if (in.Text == "" && in.VaultAssetID == "") || len(in.Text) > 4000 {
-		fail(w, 400, "message must be 1-4000 characters")
+	ids := in.VaultAssetIDs
+	if len(ids) == 0 && in.VaultAssetID != "" {
+		ids = []string{in.VaultAssetID}
+	}
+	if (in.Text == "" && len(ids) == 0) || len(in.Text) > 4000 || len(ids) > 10 {
+		fail(w, 400, "message must be 1-4000 characters and at most 10 items")
 		return
 	}
 	var mediaType string
-	if in.VaultAssetID != "" {
-		var vaultPrice int64
-		if err := s.db.QueryRow(r.Context(), `SELECT a.price_cents, a.media_type FROM crm_vault_assets a JOIN crm_conversations v ON v.id=$3
-			WHERE a.id::text=$1 AND a.workspace_id=$2 AND (a.creator_id IS NULL OR a.creator_id=v.creator_id)`,
-			in.VaultAssetID, m.WorkspaceID, c.ID).Scan(&vaultPrice, &mediaType); err != nil {
+	if len(ids) > 0 {
+		var vaultPrice, n int64
+		if err := s.db.QueryRow(r.Context(), `SELECT coalesce(sum(a.price_cents),0), count(*), coalesce(min(a.media_type),'') FROM crm_vault_assets a JOIN crm_conversations v ON v.id=$3
+			WHERE a.id::text = ANY($1) AND a.workspace_id=$2 AND (a.creator_id IS NULL OR a.creator_id=v.creator_id)`,
+			ids, m.WorkspaceID, c.ID).Scan(&vaultPrice, &n, &mediaType); err != nil || int(n) != len(ids) {
 			fail(w, 404, "vault item not found for this creator")
 			return
 		}
@@ -287,18 +292,28 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Ryan: always check purchase history; resending what a fan owns causes refunds.
-		if sent, bought := s.priorSend(r.Context(), c.ID, in.VaultAssetID); sent && !in.Force {
-			msg := "You already sent this to this fan."
-			if bought {
-				msg = "This fan already bought this. Resending it can cause a refund."
+		for _, id := range ids {
+			if sent, bought := s.priorSend(r.Context(), c.ID, id); sent && !in.Force {
+				msg := "You already sent this to this fan."
+				if bought {
+					msg = "This fan already bought this. Resending it can cause a refund."
+				}
+				writeJSON(w, 409, map[string]any{"error": msg, "code": "already_sent", "bought": bought})
+				return
 			}
-			writeJSON(w, 409, map[string]any{"error": msg, "code": "already_sent", "bought": bought})
-			return
 		}
 	} else {
 		in.PriceCents = 0
 	}
-	extID, err := s.sendFanvueMedia(r.Context(), c.ID, in.Text, in.VaultAssetID, in.PriceCents)
+	var bundle []string
+	if len(ids) > 1 {
+		bundle = ids
+	}
+	firstID := ""
+	if len(ids) > 0 {
+		firstID = ids[0]
+	}
+	extID, err := s.sendFanvueMedia(r.Context(), c.ID, in.Text, ids, in.PriceCents)
 	if err != nil {
 		log.Printf("send %s: %v", c.ID, err)
 		msg := "Fanvue did not accept the message"
@@ -318,10 +333,10 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	var dbID string
 	var dbAt time.Time
-	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text,vault_asset_id,price_cents,media_type)
-		VALUES ($1,$2,$3,'chatter',$4,$5,NULLIF($6,'')::uuid,$7,$8)
-		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4, vault_asset_id=EXCLUDED.vault_asset_id
-		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text, in.VaultAssetID, in.PriceCents, mediaType).Scan(&dbID, &dbAt); err == nil {
+	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text,vault_asset_id,price_cents,media_type,bundle_asset_ids)
+		VALUES ($1,$2,$3,'chatter',$4,$5,NULLIF($6,'')::uuid,$7,$8,$9::uuid[])
+		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4, vault_asset_id=EXCLUDED.vault_asset_id, bundle_asset_ids=EXCLUDED.bundle_asset_ids
+		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text, firstID, in.PriceCents, mediaType, bundle).Scan(&dbID, &dbAt); err == nil {
 		msg.ID = dbID
 		msg.CreatedAt = dbAt
 	}

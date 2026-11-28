@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, PanelRight, Search, Send, Smile, Sparkles, StickyNote } from "lucide-react"
+import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, PanelRight, Reply, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
@@ -21,6 +22,7 @@ type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number 
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[] }
 type Lawn = { location: string; age: string; work: string; name: string }
 // Ryan's fan types and behavior tags (2026-11-28). Whale and Ghost are also added automatically.
+const EMOJI = ["😘", "😍", "🥰", "😉", "😏", "😈", "🔥", "💦", "🍑", "💋", "❤️", "💕", "😂", "🤭", "🙈", "😇", "🥺", "😜", "👀", "✨", "🎁", "💸", "👅", "🫶"]
 const PRESET_TAGS = ["Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer", "Content-Only", "Ghost", "No mass"]
 // Inbox views from Ryan's chatter shift: waiting fans first (whales on top, oldest first), then follow-ups.
 const VIEWS = [
@@ -121,6 +123,7 @@ export function LiveInbox() {
   const [streaming, setStreaming] = useState(false)
   const [webhooksLive, setWebhooksLive] = useState(false)
   const [text, setText] = useState("")
+  const [quote, setQuote] = useState("") // quoted reply: the fan message being answered
   const [sending, setSending] = useState(false)
   const [mobileChat, setMobileChat] = useState(false)
   const [showFan, setShowFan] = useState(true)
@@ -342,7 +345,8 @@ export function LiveInbox() {
   async function send(vaultAssetId?: string) {
     if (!active || (!text.trim() && !vaultAssetId) || sending) return
     const targetId = active.id
-    const bodyText = text.trim() || "PPV"
+    const typed = text.trim() || "PPV"
+    const bodyText = quote ? `> ${quote.slice(0, 140).replace(/\n/g, " ")}\n\n${typed}` : typed
     setSending(true)
     try {
       const res = await api<{ ok: boolean; message?: Msg }>(`${base}/conversations/${targetId}/messages`, {
@@ -385,6 +389,7 @@ export function LiveInbox() {
       setList((prev) => (prev ? updateConv(prev) : prev))
       updateCachedChatsInWorkspace<Conv>(workspace.slug, updateConv)
       setText("")
+      setQuote("")
       void loadChat(targetId, true)
       void loadList()
     } catch (e) {
@@ -544,6 +549,11 @@ export function LiveInbox() {
                           <img src={m.gifUrl} alt="GIF" loading="lazy" className="max-h-48 rounded-xl" />
                         </button>
                       )}
+                      {m.text && m.sender === "fan" && (
+                        <button type="button" className="text-[11px] text-muted-foreground opacity-60 hover:opacity-100" onClick={() => setQuote(m.text)}>
+                          <Reply className="inline size-3" /> Reply
+                        </button>
+                      )}
                       {m.text && (
                         <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm",
                           mine ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm border bg-background",
@@ -582,16 +592,33 @@ export function LiveInbox() {
                   ))}
                 </div>
               )}
+              {quote && (
+                <div className="mb-2 flex items-center gap-2 rounded-md border-l-2 border-brand bg-muted px-2 py-1 text-xs text-muted-foreground">
+                  <span className="flex-1 truncate">Replying to: {quote}</span>
+                  <button type="button" aria-label="Cancel reply" onClick={() => setQuote("")}><X className="size-3.5" /></button>
+                </div>
+              )}
               <Textarea
                 placeholder="Type a message… use / for scripts"
                 className="min-h-16 resize-none"
                 maxLength={4000}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() } }}
+                onKeyDown={(e) => {
+                  // "/" shortcut open: Enter or Tab drops in the first matching script instead of sending.
+                  if (scriptMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) { e.preventDefault(); setText(scriptMatches[0].body); return }
+                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
+                }}
               />
               <div className="mt-2 flex items-center gap-1">
-                <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" onClick={() => setText(text + "😘")}><Smile /></Button></TooltipTrigger><TooltipContent>Emoji</TooltipContent></Tooltip>
+                <Popover>
+                  <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Emoji"><Smile /></Button></PopoverTrigger>
+                  <PopoverContent align="start" className="grid w-64 grid-cols-8 gap-1 p-2">
+                    {EMOJI.map((em) => (
+                      <button key={em} type="button" className="rounded p-1 text-lg hover:bg-muted" onClick={() => setText((t) => t + em)}>{em}</button>
+                    ))}
+                  </PopoverContent>
+                </Popover>
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" onClick={() => setVaultOpen(true)}><ImageIcon /></Button>
                 </TooltipTrigger><TooltipContent>Attach from Vault (PPV)</TooltipContent></Tooltip>
@@ -783,7 +810,7 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
   base: string; conv: Conv; ladder: Ladder | null; caption: string; onClose: () => void; onSent: () => void
 }) {
   const [assets, setAssets] = useState<VaultAsset[] | null>(null)
-  const [pick, setPick] = useState<VaultAsset | null>(null)
+  const [picks, setPicks] = useState<VaultAsset[]>([]) // 2+ items = a bundle in one PPV
   const [price, setPrice] = useState("")
   const [text, setText] = useState(caption)
   const [sending, setSending] = useState(false)
@@ -794,17 +821,19 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
       .catch(() => setAssets([]))
   }, [base, conv.creatorId])
   function choose(a: VaultAsset) {
-    setPick(a)
+    const next = picks.some((p) => p.id === a.id) ? picks.filter((p) => p.id !== a.id) : picks.length < 10 ? [...picks, a] : picks
+    setPicks(next)
     setWarnOwned("")
-    setPrice(a.priceCents ? String(a.priceCents / 100) : "")
+    const sum = next.reduce((t, p) => t + p.priceCents, 0)
+    setPrice(sum ? String(sum / 100) : "")
   }
   const cents = price.trim() ? Math.round(Number(price) * 100) : 0
   const priceError = price.trim() && (!Number.isFinite(cents) || cents < 300 || cents > 50000) ? "Price must be $3 to $500" : ""
   async function sendIt(force = false) {
-    if (!pick || priceError || sending) return
+    if (!picks.length || priceError || sending) return
     setSending(true)
     try {
-      await api(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetId: pick.id, priceCents: cents, force } })
+      await api(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetIds: picks.map((p) => p.id), priceCents: cents, force } })
       toast(cents ? `PPV sent for ${money(cents)}` : "Media sent")
       onSent()
     } catch (e) {
@@ -818,6 +847,7 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent className="sm:max-w-2xl">
         <DialogTitle>Send from Vault</DialogTitle>
+        <p className="-mt-2 text-xs text-muted-foreground">Pick one item, or several to send a bundle.</p>
         {ladder && (
           <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
             Price ladder: {ladder.boughtCount ? <>this fan bought {ladder.boughtCount} PPV, highest {money(ladder.lastBoughtCents)}.</> : <>no PPV bought yet, start with a cheaper one.</>}
@@ -830,7 +860,7 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {assets?.map((a) => (
               <button key={a.id} onClick={() => choose(a)}
-                className={cn("relative overflow-hidden rounded-lg border text-left", pick?.id === a.id && "ring-2 ring-brand",
+                className={cn("relative overflow-hidden rounded-lg border text-left", picks.some((p) => p.id === a.id) && "ring-2 ring-brand",
                   ladder?.nextCents === a.priceCents && a.priceCents > 0 && "border-brand")}>
                 {a.mediaType === "video"
                   ? <video src={a.url} className="aspect-square w-full object-cover" muted />
@@ -841,8 +871,9 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
             ))}
           </div>
         </ScrollArea>
-        {pick && (
+        {picks.length > 0 && (
           <div className="space-y-2">
+            {picks.length > 1 && <p className="text-xs text-muted-foreground">Bundle: {picks.length} items in one message. Price starts at their total.</p>}
             <Input placeholder="Caption (optional): a short tease works best" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">PPV price $</span>

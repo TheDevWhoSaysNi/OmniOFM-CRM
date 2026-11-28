@@ -16,7 +16,7 @@ var slugRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$`)
 
 var reservedSlugs = map[string]bool{"new": true, "demo": true, "api": true, "admin": true, "login": true, "signup": true}
 
-var roleRank = map[string]int{"chatter": 1, "manager": 2, "admin": 3, "owner": 4}
+var roleRank = map[string]int{"member": 1, "management": 2, "admin": 3, "owner": 4}
 
 type Workspace struct {
 	ID       string `json:"id"`
@@ -146,6 +146,9 @@ func (s *Server) requireMember(next http.Handler) http.Handler {
 		u := currentUser(r)
 		key := u.ID + "|" + chi.URLParam(r, "ws")
 		if m, ok := s.members.get(key); ok {
+			if s.adminOnlyBlocked(w, &m) {
+				return
+			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), memberKey, &m)))
 			return
 		}
@@ -162,8 +165,20 @@ func (s *Server) requireMember(next http.Handler) http.Handler {
 			return
 		}
 		s.members.set(key, m)
+		if s.adminOnlyBlocked(w, &m) {
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), memberKey, &m)))
 	})
+}
+
+// adminOnlyBlocked enforces CRM_ADMIN_ONLY: during the first test only owners and admins can use the CRM.
+func (s *Server) adminOnlyBlocked(w http.ResponseWriter, m *Member) bool {
+	if s.cfg.AdminOnly && roleRank[m.Role] < roleRank["admin"] {
+		fail(w, 403, "Only admins can open the CRM during the first test.")
+		return true
+	}
+	return false
 }
 
 func currentMember(r *http.Request) *Member { return r.Context().Value(memberKey).(*Member) }

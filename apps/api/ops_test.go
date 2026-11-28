@@ -19,7 +19,7 @@ func TestOpsFlow(t *testing.T) {
 	code, out := c.do(owner, "POST", "/workspaces", map[string]string{"name": "Ops WS", "slug": slug, "kind": "agency"})
 	c.expect(201, code, out, "create workspace")
 	wsID := out["id"].(string)
-	c.s.db.Exec(ctx, `INSERT INTO crm_workspace_members(workspace_id,user_id,role) VALUES ($1,$2,'chatter')`, wsID, chatterID)
+	c.s.db.Exec(ctx, `INSERT INTO crm_workspace_members(workspace_id,user_id,role) VALUES ($1,$2,'member')`, wsID, chatterID)
 
 	enc, _ := c.s.seal.Seal(fanvueCreds{AccessToken: "x"})
 	var connID, crA, crB, convA, convB string
@@ -204,4 +204,22 @@ func TestOpsFlow(t *testing.T) {
 	if _, leaked := out["connections"].([]any)[0].(map[string]any)["credentials"]; leaked {
 		t.Fatal("credentials leaked")
 	}
+
+	// Bundles: more than 10 items, or an item from another workspace, is rejected before any Fanvue call.
+	many := make([]string, 11)
+	for i := range many {
+		many[i] = "00000000-0000-0000-0000-00000000000" + string(rune('a'+i%6))
+	}
+	code, out = c.do(owner, "POST", ws+"/conversations/"+convA+"/messages", map[string]any{"vaultAssetIds": many})
+	c.expect(400, code, out, "bundle over 10")
+	code, out = c.do(owner, "POST", ws+"/conversations/"+convA+"/messages", map[string]any{"vaultAssetIds": []string{"00000000-0000-0000-0000-000000000001"}})
+	c.expect(404, code, out, "bundle unknown item")
+
+	// Admin-only first test: members are blocked, the owner is not.
+	c.s.cfg.AdminOnly = true
+	code, out = c.do(chatter, "GET", ws+"/conversations", nil)
+	c.expect(403, code, out, "admin-only blocks member")
+	code, out = c.do(owner, "GET", ws+"/conversations", nil)
+	c.expect(200, code, out, "admin-only allows owner")
+	c.s.cfg.AdminOnly = false
 }

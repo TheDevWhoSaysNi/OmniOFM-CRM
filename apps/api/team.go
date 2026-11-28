@@ -48,7 +48,7 @@ func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) {
 	rows, _ := s.db.Query(r.Context(), `
 		SELECT u.id,u.email,u.name,u.photo_url,m.role,m.joined_at FROM crm_workspace_members m
 		JOIN crm_users u ON u.id=m.user_id WHERE m.workspace_id=$1
-		ORDER BY array_position(ARRAY['owner','admin','manager','chatter'], m.role), m.joined_at`, m.WorkspaceID)
+		ORDER BY array_position(ARRAY['owner','admin','management','member'], m.role), m.joined_at`, m.WorkspaceID)
 	members, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (TeamMember, error) {
 		var x TeamMember
 		return x, row.Scan(&x.UserID, &x.Email, &x.Name, &x.PhotoURL, &x.Role, &x.JoinedAt)

@@ -27,11 +27,11 @@ type Invite = { id: string; email: string; role: string; invitedBy: string; expi
 
 const roleHelp: Record<string, string> = {
   admin: "Manage team, connections, settings and billing",
-  manager: "Manage chatters, inbox, vault and campaigns",
-  chatter: "Chat only with assigned creators",
+  management: "Manage members, inbox, vault and campaigns",
+  member: "Chat only with assigned creators",
 }
 
-const assignable = (myRole: string) => ["admin", "manager", "chatter"].filter((r) => roleRank[myRole] > roleRank[r])
+const assignable = (myRole: string) => ["admin", "management", "member"].filter((r) => roleRank[myRole] > roleRank[r])
 
 const shortDate = (s: string) => new Date(s).toLocaleDateString(undefined, { month: "short", day: "numeric" })
 
@@ -58,7 +58,7 @@ function CopyLink({ link }: { link: string }) {
 function InviteDialog({ base, myRole, onDone }: { base: string; myRole: string; onDone: () => void }) {
   const [open, setOpen] = useState(false)
   const [email, setEmail] = useState("")
-  const [role, setRole] = useState("chatter")
+  const [role, setRole] = useState("member")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [link, setLink] = useState("")
@@ -67,7 +67,7 @@ function InviteDialog({ base, myRole, onDone }: { base: string; myRole: string; 
     setOpen(o)
     if (!o) {
       setEmail("")
-      setRole("chatter")
+      setRole("member")
       setError("")
       setLink("")
     }
@@ -146,7 +146,7 @@ export default function TeamPage() {
   const [invites, setInvites] = useState<Invite[]>([])
   const [loading, setLoading] = useState(!demo)
   const [creators, setCreators] = useState<Creator[]>([])
-  const canAssign = roleRank[workspace.role] >= roleRank.manager
+  const canAssign = roleRank[workspace.role] >= roleRank.management
   const [shareLink, setShareLink] = useState<{ email: string; link: string } | null>(null)
 
   const load = useCallback(() => {
@@ -172,7 +172,7 @@ export default function TeamPage() {
     }
   }
 
-  const scoped = members.filter((m) => m.role === "manager" || m.role === "chatter")
+  const scoped = members.filter((m) => m.role === "management" || m.role === "member")
 
   useEffect(load, [load])
 
