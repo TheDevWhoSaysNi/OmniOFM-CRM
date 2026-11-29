@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { FanvueLibrary } from "@/components/vault/fanvue-library"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { gradients } from "@/components/inbox/inbox"
@@ -22,7 +23,7 @@ type Asset = {
   id: string; creatorId: string | null; creatorName: string; title: string; mediaType: "image" | "video" | "audio" | "document"; onFanvue?: boolean; fanvueIds?: string[]
   sizeBytes: number; priceCents: number; tags: string[]; url: string; createdAt: string
 }
-type Creator = { id: string; displayName: string }
+type Creator = { id: string; displayName: string; platform?: string }
 
 const USAGE = [["all", "Any use"], ["subscribers", "Subscribers"], ["followers", "Followers"], ["ppv", "PPV"], ["mass_messages", "Mass messages"]]
 
@@ -39,19 +40,20 @@ function UploadDialog({ slug, creators, onDone }: { slug: string; creators: Crea
   const [file, setFile] = useState<File | null>(null)
   const [title, setTitle] = useState("")
   const [price, setPrice] = useState("")
-  const [creatorId, setCreatorId] = useState("none")
+  const [picked, setCreatorId] = useState("")
+  const creatorId = picked || (creators.length === 1 ? creators[0].id : "")
   const [tags, setTags] = useState("")
   const [busy, setBusy] = useState(false)
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    if (!file) return
+    if (!file || !creatorId) return
     setBusy(true)
     const fd = new FormData()
     fd.append("file", file)
     fd.append("title", title)
     fd.append("priceCents", String(toCents(price)))
-    if (creatorId !== "none") fd.append("creatorId", creatorId)
+    fd.append("creatorId", creatorId)
     fd.append("tags", tags)
     try {
       const res = await fetch(`/api/crm/w/${slug}/vault`, { method: "POST", body: fd, credentials: "same-origin" })
@@ -85,12 +87,12 @@ function UploadDialog({ slug, creators, onDone }: { slug: string; creators: Crea
               <div className="grid gap-2"><Label>Price ($)</Label><Input type="number" min={0} step="0.01" placeholder="0" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
             </div>
             <div className="grid gap-2"><Label>Creator</Label>
-              <Select value={creatorId} onValueChange={setCreatorId}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="none">Shared (all creators)</SelectItem>{creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName}</SelectItem>)}</SelectContent>
+              <Select value={creatorId} onValueChange={setCreatorId}><SelectTrigger className="w-full"><SelectValue placeholder="Choose a creator" /></SelectTrigger>
+                <SelectContent>{creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName}</SelectItem>)}</SelectContent>
               </Select>
             </div>
             <div className="grid gap-2"><Label>Tags</Label><Input placeholder="beach, tier-2" value={tags} onChange={(e) => setTags(e.target.value)} /></div>
-            <DialogFooter><Button type="submit" disabled={busy || !file}>{busy ? <><Loader2 className="animate-spin" /> Uploading…</> : "Upload"}</Button></DialogFooter>
+            <DialogFooter><Button type="submit" disabled={busy || !file || !creatorId}>{busy ? <><Loader2 className="animate-spin" /> Uploading…</> : "Upload"}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
@@ -145,6 +147,7 @@ export default function VaultPage() {
   const [folders, setFolders] = useState<string[]>([])
   const [query, setQuery] = useState("")
   const [editing, setEditing] = useState<Asset | null>(null)
+  const [deleting, setDeleting] = useState<Asset | null>(null)
 
   const load = useCallback(() => {
     if (demo) return
@@ -158,17 +161,18 @@ export default function VaultPage() {
 
   const shown = useMemo(() => assets.filter((a) =>
     (type === "all" || a.mediaType === type) &&
-    (creator === "all" || a.creatorId === creator) &&
+    (creator === "all" || a.creatorId === creator || a.creatorId === null) &&
     (!q || a.title.toLowerCase().includes(q.toLowerCase()) || a.tags.some((t) => t.toLowerCase().includes(q.toLowerCase())))), [assets, type, creator, q])
 
   // With one creator picked (managers), their live Fanvue vault is shown under the CRM uploads.
-  const showFanvue = canManage && !demo && creator !== "all"
+  const showFanvue = canManage && !demo
+  const fanvueCreators = creators.filter((c) => (creator === "all" || c.id === creator) && (!c.platform || c.platform === "fanvue"))
   const fanvueOnly = usage !== "all" || folder !== "all" // usage/folder only exist on Fanvue
   const hideIds = useMemo(() => new Set(assets.flatMap((a) => a.fanvueIds ?? [])), [assets])
   useEffect(() => { const t = setTimeout(() => setQuery(q), 350); return () => clearTimeout(t) }, [q])
   useEffect(() => {
     setUsage("all"); setFolder("all"); setFolders([])
-    if (showFanvue) api<{ folders: string[] }>(`${base}/vault/fanvue/folders?creatorId=${creator}`).then((d) => setFolders(d.folders)).catch(() => {})
+    if (showFanvue && creator !== "all") api<{ folders: string[] }>(`${base}/vault/fanvue/folders?creatorId=${creator}`).then((d) => setFolders(d.folders)).catch(() => {})
   }, [showFanvue, creator, base])
 
   // Chatters may preview but not save: block context menu and native download controls.
@@ -194,10 +198,12 @@ export default function VaultPage() {
                 <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
                 <SelectContent>{USAGE.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
               </Select>
-              <Select value={folder} onValueChange={setFolder}>
-                <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="all">All folders</SelectItem>{folders.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
-              </Select>
+              {creator !== "all" && (
+                <Select value={folder} onValueChange={setFolder}>
+                  <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="all">All folders</SelectItem>{folders.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
+                </Select>
+              )}
             </>
           )}
           <div className="relative ml-auto">
@@ -212,7 +218,7 @@ export default function VaultPage() {
         {fanvueOnly ? null : loading ? (
           <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />
         ) : shown.length === 0 ? (
-          showFanvue ? null : <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{assets.length ? "Nothing matches your filters." : "No media yet."}</p>
+          showFanvue && fanvueCreators.length > 0 ? null : <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{assets.length ? "Nothing matches your filters." : "No media yet."}</p>
         ) : (
           <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
             {shown.map((v, i) => (
@@ -232,7 +238,7 @@ export default function VaultPage() {
                       controlsList={canManage ? undefined : "nodownload noplaybackrate"} />
                   )}
                   <Badge variant="secondary" className="absolute top-2 left-2">{v.mediaType === "video" ? "Video" : v.mediaType === "audio" ? "Audio" : v.mediaType === "document" ? "PDF" : "Photo"}</Badge>
-                  {v.creatorId && !demo && <Badge variant="outline" className="absolute bottom-2 left-2 bg-background/80">{v.onFanvue ? "On Fanvue" : "Syncing…"}</Badge>}
+                  {!demo && (v.creatorId || v.onFanvue) && <Badge variant="outline" className="absolute bottom-2 left-2 bg-background/80">{v.onFanvue ? "On Fanvue" : "Syncing…"}</Badge>}
                   {v.priceCents > 0 && <Badge className="absolute top-2 right-2">${(v.priceCents / 100).toFixed(2)}</Badge>}
                 </div>
                 <div className="space-y-2 p-3">
@@ -242,7 +248,7 @@ export default function VaultPage() {
                       <div className="flex shrink-0 gap-0.5">
                         <Button size="icon" variant="ghost" className="size-7" onClick={() => setEditing(v)}><Pencil /></Button>
                         <Button size="icon" variant="ghost" className="size-7"
-                          onClick={() => confirm(`Delete "${v.title}" permanently?`) && api(`${base}/vault/${v.id}`, { method: "DELETE" }).then(() => { toast.success("Deleted"); load() }).catch((e) => toast.error(e.message))}>
+                          onClick={() => setDeleting(v)}>
                           <Trash2 />
                         </Button>
                       </div>
@@ -255,7 +261,13 @@ export default function VaultPage() {
             ))}
           </div>
         )}
-        {showFanvue && <FanvueLibrary base={base} creatorId={creator} type={type} usage={usage} folder={folder} query={query} hideIds={hideIds} />}
+        {showFanvue && fanvueCreators.map((c) => <FanvueLibrary key={c.id} base={base} creatorId={c.id} label={c.displayName} type={type} usage={usage} folder={folder} query={query} hideIds={hideIds} />)}
+        <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} title="Delete media?"
+          description={`"${deleting?.title ?? ""}" will be deleted permanently, including its copy on Fanvue.`}
+          onConfirm={async () => {
+            try { await api(`${base}/vault/${deleting?.id}`, { method: "DELETE" }); toast.success("Deleted"); load() }
+            catch (e) { toast.error(e instanceof Error ? e.message : "Could not delete") }
+          }} />
         {editing && <EditDialog asset={editing} base={base} onClose={(changed) => { setEditing(null); if (changed) load() }} />}
       </PageBody>
     </>

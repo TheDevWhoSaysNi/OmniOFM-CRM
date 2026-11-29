@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react"
 import { FileText, Loader2, Mic, Pencil, Trash2 } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
@@ -16,8 +17,8 @@ type Item = { id: string; mediaType: string; name: string; caption: string; pric
 
 // The creator's real Fanvue vault, live from Fanvue. Rendered under the CRM uploads in the same grid,
 // driven by the vault page's filters (same filters as fanvue.com/vault). Items already uploaded from the CRM are hidden.
-export function FanvueLibrary({ base, creatorId, type, usage, folder, query, hideIds }: {
-  base: string; creatorId: string; type: string; usage: string; folder: string; query: string; hideIds: Set<string>
+export function FanvueLibrary({ base, creatorId, label, type, usage, folder, query, hideIds }: {
+  base: string; creatorId: string; label: string; type: string; usage: string; folder: string; query: string; hideIds: Set<string>
 }) {
   const [items, setItems] = useState<Item[]>([])
   const [page, setPage] = useState(1)
@@ -46,8 +47,8 @@ export function FanvueLibrary({ base, creatorId, type, usage, folder, query, hid
 
   useEffect(() => { load(1) }, [load])
 
+  const [deleting, setDeleting] = useState<Item | null>(null)
   async function remove(it: Item) {
-    if (!confirm(`Delete "${it.name}" from Fanvue permanently?`)) return
     try {
       await api(`${base}/vault/fanvue/${it.id}?creatorId=${creatorId}`, { method: "DELETE" })
       setItems((x) => x.filter((i) => i.id !== it.id))
@@ -60,8 +61,8 @@ export function FanvueLibrary({ base, creatorId, type, usage, folder, query, hid
   return (
     <>
       {error && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">{error}{!/reconnect/i.test(error) && ". If this creator was connected before the vault update, reconnect it on the Connections page."}</div>}
-      {!error && !loading && shown.length === 0 && <p className="text-center text-sm text-muted-foreground">Nothing else in this creator&apos;s Fanvue vault matches.</p>}
-      {shown.length > 0 && <div className="text-sm font-medium text-muted-foreground">On Fanvue</div>}
+      {!error && !loading && shown.length === 0 && <p className="text-center text-sm text-muted-foreground">Nothing else in {label}&apos;s Fanvue vault matches.</p>}
+      {shown.length > 0 && <div className="text-sm font-medium text-muted-foreground">On Fanvue · {label}</div>}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
         {shown.map((it) => (
           <Card key={it.id} className="gap-0 overflow-hidden py-0">
@@ -78,7 +79,7 @@ export function FanvueLibrary({ base, creatorId, type, usage, folder, query, hid
               <span className="truncate text-sm font-medium">{it.name || "Untitled"}</span>
               <span className="flex shrink-0">
                 <Button variant="ghost" size="icon" className="size-7" onClick={() => setEditing(it)}><Pencil /></Button>
-                <Button variant="ghost" size="icon" className="size-7" onClick={() => remove(it)}><Trash2 /></Button>
+                <Button variant="ghost" size="icon" className="size-7" onClick={() => setDeleting(it)}><Trash2 /></Button>
               </span>
             </div>
           </Card>
@@ -86,6 +87,9 @@ export function FanvueLibrary({ base, creatorId, type, usage, folder, query, hid
       </div>
       {loading && <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />}
       {more && !loading && <Button variant="outline" className="mx-auto" onClick={() => load(page + 1)}>Load more</Button>}
+      <ConfirmDialog open={!!deleting} onClose={() => setDeleting(null)} title="Delete from Fanvue?"
+        description={`"${deleting?.name ?? ""}" will be deleted permanently from ${label}'s Fanvue vault.`}
+        onConfirm={() => (deleting ? remove(deleting) : Promise.resolve())} />
       {editing && <EditFanvue item={editing} base={base} creatorId={creatorId} onClose={(changed) => { setEditing(null); if (changed) load(1) }} />}
     </>
   )

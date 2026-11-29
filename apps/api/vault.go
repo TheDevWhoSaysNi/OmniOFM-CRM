@@ -133,6 +133,10 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var creatorID *string
+	if r.FormValue("creatorId") == "" {
+		fail(w, 400, "choose which creator this media is for")
+		return
+	}
 	if c := r.FormValue("creatorId"); c != "" {
 		var ok bool
 		s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_creators WHERE id::text=$1 AND workspace_id=$2)`, c, m.WorkspaceID).Scan(&ok)
@@ -161,9 +165,7 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "vault.upload", map[string]any{"id": id, "size": hdr.Size})
-	if creatorID != nil {
-		s.pushVaultAsset(*creatorID, id)
-	}
+	s.pushVaultAsset(*creatorID, id)
 	writeJSON(w, 201, map[string]any{"id": id})
 }
 
