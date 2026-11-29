@@ -19,7 +19,7 @@ export function RevenueChart({ type = "area", tips }: { type?: "area" | "bar"; t
       <ChartContainer config={tipsConfig} className="h-[220px] w-full">
         <AreaChart data={tips} margin={{ left: 0, right: 0 }}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} />
+          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={28} />
           <ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
           <Area dataKey="tips" type="monotone" fill="var(--color-tips)" fillOpacity={0.35} stroke="var(--color-tips)" />
         </AreaChart>
@@ -30,7 +30,7 @@ export function RevenueChart({ type = "area", tips }: { type?: "area" | "bar"; t
       {type === "area" ? (
         <AreaChart data={revenueSeries} margin={{ left: 0, right: 0 }}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} />
+          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={28} />
           <ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
           {(["subs", "tips", "ppv"] as const).map((k) => (
             <Area key={k} dataKey={k} type="monotone" stackId="a" fill={`var(--color-${k})`} fillOpacity={0.35} stroke={`var(--color-${k})`} />
@@ -40,7 +40,7 @@ export function RevenueChart({ type = "area", tips }: { type?: "area" | "bar"; t
       ) : (
         <BarChart data={revenueSeries}>
           <CartesianGrid vertical={false} />
-          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} />
+          <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} minTickGap={28} />
           <ChartTooltip content={<ChartTooltipContent />} />
           <Bar dataKey="subs" stackId="a" fill="var(--color-subs)" />
           <Bar dataKey="tips" stackId="a" fill="var(--color-tips)" />

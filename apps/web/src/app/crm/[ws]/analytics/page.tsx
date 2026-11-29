@@ -103,7 +103,7 @@ export default function AnalyticsPage() {
                 </ChartContainer>
               </CardContent>
             </Card>
-            <div className="grid gap-4 lg:grid-cols-3">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">
               <Card className="py-0 lg:col-span-2">
                 <CardHeader className="pt-4"><CardTitle>Chatter performance</CardTitle><CardDescription>Messages sent from the CRM, reply speed and shift hours</CardDescription></CardHeader>
                 <Table>
