@@ -466,10 +466,15 @@ export function LiveInbox() {
           {list?.map((c) => (
             <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
-              <Avatar>
-                {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
-                <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
-              </Avatar>
+              <div className="flex shrink-0 flex-col items-center gap-1">
+                <Avatar>
+                  {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
+                  <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
+                </Avatar>
+                <span className={cn("rounded-full px-1.5 text-[10px] font-medium leading-4", c.totalSpendCents > 0 ? "bg-money/15 text-money" : "bg-muted text-muted-foreground")}>
+                  {money(c.totalSpendCents)}
+                </span>
+              </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between">
                   <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
@@ -478,8 +483,7 @@ export function LiveInbox() {
                 <p className="truncate text-xs text-muted-foreground">{c.lastMessage || <span className="italic">No messages yet</span>}</p>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
-                  {c.totalSpendCents > 0 && <span className="text-[11px] font-medium text-money">{money(c.totalSpendCents)}</span>}
-                  {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
+                                    {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
                   {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
                   {c.unread > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>}
                 </div>

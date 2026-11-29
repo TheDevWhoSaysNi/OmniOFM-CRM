@@ -29,7 +29,7 @@ const (
 	fanvueAuthURL    = "https://auth.fanvue.com/oauth2/auth"
 	fanvueTokenURL   = "https://auth.fanvue.com/oauth2/token"
 	fanvueAPIVersion = "2025-06-26"
-	scopesCreator    = "openid offline_access offline read:self read:chat write:chat read:fan read:media write:media write:creator"
+	scopesCreator    = "openid offline_access offline read:self read:insights read:chat write:chat read:fan read:media write:media write:creator"
 	scopesAgency     = "openid offline_access offline read:self read:agency read:creator read:insights read:chat write:chat read:fan read:media write:media write:creator"
 )
 
@@ -441,7 +441,64 @@ func (s *Server) syncFanvue(ctx context.Context, connID string) error {
 			break
 		}
 	}
+	s.refreshSpend(ctx, connID, token, mode)
 	return nil
+}
+
+var spendAt sync.Map
+
+// refreshSpend pulls each fan's lifetime spend from Fanvue fan insights (20 fans per call), oldest-refreshed first.
+// Best effort: a failure (for example a connection without the read:insights scope) never breaks the chat sync.
+func (s *Server) refreshSpend(ctx context.Context, connID, token, mode string) {
+	if last, ok := spendAt.Load(connID); ok && time.Since(last.(time.Time)) < 3*time.Minute {
+		return
+	}
+	spendAt.Store(connID, time.Now())
+	rows, err := s.db.Query(ctx, `SELECT v.id::text, v.fan_external_id, c.external_id FROM crm_conversations v
+		JOIN crm_creators c ON c.id=v.creator_id
+		WHERE c.connection_id=$1 AND c.active AND (v.spend_synced_at IS NULL OR v.spend_synced_at < now() - interval '1 hour')
+		ORDER BY v.spend_synced_at NULLS FIRST, v.last_message_at DESC NULLS LAST LIMIT 100`, connID)
+	if err != nil {
+		return
+	}
+	type fan struct{ conv, ext string }
+	byCreator := map[string][]fan{}
+	for rows.Next() {
+		var conv, ext, creator string
+		if rows.Scan(&conv, &ext, &creator) == nil {
+			byCreator[creator] = append(byCreator[creator], fan{conv, ext})
+		}
+	}
+	rows.Close()
+	for creator, fans := range byCreator {
+		base := ""
+		if mode == "agency" {
+			base = "/creators/" + url.PathEscape(creator)
+		}
+		for i := 0; i < len(fans); i += 20 {
+			chunk := fans[i:min(i+20, len(fans))]
+			ids := make([]string, len(chunk))
+			for j, f := range chunk {
+				ids[j] = f.ext
+			}
+			res, err := fanvueDo(ctx, token, "GET", base+"/insights/fans", url.Values{"fanUuids": {strings.Join(ids, ",")}}, nil)
+			if err != nil {
+				log.Printf("spend %s: %v", connID, err)
+				return
+			}
+			results := sub(res, "results")
+			batch := &pgx.Batch{}
+			for _, f := range chunk {
+				if r, ok := results[f.ext].(map[string]any); ok {
+					cents := int64(num(sub(sub(r, "spending"), "total"), "total"))
+					batch.Queue(`UPDATE crm_conversations SET total_spend_cents=$2, spend_synced_at=now() WHERE id=$1`, f.conv, cents)
+				} else {
+					batch.Queue(`UPDATE crm_conversations SET spend_synced_at=now() WHERE id=$1`, f.conv)
+				}
+			}
+			s.db.SendBatch(ctx, batch).Close()
+		}
+	}
 }
 
 func (s *Server) upsertCreator(ctx context.Context, wsID, connID string, c obj, allowNew bool) {
