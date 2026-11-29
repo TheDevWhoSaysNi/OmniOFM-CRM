@@ -28,6 +28,24 @@ export default function BillingPage() {
     demo ? { configured: true, balanceCredits: mockWs.chatbotCredits, used7d: 9700, daysLeft: 9, ledger: [] } : null,
   )
   const [error, setError] = useState("")
+  const [packs, setPacks] = useState<{ enabled: boolean; packs: { id: string; credits: number; priceCents: number }[] } | null>(null)
+  const [buying, setBuying] = useState("")
+  const [invoice, setInvoice] = useState<{ wallet: string; amount: string | number; crypto: string; usd: number } | null>(null)
+
+  useEffect(() => {
+    if (demo || !isAdmin) return
+    api<NonNullable<typeof packs>>(`/w/${workspace.slug}/billing/packs`).then(setPacks).catch(() => {})
+  }, [demo, isAdmin, workspace.slug])
+
+  async function buy(packId: string) {
+    setBuying(packId)
+    try {
+      setInvoice(await api<NonNullable<typeof invoice>>(`/w/${workspace.slug}/billing/checkout`, { method: "POST", body: { packId } }))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+    setBuying("")
+  }
 
   useEffect(() => {
     if (demo || !isAdmin) return
@@ -106,6 +124,31 @@ export default function BillingPage() {
                 ))}
               </TableBody>
             </Table>
+          </Card>
+        )}
+
+        {isAdmin && packs && (
+          <Card>
+            <CardHeader>
+              <CardTitle>Buy credits</CardTitle>
+              <CardDescription>{packs.enabled ? "Pay with crypto. Credits are added when the payment is confirmed on the network." : "Payments are not set up yet."}</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-3">
+              {packs.packs.map((p) => (
+                <button key={p.id} disabled={!packs.enabled || !!buying} onClick={() => buy(p.id)}
+                  className="rounded-lg border p-4 text-left hover:bg-muted disabled:opacity-50">
+                  <div className="font-data text-xl font-bold">{p.credits.toLocaleString()} credits</div>
+                  <div className="text-sm text-muted-foreground">${(p.priceCents / 100).toFixed(2)}{buying === p.id && " · opening…"}</div>
+                </button>
+              ))}
+              {invoice && (
+                <div className="rounded-lg border p-4 text-sm sm:col-span-3">
+                  <div>Send <span className="font-data font-bold">{invoice.amount} {invoice.crypto}</span> (≈ ${invoice.usd.toFixed(2)}) to:</div>
+                  <div className="mt-1 break-all font-data">{invoice.wallet}</div>
+                  <div className="mt-2 text-muted-foreground">Send the exact amount. Credits appear here after the payment is confirmed.</div>
+                </div>
+              )}
+            </CardContent>
           </Card>
         )}
 

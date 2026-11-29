@@ -157,6 +157,7 @@ func (s *Server) routes() http.Handler {
 
 	// Server-to-server / browser redirects: no Origin check, own verification.
 	r.With(limitBody(1<<20), rateLimit(600, 200)).Post("/webhooks/fanvue", s.fanvueWebhook)
+	r.With(limitBody(1<<20), rateLimit(60, 20)).Post("/webhooks/shkeeper", s.shkeeperWebhook)
 	r.With(rateLimit(30, 20)).Get("/oauth/fanvue/callback", s.fanvueCallback)
 	r.With(rateLimit(30, 20)).Get("/oauth/chatbot/callback", s.chatbotCallback)
 
@@ -243,6 +244,8 @@ func (s *Server) routes() http.Handler {
 						r.Post("/connections/{id}/sync", s.syncNow)
 						r.Delete("/connections/{id}", s.deleteConnection)
 						r.Get("/billing", s.billing)
+						r.Get("/billing/packs", s.billingPacks)
+						r.Post("/billing/checkout", s.billingCheckout)
 					})
 
 					// Owner.
