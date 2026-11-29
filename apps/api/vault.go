@@ -149,6 +149,9 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "vault.upload", map[string]any{"id": id, "size": hdr.Size})
+	if creatorID != nil {
+		s.pushVaultAsset(*creatorID, id)
+	}
 	writeJSON(w, 201, map[string]any{"id": id})
 }
 
@@ -170,6 +173,7 @@ func (s *Server) updateVault(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "not found")
 		return
 	}
+	go s.syncVaultMeta(chiParam(r, "id"), strings.TrimSpace(in.Title), in.PriceCents, false)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -177,6 +181,7 @@ func (s *Server) updateVault(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteVault(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	var key string
+	s.syncVaultMeta(chiParam(r, "id"), "", 0, true)
 	if err := s.db.QueryRow(r.Context(), `DELETE FROM crm_vault_assets WHERE id::text=$1 AND workspace_id=$2 RETURNING r2_key`,
 		chiParam(r, "id"), m.WorkspaceID).Scan(&key); err != nil {
 		fail(w, 404, "not found")

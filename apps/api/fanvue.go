@@ -29,8 +29,8 @@ const (
 	fanvueAuthURL    = "https://auth.fanvue.com/oauth2/auth"
 	fanvueTokenURL   = "https://auth.fanvue.com/oauth2/token"
 	fanvueAPIVersion = "2025-06-26"
-	scopesCreator    = "openid offline_access offline read:self read:chat write:chat read:fan"
-	scopesAgency     = "openid offline_access offline read:self read:agency read:creator read:insights read:chat write:chat read:fan"
+	scopesCreator    = "openid offline_access offline read:self read:chat write:chat read:fan read:media write:media write:creator"
+	scopesAgency     = "openid offline_access offline read:self read:agency read:creator read:insights read:chat write:chat read:fan read:media write:media write:creator"
 )
 
 var httpClient = &http.Client{Timeout: 30 * time.Second}
