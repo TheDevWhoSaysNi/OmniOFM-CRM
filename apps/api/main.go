@@ -211,6 +211,10 @@ func (s *Server) routes() http.Handler {
 					r.Group(func(r chi.Router) {
 						r.Use(requireRole("management"))
 						r.Put("/creators/{id}/assignments", s.setAssignments)
+						r.Get("/vault/fanvue", s.listFanvueLibrary)
+						r.Get("/vault/fanvue/folders", s.listFanvueFolders)
+						r.Patch("/vault/fanvue/{mediaId}", s.updateFanvueMedia)
+						r.Delete("/vault/fanvue/{mediaId}", s.deleteFanvueMedia)
 						r.Patch("/vault/{id}", s.updateVault)
 						r.Delete("/vault/{id}", s.deleteVault)
 						r.Post("/scripts", s.createScript)

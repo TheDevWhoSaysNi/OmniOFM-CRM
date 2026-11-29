@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, PanelRight, Reply, UserRound, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
+import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, Mic, PanelRight, Reply, UserRound, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -71,7 +71,9 @@ function MessageMedia({ path, count, onOpenImage }: { path: string; count: numbe
   return (
     <div className={cn("grid gap-1", items.length > 1 && "grid-cols-2")}>
       {items.map((it) =>
-        it.type === "video" && it.main ? (
+        it.type === "audio" && it.main ? (
+          <audio key={it.id} src={it.main} controls preload="none" className="w-56 max-w-full" />
+        ) : it.type === "video" && it.main ? (
           <video key={it.id} src={it.main} poster={it.thumb || undefined} controls preload="none" className="max-h-64 rounded-xl bg-black" />
         ) : it.main || it.thumb ? (
           <button key={it.id} type="button" onClick={() => onOpenImage(it.main || it.thumb)} className="cursor-zoom-in text-left">
@@ -920,6 +922,8 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
                   ladder?.nextCents === a.priceCents && a.priceCents > 0 && "border-brand")}>
                 {a.mediaType === "video"
                   ? <video src={a.url} className="aspect-square w-full object-cover" muted />
+                  : a.mediaType === "audio"
+                  ? <div className="flex aspect-square w-full items-center justify-center bg-muted"><Mic className="size-6 text-muted-foreground" /></div>
                   : /* eslint-disable-next-line @next/next/no-img-element */ <img src={a.url} alt="" className="aspect-square w-full object-cover" />}
                 <div className="truncate px-1.5 py-1 text-[11px]">{a.title}</div>
                 {a.priceCents > 0 && <Badge className="absolute right-1 top-1 h-4 px-1 text-[10px]">{money(a.priceCents)}</Badge>}
