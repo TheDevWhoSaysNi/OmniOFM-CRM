@@ -37,6 +37,21 @@ export default function BillingPage() {
     api<NonNullable<typeof packs>>(`/w/${workspace.slug}/billing/packs`).then(setPacks).catch(() => {})
   }, [demo, isAdmin, workspace.slug])
 
+  // After an invoice is shown, check every 5s so the balance updates by itself once the payment is confirmed.
+  useEffect(() => {
+    if (!invoice) return
+    const t = setInterval(() => {
+      api<Billing>(`/w/${workspace.slug}/billing`).then((d) => {
+        setData((prev) => {
+          if (prev?.balanceCredits !== undefined && d.balanceCredits !== undefined && d.balanceCredits > prev.balanceCredits) setInvoice(null)
+          return d
+        })
+        window.dispatchEvent(new Event("credits-changed"))
+      }).catch(() => {})
+    }, 5000)
+    return () => clearInterval(t)
+  }, [invoice, workspace.slug])
+
   async function buy(packId: string) {
     setBuying(packId)
     try {
