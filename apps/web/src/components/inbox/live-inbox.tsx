@@ -471,7 +471,7 @@ export function LiveInbox() {
           {list?.map((c) => (
             <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
-              <div role="button" aria-label="Fan profile" className="flex shrink-0 cursor-pointer flex-col items-center gap-1"
+              <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
                 onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
                 <Avatar>
                   {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
