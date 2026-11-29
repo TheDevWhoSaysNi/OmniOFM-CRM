@@ -287,6 +287,11 @@ export function LiveInbox() {
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
 
+  // Tapping a fan's avatar opens their profile as a bottom sheet (small screens only; wide screens have the side panel).
+  function openProfile() {
+    if (window.matchMedia("(max-width: 1279px)").matches) setProfileSheet(true)
+  }
+
   function open(id: string, showOnMobile = true) {
     const cachedMsgs = readCachedMsgs<Msg>(workspace.slug, id)
     setActiveId(id)
@@ -466,7 +471,8 @@ export function LiveInbox() {
           {list?.map((c) => (
             <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
-              <div className="flex shrink-0 flex-col items-center gap-1">
+              <div role="button" aria-label="Fan profile" className="flex shrink-0 cursor-pointer flex-col items-center gap-1"
+                onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
                 <Avatar>
                   {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
                   <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
@@ -501,11 +507,13 @@ export function LiveInbox() {
           <>
             <div className="flex h-14 shrink-0 items-center gap-2.5 border-b px-3 md:gap-3 md:px-4">
               <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
-              <Avatar className="size-8 shrink-0">
-                {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
-                <AvatarFallback>{initials(fanLabel(active))}</AvatarFallback>
-              </Avatar>
-              <div className="min-w-0 flex-1">
+              <button type="button" aria-label="Fan profile" className="shrink-0 xl:cursor-default" onClick={openProfile}>
+                <Avatar className="size-8">
+                  {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
+                  <AvatarFallback>{initials(fanLabel(active))}</AvatarFallback>
+                </Avatar>
+              </button>
+              <div className="min-w-0 flex-1 cursor-pointer xl:cursor-default" onClick={openProfile}>
                 <div className="flex items-center gap-1.5 text-sm font-medium">
                   <span className="truncate">{fanLabel(active)}</span>
                   <Badge variant="outline" className="shrink-0 capitalize">{active.platform}</Badge>
@@ -541,7 +549,7 @@ export function LiveInbox() {
                     {active.automationPaused && <SelectItem value="resume">Resume bot</SelectItem>}
                   </SelectContent>
                 </Select>
-                <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={() => setProfileSheet(true)}><UserRound /></Button>
+                <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound /></Button>
                 <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
               </div>
             </div>
@@ -789,7 +797,7 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
   if (sheet) {
     return (
       <Sheet open={open} onOpenChange={onOpenChange}>
-        <SheetContent side="bottom" className="h-[85dvh] gap-0 rounded-t-2xl xl:hidden">
+        <SheetContent side="bottom" className="h-[85dvh] gap-0 rounded-t-2xl xl:hidden" onOpenAutoFocus={(e) => e.preventDefault()}>
           <SheetHeader className="border-b"><SheetTitle>Fan profile</SheetTitle><SheetDescription className="sr-only">Fan details, tags and notes</SheetDescription></SheetHeader>
           {Body}
         </SheetContent>
