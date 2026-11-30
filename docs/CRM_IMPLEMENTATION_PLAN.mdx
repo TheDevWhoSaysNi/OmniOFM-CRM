@@ -1,120 +1,135 @@
-# OmniOFM CRM — Implementation Plan
+# OmniOFM CRM: Implementation Plan
 
-Companion to [`CRM_FUNCTIONALITY.mdx`](./CRM_FUNCTIONALITY.mdx) and [`OmniOFM-CRM#1`](https://github.com/suncoast-servers/OmniOFM-CRM/issues/1).
+What the CRM must do, how it is built, and what is done. Companions:
+[`CHATBOT_VS_CRM.mdx`](./CHATBOT_VS_CRM.mdx) (what each app owns) and [`CRM_FUNCTIONALITY.mdx`](./CRM_FUNCTIONALITY.mdx) (original spec).
 
----
+Sources: Ryan's messages (2026-11-26), pilot decisions (2026-11-27), chatter workflow answers (2026-11-28), GitHub issues (CRM #1, Chatbot #1–#10).
 
-## Architecture & Stack
-
-- **Monorepo Layout:**
-  - `apps/web` — Next.js App Router + **default shadcn/ui** + Tailwind CSS v4 (clean neutral SaaS theme, `/crm/*` routes)
-  - `apps/api` — Express + TypeScript API, **PostgreSQL (Neon)** via `pg`, **Firebase Admin SDK** for auth verification, **SSE** live updates
-  - `packages/core` — Shared TypeScript types, role/permission guards, crypto (AES-256-GCM), platform clients (Fanvue, Stacked, Telegram, OnlyFans bridge), and service-bridge contracts
-- **Authentication (Firebase Auth + Session Cookie):**
-  - Client signs in with **Firebase Auth** (Google Sign-In + Email/Password for agency owners, managers, and chatters).
-  - Frontend sends the Firebase ID token to `POST /api/crm/auth/session`; `apps/api` verifies it with **Firebase Admin (`verifyIdToken`)**, upserts the `users` row in Postgres, and sets an `httpOnly`, `SameSite=Lax`, `Secure` session cookie.
-  - Separate Firebase project/session namespace or separate CRM cookie (`crm_session`) so CRM logins stay isolated from `OmniOFM-Chatbot`.
-- **Database & Storage (PostgreSQL / Neon + S3/R2):**
-  - **PostgreSQL (Neon)** with versioned SQL migrations (`migrations/001_init.sql`, etc.).
-  - All OAuth tokens, platform API keys, and service bridge secrets are encrypted at rest with **AES-256-GCM** (`TOKEN_ENCRYPTION_KEY`); plaintext secrets are never logged or returned to the client.
-  - **S3 / Cloudflare R2** (presigned URLs) for CRM Vault assets, thumbnails, and purchase-safe chatter previews.
-- **Security & Isolation:**
-  - Separate database, separate login, and separate billing from `OmniOFM-Chatbot`.
-  - Role + per-creator scoping enforced on every API route (`owner`, `admin`, `manager`, `chatter`).
+**Status:** ✅ done · 🟡 partly done · ⬜ to build · ⏸ on hold for the pilot
 
 ---
 
-## Phase 1 — Repo Scaffold, Firebase Auth, Postgres Schema & Roles
+## What the CRM is
 
-**Goal:** Users can sign up/log in via Firebase Auth, create a CRM workspace in Postgres, and invite a team with creator-scoped roles.
-
-1. **Scaffold monorepo, env & UI:**
-   - Initialize `package.json` workspaces (`apps/web`, `apps/api`, `packages/core`), TypeScript config, and `.env.example` (`DATABASE_URL`, `FIREBASE_*`, `NEXT_PUBLIC_FIREBASE_*`, `TOKEN_ENCRYPTION_KEY`, `SESSION_SECRET`, `S3_*`, `ENTITLEMENT_*`).
-   - Set up `apps/web` with **default shadcn/ui** (`Sidebar`, `Card`, `Table`, `Dialog`, `Sheet`, `Popover`, `Select`, `Tabs`, `Badge`, `Input`, `Button`, `Tooltip`).
-2. **PostgreSQL schema (`migrations/001_init.sql`):**
-   - `users` (`id`, `firebase_uid`, `email`, `name`, `photo_url`, `created_at`, `last_seen_at`)
-   - `sessions` (`id`, `user_id`, `token_hash`, `expires_at`)
-   - `workspaces` (`id`, `name`, `owner_user_id`, `entitlement_account_id`, `created_at`)
-   - `workspace_members` (`workspace_id`, `user_id`, `role`: `owner | admin | manager | chatter`, `joined_at`)
-   - `workspace_invites` (`id`, `workspace_id`, `email`, `role`, `invited_by`, `status`, `created_at`)
-   - `creator_assignments` (`workspace_id`, `creator_id`, `user_id` — restricts chatters to assigned creators)
-3. **Auth & Workspace routes:**
-   - `/crm/login`, `/crm/signup` (Firebase Google Sign-In + Email/Password).
-   - `POST /api/crm/auth/session`, `POST /api/crm/auth/logout`, `GET /api/crm/me`.
-   - `/crm/new` (workspace creation wizard), `/crm/[ws]/team` (email invites with MX/typo validation, role selector, creator access matrix), and `/crm/[ws]/settings`.
+Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run an AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later.
 
 ---
 
-## Phase 2 — Multi-Method Connections Hub (`/crm/[ws]/connections`)
+## Stack (as built)
 
-**Goal:** Clients can connect all supported platforms and external/Suncoast services from one screen.
-
-1. **Database schema (`migrations/002_connections.sql`):**
-   - `platform_connections` (`id`, `workspace_id`, `platform`: `fanvue | stacked | onlyfans | telegram`, `auth_method`: `oauth_pkce | api_key | bot_token`, `access_token_enc`, `refresh_token_enc`, `webhook_secret_enc`, `status`, `expires_at`, `last_synced_at`)
-   - `service_connections` (`id`, `workspace_id`, `service_type`: `omniofm_chatbot | external_chatbot | fanvue_agency_qc | fanvue_intro_followups | nirepurpose | usaphones`, `base_url`, `token_enc`, `webhook_secret_enc`, `status`, `config_json`)
-   - `creators` (`id`, `workspace_id`, `platform_connection_id`, `platform`, `external_creator_id`, `handle`, `display_name`, `avatar_url`, `synced_at`)
-2. **Connection flows:**
-   - **OAuth 2.0 PKCE:** Fanvue & Stacked (`/oauth/fanvue/*`, `/oauth/stacked/*`, scope check, reconnect, disconnect).
-   - **API Key / Bot Token:** Stacked `stk_live_` key, Telegram BotFather token, OnlyFans vendor credentials.
-   - **Service Tokens & Webhooks:** `OmniOFM-Chatbot` (`X-Omni-Service-Token`), `fanvue-agency-qc` (`CRM_BRIDGE_SERVICE_TOKEN`), and custom external chatbot bridge endpoints.
-3. **Connections UI:**
-   - Categorized integration cards (Platforms, Chatbots, Ops & QC, Media & Traffic) with live status badges, reconnect/disconnect actions, and clear setup drawers.
+| Part | Choice |
+|---|---|
+| Web | `apps/web`: Next.js App Router, shadcn/ui, Tailwind v4. `/api/*` proxied to the API |
+| API | `apps/api`: **Go** (chi router, pgx). Port 4001 |
+| Database | Same Postgres (Neon) as the Chatbot. **Every table starts with `crm_`**. Embedded migrations tracked in `crm_migrations` |
+| Auth | Firebase (Google + email/password) → httpOnly `crm_session` cookie. Only a SHA-256 hash of the session is stored |
+| Media | Cloudflare R2, uploads through the server, 5-minute view links |
+| Secrets | OAuth tokens and keys encrypted with AES-256-GCM |
+| Live updates | SSE per workspace + 4 s refresh of the open chat |
+| Security | Origin check on writes, rate limits, body limits, security headers, SSRF guard on webhook URLs |
 
 ---
 
-## Phase 3 — Unified Inbox, Fan Spender Panel & Vault
+## Phase 1: Accounts, workspaces, team
 
-**Goal:** Infloww / CreatorHero-style multi-creator chatting experience with purchase-safe Vault access.
+| Feature | Status |
+|---|---|
+| Sign in with Firebase, secure session cookie | ✅ |
+| Create workspace (agency or solo creator) with validation and URL check | ✅ |
+| Roles: owner, admin, manager, chatter | ✅ |
+| Clerk-style invites: invite, accept, decline, resend, revoke | ✅ |
+| Transfer ownership, leave, delete workspace | ✅ |
+| Creators assigned per chatter (chatters see only their creators) | ✅ |
+| **One team and one set of invites shared with the Chatbot** | ⬜ |
+| Rename roles to match the Chatbot (owner, admin, management, member) | ✅ migration 010 |
+| Admin-only dashboard for the first test | ✅ set `CRM_ADMIN_ONLY=true` |
+| Invite emails (needs an email provider: Resend or SES) | ⬜ waiting on Ryan |
+| Self-serve public signup | ⏸ |
 
-1. **Unified Inbox (`/crm/[ws]/inbox`) & Postgres tables (`migrations/003_inbox_vault.sql`):**
-   - Tables: `conversations` (`workspace_id`, `creator_id`, `platform`, `fan_external_id`, `fan_handle`, `total_spend_cents`, `tags`, `notes`, `bot_paused`), `vault_assets` (`workspace_id`, `creator_id`, `s3_key`, `platform_media_id`, `media_type`, `price_cents`, `tags`), `fan_purchases` (`conversation_id`, `vault_asset_id`, `amount_cents`, `purchased_at`).
-   - Multi-creator conversation list with instant search, creator/platform filters, and tabs (`All`, `Unread`, `Needs human`, `Whales`, `Online`).
-   - `localStorage` + memory cache + SSE stream (`/api/crm/[ws]/stream`) fed by platform webhooks for real-time updates.
-   - Composer with text, emojis, GIFs, Vault media picker, PPV pricing, quoted replies, and `/` script autocomplete.
-   - Per-thread **Chatbot toggle** (pauses/resumes `OmniOFM-Chatbot` or connected external bot; manual reply hands control to human).
-2. **Fan Spender Intelligence Panel:**
-   - Lifetime spend, tips, PPV unlock count, subscription renewal status, custom tags (`VIP`, `Whale`), and shared chatter notes.
-   - Owned vs. unpurchased media tracking.
-3. **Vault (`/crm/[ws]/vault` & `/crm/[ws]/creators`):**
-   - Synced platform Vault + uploaded assets with tags and price tiers.
-   - Permissioned preview/attach for `chatter` role (no raw download URLs exposed; flags media already bought by the active fan).
+## Phase 2: Connections
+
+| Feature | Status |
+|---|---|
+| Fanvue OAuth, agency login (all models, no per-model OAuth) and solo creator login | ✅ |
+| Background sync of creators, chats, messages and media | ✅ |
+| Connect OmniOFM Chatbot (approve screen, signed, one-time) | ✅ |
+| Webhook bot (other chatbots) | 🟡 connection only |
+| **Shared Fanvue connection with the Chatbot** for the two agency accounts | ⬜ |
+| **New creators added automatically to both apps** | 🟡 CRM syncs its own roster; not shared with the Chatbot yet |
+| Fanvue webhooks (instant updates) | 🟡 receiver built; needs URL and secret from the app owner |
+| Stacked, OnlyFans, Telegram | ⬜ waiting on Ryan's credentials (Chatbot #1–#4) |
+
+## Phase 3: Inbox (the core)
+
+From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
+
+| Feature | Status |
+|---|---|
+| One inbox across all creators: search, filters (All, Unread, Needs human, Whales) | ✅ |
+| Live updates, photos, videos, GIFs, pay-to-view badges, image preview | ✅ |
+| Reply to fans | ✅ |
+| **Shift view: unread + last 24 hours, oldest first** | ✅ "My shift" view |
+| **Whales and top spenders on top** | ✅ in the shift view |
+| **Follow-up list:** fans who went quiet, or got a PPV and didn't buy | ✅ "Follow up" view (skips Time Wasters) |
+| Fan panel: spend, tags, notes | ✅ |
+| **LAWN profile fields:** Location, Age, Work, Name | ✅ fan panel |
+| **Preset fan types:** Whale, Time Waster, GFE | ✅ quick tags |
+| **Behavior tags:** Lonely One, Quick Buyer, Content-Only, Ghost | ✅ quick tags |
+| **Auto-tag Whale:** $500+ within a few hours, or $2,000+ total | ✅ every 2 min (4-hour window) |
+| **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
+| **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
+| Emoji, quoted replies, `/` script shortcuts in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
+
+## Phase 4: Bot control (with the Chatbot)
+
+| Feature | Status |
+|---|---|
+| See what the bot is doing per chat | ✅ |
+| Pause per fan: until resumed, or for a set time; cancels queued replies | ✅ |
+| Timer doesn't restart the bot while a chatter is still in the chat (10 min) | ✅ |
+| Take over a chat; synced both ways with the Chatbot | ✅ (needs a test with a linked agency) |
+| Handoffs shown in the CRM, Discord alert from the Chatbot | ✅ (same) |
+| Kill rules: human replies, turned off, fan pays over a set amount | ✅ |
+| Agency default kill rules + per-creator overrides | ⬜ (lives in the Chatbot) |
+
+## Phase 5: Selling (vault, PPV, mass messages)
+
+| Feature | Status |
+|---|---|
+| Vault upload, tags, prices (R2) | ✅ |
+| **Send vault media and PPV from the inbox** | ✅ uploaded to Fanvue once per creator (not yet tested live) |
+| **Purchase history check:** warn before resending something the fan owns | ✅ blocks with "Send anyway" |
+| **Price ladder:** start cheap, step up as the fan buys | ✅ hint with the next vault price |
+| Bundles | ✅ pick up to 10 vault items, one PPV (price starts at their total) |
+| Saved scripts | ✅ |
+| Mass message campaigns | 🟡 basic send |
+| **Mass message rules:** short opener, PPV only after the fan replies | ✅ text-only openers + guidance |
+| **Never mass message whales** or fans on the **no-mass-message list** | ✅ always excluded ("No mass" tag) |
+| **Auto-unsend unopened mass messages after ~24 h** | ✅ uses Fanvue `isRead` + delete message (not yet tested live) |
+| Scheduled mass messages | ✅ |
+
+## Phase 6: Shifts, reporting, billing
+
+| Feature | Status |
+|---|---|
+| Clock in / out | ✅ |
+| Analytics page | 🟡 built; numbers must come from **Owais's HQ** |
+| Credits: one shared Chatbot pool, usage per creator | ✅ billing page: bot replies × `CREDITS_PER_MESSAGE`, 7 and 30 days |
+| CRM plan / seat pricing and checkout | ⏸ |
+
+## Phase 7: Look and launch
+
+| Feature | Status |
+|---|---|
+| Look and workflow like Infloww / CreatorHero / Fanvue chat | ⬜ needs a login or recording from Ryan |
+| "Very customizable" (layouts, filters, tags, quick replies?) | ⬜ needs Ryan's definition |
+| Installable PWA, optional Chrome extension | ⬜ |
+| Deploy `crm.omniofm.com` on the VPS | ⬜ |
 
 ---
 
-## Phase 4 — Earnings, Analytics, Scripts & Campaigns
+## Next steps (Ryan's order)
 
-**Goal:** Full visibility into agency revenue, chatter performance, and reusable sales campaigns.
-
-1. **Postgres schema (`migrations/004_analytics_campaigns.sql`):**
-   - `earnings_events` (`workspace_id`, `creator_id`, `platform`, `source`: `subscription | tip | ppv | post`, `gross_cents`, `net_cents`, `fan_external_id`, `chatter_user_id`, `occurred_at`)
-   - `chatter_shifts` (`workspace_id`, `user_id`, `creator_id`, `started_at`, `ended_at`, `qc_score`, `qc_notes`)
-   - `scripts` (`workspace_id`, `category`, `shortcut`, `body`, `default_price_cents`), `mass_campaigns` (`workspace_id`, `creator_id`, `segment_filter`, `body`, `media_ids`, `price_cents`, `scheduled_at`, `unsend_after_min`, `status`)
-2. **Executive Overview & Analytics (`/crm/[ws]`, `/crm/[ws]/analytics`):**
-   - Gross/net revenue breakdown by platform, creator, and source (`Subscriptions`, `Tips`, `PPV Messages`, `Posts`).
-   - Date-range charts (`Today`, `7d`, `30d`, custom), top creators, and top spending fans.
-   - **Chatter & Shift Analytics:** Messages sent, response times, PPV conversion rate, revenue per chatter, and shift hours synced with `fanvue-agency-qc`.
-3. **Scripts & Mass Campaigns (`/crm/[ws]/campaigns`):**
-   - Saved script library organized by category/funnel stage with `/` shortcuts in chat.
-   - Mass DM builder targeting smart fan segments with PPV pricing, scheduling, and auto-unsend timers.
-
----
-
-## Phase 5 — Chatbot Bridge, Billing & Staging Cutover
-
-**Goal:** Complete end-to-end integration with `OmniOFM-Chatbot`, `@omniofm/entitlement`, and production deployment.
-
-1. **Chatbot & Entitlement Integration (`OmniOFM-CRM#1`):**
-   - Implement `POST /api/chatbot/license` (calls `POST /internal/crm/provision` on `OmniOFM-Chatbot` with `X-Omni-Service-Token`).
-   - Implement global bot kill-switch sync (`POST /internal/crm/enabled`).
-   - Implement `GET /api/chatbot/credits` reading balances from `@omniofm/entitlement` (plus CRM seat/plan billing UI at `/crm/[ws]/billing`).
-2. **E2E Verification & Deploy:**
-   - Verify Fanvue OAuth, inbox messaging, Vault PPV, earnings sync, and Chatbot provision/enable/debit flow on staging.
-   - Deploy `crm.omniofm.com` systemd service + Nginx/TLS on VPS.
-
----
-
-## Immediate Next Steps (Blocked on Client Confirmation)
-
-1. Get **Infloww / CreatorHero** demo login or screenshots from Ryan to finalize Phase 3 inbox/spender layout.
-2. Confirm Phase 2 launch scope (**Fanvue + OmniOFM Chatbot + QC** first vs. Stacked/OnlyFans in v1).
-3. Confirm auth (Google-only vs. email/password for chatters) and CRM billing model in `@omniofm/entitlement`.
+1. Make both apps look nice.
+2. Test the bot with the LLM (Chatbot playground, issue #6).
+3. Then the inbox items from the chatter workflow: shift view, whale priority, fan types and tags, follow-up list, vault/PPV sending.

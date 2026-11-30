@@ -1,0 +1,145 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+)
+
+// Selling (Ryan's chatter workflow, 2026-11-28): send vault media / PPV to Fanvue, warn before resending
+// something the fan already has, and suggest the next price on the ladder.
+
+// fanvueTarget resolves the Fanvue token and paths for a conversation.
+func (s *Server) fanvueTarget(ctx context.Context, convID string) (token, base, creatorID, fanExt string, err error) {
+	var connID, creatorExt, mode string
+	if err = s.db.QueryRow(ctx, `SELECT c.connection_id,c.id,c.external_id,v.fan_external_id FROM crm_conversations v
+		JOIN crm_creators c ON c.id=v.creator_id WHERE v.id=$1`, convID).Scan(&connID, &creatorID, &creatorExt, &fanExt); err != nil {
+		return
+	}
+	token, mode, _, err = s.fanvueAccess(ctx, connID)
+	if mode == "agency" {
+		base = "/creators/" + url.PathEscape(creatorExt)
+	}
+	return
+}
+
+// fanvueMediaFor uploads a vault asset to the creator's Fanvue media library once and returns its media uuid.
+func (s *Server) fanvueMediaFor(ctx context.Context, token, base, creatorID, assetID string) (string, error) {
+	var cached string
+	if s.db.QueryRow(ctx, `SELECT media_uuid FROM crm_vault_fanvue WHERE asset_id=$1 AND creator_id=$2`, assetID, creatorID).Scan(&cached) == nil {
+		return cached, nil
+	}
+	if s.r2 == nil {
+		return "", errors.New("media storage is not configured")
+	}
+	var key, title, mediaType string
+	if err := s.db.QueryRow(ctx, `SELECT r2_key,title,media_type FROM crm_vault_assets WHERE id=$1`, assetID).Scan(&key, &title, &mediaType); err != nil {
+		return "", err
+	}
+	obj, err := s.r2.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &s.r2.bucket, Key: &key})
+	if err != nil {
+		return "", err
+	}
+	body, err := io.ReadAll(io.LimitReader(obj.Body, maxUpload+1))
+	obj.Body.Close()
+	if err != nil {
+		return "", err
+	}
+	name := strings.Map(func(r rune) rune {
+		if r == '/' || r == '\\' || r < 32 {
+			return '_'
+		}
+		return r
+	}, title)
+	sess, err := fanvueDo(ctx, token, "POST", base+"/media/uploads", nil,
+		map[string]any{"name": name, "filename": name, "mediaType": mediaType, "sizeBytes": len(body)})
+	if err != nil {
+		return "", err
+	}
+	uploadID, mediaUUID := str(sess, "uploadId"), str(sess, "mediaUuid")
+	partSize := int(num(sess, "partSize"))
+	if uploadID == "" || mediaUUID == "" || partSize <= 0 {
+		return "", errors.New("fanvue upload session missing fields")
+	}
+	total := (len(body) + partSize - 1) / partSize
+	signed, err := fanvueDo(ctx, token, "GET", base+"/media/uploads/"+url.PathEscape(uploadID)+"/parts/urls",
+		url.Values{"from": {"1"}, "to": {fmt.Sprint(total)}}, nil)
+	if err != nil {
+		return "", err
+	}
+	parts := []map[string]any{}
+	rawParts, _ := signed["parts"].([]any)
+	for _, p := range rawParts {
+		pm, _ := p.(map[string]any)
+		n, u := int(num(pm, "partNumber")), str(pm, "url")
+		if n < 1 || n > total || u == "" {
+			return "", errors.New("fanvue returned a bad upload part")
+		}
+		chunk := body[(n-1)*partSize : min(n*partSize, len(body))]
+		req, _ := http.NewRequestWithContext(ctx, "PUT", u, bytes.NewReader(chunk))
+		res, err := httpClient.Do(req)
+		if err != nil {
+			return "", err
+		}
+		res.Body.Close()
+		if res.StatusCode >= 300 {
+			return "", fmt.Errorf("upload part %d failed (%d)", n, res.StatusCode)
+		}
+		parts = append(parts, map[string]any{"PartNumber": n, "ETag": res.Header.Get("ETag")})
+	}
+	if _, err := fanvueDo(ctx, token, "PATCH", base+"/media/uploads/"+url.PathEscape(uploadID), nil, map[string]any{"parts": parts}); err != nil {
+		return "", err
+	}
+	// Fanvue checks and transcodes first; sending before "ready" gives the fan something they can't open.
+	for i := 0; i < 60; i++ {
+		m, err := fanvueDo(ctx, token, "GET", base+"/media/"+url.PathEscape(mediaUUID), nil, nil)
+		if err != nil {
+			return "", err
+		}
+		switch str(m, "status") {
+		case "ready":
+			s.db.Exec(context.Background(), `INSERT INTO crm_vault_fanvue(asset_id,creator_id,media_uuid) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, assetID, creatorID, mediaUUID)
+			return mediaUUID, nil
+		case "error":
+			return "", errors.New("Fanvue rejected the media")
+		}
+		select {
+		case <-time.After(1500 * time.Millisecond):
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+	}
+	return "", errors.New("Fanvue is still processing the media, try again in a minute")
+}
+
+// priorSend reports whether this asset was already sent in the conversation, and whether the fan bought it.
+func (s *Server) priorSend(ctx context.Context, convID, assetID string) (sent, bought bool) {
+	s.db.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or(unlocked), false) FROM crm_messages WHERE conversation_id=$1 AND (vault_asset_id=$2 OR $2 = ANY(bundle_asset_ids))`,
+		convID, assetID).Scan(&sent, &bought)
+	return
+}
+
+// Ladder is the price-ladder hint: the highest PPV the fan bought, and the next vault price above it.
+type Ladder struct {
+	LastBoughtCents int64 `json:"lastBoughtCents"`
+	NextCents       int64 `json:"nextCents"`
+	BoughtCount     int   `json:"boughtCount"`
+}
+
+func (s *Server) ladder(ctx context.Context, wsID, convID string) Ladder {
+	var l Ladder
+	s.db.QueryRow(ctx, `SELECT coalesce(max(price_cents),0), count(*) FROM crm_messages
+		WHERE conversation_id=$1 AND sender<>'fan' AND price_cents > 0 AND unlocked`, convID).Scan(&l.LastBoughtCents, &l.BoughtCount)
+	s.db.QueryRow(ctx, `SELECT coalesce(min(a.price_cents),0) FROM crm_vault_assets a, crm_conversations v
+		WHERE v.id=$2 AND a.workspace_id=$1 AND (a.creator_id IS NULL OR a.creator_id=v.creator_id) AND a.price_cents > $3`,
+		wsID, convID, l.LastBoughtCents).Scan(&l.NextCents)
+	return l
+}
