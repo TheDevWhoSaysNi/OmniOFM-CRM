@@ -357,11 +357,15 @@ func (s *Server) setShift(w http.ResponseWriter, r *http.Request) {
 func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 	m := currentMember(r)
 	days := 30
-	if r.URL.Query().Get("days") == "7" {
+	switch r.URL.Query().Get("days") {
+	case "7":
 		days = 7
+	case "90":
+		days = 90
 	}
 	ctx, ws := r.Context(), m.WorkspaceID
 	since := time.Now().AddDate(0, 0, -days)
+	prevSince := time.Now().AddDate(0, 0, -2*days)
 
 	type Day struct {
 		Day      string `json:"day"`
@@ -391,6 +395,10 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		Creators      int   `json:"creators"`
 		FanSpendCents int64 `json:"fanSpendCents"`
 	}
+	// Earnings summary: tips + unlocked PPV for this period and the one before it (for the % change).
+	var earn struct {
+		TipCents, PpvCents, PrevTipCents, PrevPpvCents int64
+	}
 	var (
 		wg       sync.WaitGroup
 		series   []Day
@@ -398,7 +406,7 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		creators []CreatorStat
 		cErr     error
 	)
-	wg.Add(4)
+	wg.Add(5)
 	// The DB is remote, so run the independent queries in parallel.
 	go func() {
 		defer wg.Done()
@@ -451,12 +459,22 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 			return x, row.Scan(&x.ID, &x.Name, &x.Conversations, &x.TipCents)
 		})
 	}()
+	go func() {
+		defer wg.Done()
+		s.db.QueryRow(ctx, `SELECT
+			coalesce(sum(tip_cents) FILTER (WHERE created_at >= $2),0),
+			coalesce(sum(price_cents) FILTER (WHERE created_at >= $2 AND unlocked AND sender<>'fan'),0),
+			coalesce(sum(tip_cents) FILTER (WHERE created_at < $2),0),
+			coalesce(sum(price_cents) FILTER (WHERE created_at < $2 AND unlocked AND sender<>'fan'),0)
+			FROM crm_messages WHERE workspace_id=$1 AND created_at >= $3`, ws, since, prevSince).
+			Scan(&earn.TipCents, &earn.PpvCents, &earn.PrevTipCents, &earn.PrevPpvCents)
+	}()
 	wg.Wait()
 	if cErr != nil {
 		serverError(w, r, cErr)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"kpi": kpi, "series": series, "chatters": chatters, "creators": creators})
+	writeJSON(w, 200, map[string]any{"kpi": kpi, "series": series, "chatters": chatters, "creators": creators, "earnings": earn})
 }
 
 // ---- Billing (entitlement service, read-only) ----
@@ -536,4 +554,78 @@ func (s *Server) creditsPerCreator(ctx context.Context, wsID string) []map[strin
 		}
 	}
 	return out
+}
+
+// GET /w/{ws}/messages-dashboard?chatter=<userId> — management+. Recent messages sent from the CRM, so managers can review
+// chatters without opening each chat.
+func (s *Server) messagesDashboard(w http.ResponseWriter, r *http.Request) {
+	m := currentMember(r)
+	type Row struct {
+		ID        string    `json:"id"`
+		ConvID    string    `json:"conversationId"`
+		Chatter   string    `json:"chatter"`
+		Creator   string    `json:"creator"`
+		Fan       string    `json:"fan"`
+		Text      string    `json:"text"`
+		PriceCent int64     `json:"priceCents"`
+		TipCents  int64     `json:"tipCents"`
+		CreatedAt time.Time `json:"createdAt"`
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT x.id, x.conversation_id, coalesce(nullif(u.name,''),u.email,'Bot'), c.display_name,
+		  coalesce(nullif(v.fan_name,''),v.fan_handle), x.text, x.price_cents, x.tip_cents, x.created_at
+		FROM crm_messages x
+		JOIN crm_conversations v ON v.id=x.conversation_id
+		JOIN crm_creators c ON c.id=v.creator_id
+		LEFT JOIN crm_users u ON u.id=x.sent_by
+		WHERE x.workspace_id=$1 AND x.sender IN ('chatter','creator','bot')
+		  AND ($2='' OR x.sent_by::text=$2)
+		ORDER BY x.created_at DESC LIMIT 100`, m.WorkspaceID, r.URL.Query().Get("chatter"))
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Row, error) {
+		var x Row
+		return x, row.Scan(&x.ID, &x.ConvID, &x.Chatter, &x.Creator, &x.Fan, &x.Text, &x.PriceCent, &x.TipCents, &x.CreatedAt)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"messages": out})
+}
+
+// GET /w/{ws}/spender-report — management+. Fans with spend and subscription info from the synced Fanvue insights.
+func (s *Server) spenderReport(w http.ResponseWriter, r *http.Request) {
+	m := currentMember(r)
+	type Row struct {
+		ID         string     `json:"id"`
+		Fan        string     `json:"fan"`
+		Creator    string     `json:"creator"`
+		SpendCents int64      `json:"spendCents"`
+		Status     string     `json:"status"`
+		SubSince   *string    `json:"subSince"`
+		RenewsAt   *string    `json:"renewsAt"`
+		LastSeenAt *time.Time `json:"lastSeenAt"`
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT v.id, coalesce(nullif(v.fan_name,''),v.fan_handle), c.display_name, v.total_spend_cents,
+		  coalesce(v.fan_insights->>'status',''), v.fan_insights->'subscription'->>'createdAt',
+		  v.fan_insights->'subscription'->>'renewsAt', v.fan_last_seen_at
+		FROM crm_conversations v JOIN crm_creators c ON c.id=v.creator_id
+		WHERE v.workspace_id=$1 ORDER BY v.total_spend_cents DESC LIMIT 500`, m.WorkspaceID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	out, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Row, error) {
+		var x Row
+		return x, row.Scan(&x.ID, &x.Fan, &x.Creator, &x.SpendCents, &x.Status, &x.SubSince, &x.RenewsAt, &x.LastSeenAt)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"fans": out})
 }

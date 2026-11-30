@@ -12,8 +12,11 @@ import { cn } from "@/lib/utils"
 
 type RailCreator = { id: string; name: string; avatar: string; agency: string }
 
-// Infloww-style column of creator profiles. Picks the creator via ?creator=<id>; unread counts come from the inbox ("creator-unread" event).
-export function CreatorRail() {
+const firstName = (name: string) => name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? name
+
+// Infloww-style creator profiles. Picks the creator via ?creator=<id>; unread counts come from the inbox ("creator-unread" event).
+// "column" = left column on tablets/desktop; "row" = sideways-scrolling row in the list header on phones.
+export function CreatorRail({ variant = "column" }: { variant?: "column" | "row" }) {
   const { workspace } = useWorkspace()
   const active = useSearchParams().get("creator") ?? "all"
   const base = `/crm/${workspace.slug}`
@@ -36,6 +39,41 @@ export function CreatorRail() {
   const total = Object.values(unread).reduce((s, n) => s + n, 0)
   // Creators sorted by agency so each agency's creators sit together
   const items = [{ id: "all", name: "All", avatar: "", agency: "" }, ...[...list].sort((a, b) => a.agency.localeCompare(b.agency))]
+
+  if (variant === "row") {
+    return (
+      <div className="-mx-3 flex items-start gap-1 overflow-x-auto px-3 pb-1 [scrollbar-width:none] md:hidden">
+        {items.map((c, i) => {
+          const isActive = active === c.id
+          const count = c.id === "all" ? total : unread[c.id] ?? 0
+          return (
+            <div key={c.id} className="flex shrink-0 items-start gap-1">
+              {/* Thin divider where a new agency group starts */}
+              {c.agency !== items[i - 1]?.agency && c.id !== "all" && <div className="mx-0.5 mt-3 h-8 w-px bg-border" title={c.agency} />}
+              <Link href={c.id === "all" ? `${base}/inbox` : `${base}/inbox?creator=${c.id}`} title={c.name}
+                className={cn("flex w-14 flex-col items-center gap-1 rounded-xl py-1.5 transition-colors", isActive ? "bg-muted" : "hover:bg-muted/60")}>
+                <div className="relative">
+                  <Avatar className="size-10">
+                    {c.avatar && <AvatarImage src={c.avatar} alt={c.name} className="object-cover" />}
+                    <AvatarFallback className="text-xs font-semibold">{c.id === "all" ? <Users className="size-4" /> : initials(c.name)}</AvatarFallback>
+                  </Avatar>
+                  {count > 0 && (
+                    <span className="absolute -right-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-background bg-brand px-1 font-data text-[9px] font-semibold text-brand-foreground">{count}</span>
+                  )}
+                </div>
+                <span className={cn("w-full truncate px-0.5 text-center text-[11px]", isActive ? "font-semibold" : "text-muted-foreground")}>
+                  {c.id === "all" ? "All" : firstName(c.name)}
+                </span>
+              </Link>
+            </div>
+          )
+        })}
+        <Link href={`${base}/connections`} title="Add creator" className="flex w-14 shrink-0 flex-col items-center gap-1 py-1.5 text-[11px] text-muted-foreground">
+          <span className="flex size-10 items-center justify-center rounded-full border border-dashed"><Plus className="size-4" /></span>Add
+        </Link>
+      </div>
+    )
+  }
 
   return (
     <div className="hidden w-[76px] shrink-0 flex-col border-r bg-background md:flex">
@@ -68,7 +106,7 @@ export function CreatorRail() {
               </div>
               <span className={cn("w-full truncate px-1 text-center text-[11px]", isActive ? "font-semibold text-foreground" : "text-muted-foreground")}>
                 {/* First word that has letters, so "🌸 Taina 🌸" shows "Taina" */}
-                {c.id === "all" ? "All" : c.name.split(/\s+/).find((w) => /\p{L}/u.test(w)) ?? c.name}
+                {c.id === "all" ? "All" : firstName(c.name)}
               </span>
             </Link>
             </div>

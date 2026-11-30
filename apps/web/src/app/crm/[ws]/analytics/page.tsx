@@ -20,6 +20,7 @@ type Data = {
   series: { day: string; tipCents: number; fanMsgs: number; replies: number }[]
   chatters: { userId: string; name: string; messages: number; avgReplySec: number; hours: number; onShift: boolean }[]
   creators: { id: string; name: string; conversations: number; tipCents: number }[]
+  earnings: { TipCents: number; PpvCents: number; PrevTipCents: number; PrevPpvCents: number }
 }
 
 const demoData: Data = {
@@ -27,6 +28,7 @@ const demoData: Data = {
   series: revenueSeries.map((d) => ({ day: d.day, tipCents: d.tips * 100, fanMsgs: Math.round(d.ppv / 20), replies: Math.round(d.ppv / 22) })),
   chatters: chatterStats.map((c, i) => ({ userId: String(i), name: c.name, messages: c.msgs, avgReplySec: 60 + i * 30, hours: c.hours, onShift: i < 2 })),
   creators: mockCreators.map((c) => ({ id: c.id, name: c.name, conversations: Math.round(c.subs / 10), tipCents: c.revenue30d * 10 })),
+  earnings: { TipCents: 1281000, PpvCents: 2150000, PrevTipCents: 1100000, PrevPpvCents: 2000000 },
 }
 
 const chartConfig = {
@@ -35,6 +37,7 @@ const chartConfig = {
 } satisfies ChartConfig
 
 const money = (cents: number) => usd(Math.round(cents / 100))
+const change = (now: number, prev: number) => (prev > 0 ? Math.round(((now - prev) / prev) * 100) : undefined)
 const duration = (sec: number) => (sec <= 0 ? "—" : sec < 60 ? `${Math.round(sec)}s` : `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`)
 
 export default function AnalyticsPage() {
@@ -72,7 +75,7 @@ export default function AnalyticsPage() {
             {me?.onShift ? "On shift · clock out" : "Clock in"}
           </Button>
         )}
-        <Tabs value={days} onValueChange={setDays}><TabsList><TabsTrigger value="7">7d</TabsTrigger><TabsTrigger value="30">30d</TabsTrigger></TabsList></Tabs>
+        <Tabs value={days} onValueChange={setDays}><TabsList><TabsTrigger value="7">7d</TabsTrigger><TabsTrigger value="30">30d</TabsTrigger><TabsTrigger value="90">90d</TabsTrigger></TabsList></Tabs>
       </PageHeader>
       <PageBody>
         {forbidden ? (
@@ -82,7 +85,14 @@ export default function AnalyticsPage() {
         ) : (
           <>
             <KpiStrip items={[
-              { label: "Tips", value: money(data.kpi.tipCents), hint: `last ${days} days` },
+              { label: "Total earnings", value: money(data.earnings.TipCents + data.earnings.PpvCents), hint: `last ${days} days`,
+                delta: change(data.earnings.TipCents + data.earnings.PpvCents, data.earnings.PrevTipCents + data.earnings.PrevPpvCents) },
+              { label: "Messages (PPV)", value: money(data.earnings.PpvCents), hint: "unlocked",
+                delta: change(data.earnings.PpvCents, data.earnings.PrevPpvCents) },
+              { label: "Tips", value: money(data.earnings.TipCents), hint: "vs. previous period",
+                delta: change(data.earnings.TipCents, data.earnings.PrevTipCents) },
+            ]} />
+            <KpiStrip items={[
               { label: "Fan lifetime spend", value: money(data.kpi.fanSpendCents), hint: "all conversations" },
               { label: "Conversations", value: data.kpi.conversations.toLocaleString(), hint: `${data.kpi.unread} unread` },
               { label: "Needs human", value: String(data.kpi.needsHuman), alert: data.kpi.needsHuman > 0, hint: "paused or handed off" },

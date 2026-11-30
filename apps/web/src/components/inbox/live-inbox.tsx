@@ -20,7 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useWorkspace } from "@/components/workspace-provider"
 import { useSearchParams } from "next/navigation"
 import { CreatorRail } from "@/components/inbox/creator-rail"
-import { SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
+import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
@@ -44,6 +44,23 @@ const SORTS = [
   { value: "newest", label: "Newest" },
   { value: "spend", label: "Top spenders" },
   { value: "unread", label: "Most unread" },
+]
+
+// Smart Lists (Infloww-style): fans grouped by total spend or subscription length. Filtered in the browser from Fanvue insights.
+const DAY = 86_400_000
+const SMART_LISTS: { value: string; label: string; match: (c: { totalSpendCents: number; insights?: FanInsights | null }) => boolean }[] = [
+  { value: "all", label: "All fans", match: () => true },
+  { value: "spend100", label: "Spent $100+", match: (c) => c.totalSpendCents >= 10_000 },
+  { value: "spend500", label: "Spent $500+", match: (c) => c.totalSpendCents >= 50_000 },
+  { value: "sub3m", label: "Subscribed 3+ months", match: (c) => {
+    const s = c.insights?.subscription?.createdAt
+    return c.insights?.status === "subscriber" && !!s && Date.now() - new Date(s).getTime() >= 90 * DAY
+  } },
+  { value: "renewing", label: "Renews in 7 days", match: (c) => {
+    const r = c.insights?.subscription?.renewsAt
+    return c.insights?.status === "subscriber" && !!r && new Date(r).getTime() - Date.now() <= 7 * DAY
+  } },
+  { value: "expired", label: "Expired subscribers", match: (c) => c.insights?.status === "expired" },
 ]
 
 // Pause the bot for one fan (Ryan, 2026-11-27): until resumed, or for a set time. Synced with OmniOFM Chatbot.
@@ -100,7 +117,6 @@ function MessageMedia({ path, count, onOpenImage }: { path: string; count: numbe
   )
 }
 type Script = { id: string; shortcut: string; category: string; body: string; priceCents: number }
-type Creator = { id: string; displayName: string; handle: string }
 
 const money = (cents: number) => "$" + (cents / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })
 const fanLabel = (c: Conv) => c.fanName || c.fanHandle || "Fan"
@@ -121,6 +137,7 @@ export function LiveInbox() {
   const base = `/w/${workspace.slug}`
   const [tab, setTab] = useState("all")
   const [sort, setSort] = useState("newest")
+  const [smartList, setSmartList] = useState("all")
   // Phones (< 768px) get bottom sheets; bigger screens get dialogs.
   const [isPhone, setIsPhone] = useState(false)
   useEffect(() => {
@@ -138,9 +155,10 @@ export function LiveInbox() {
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
   // The left sidebar picks the creator via ?creator=<id>
-  const creatorParam = useSearchParams().get("creator") ?? "all"
+  const searchParams = useSearchParams()
+  const creatorParam = searchParams.get("creator") ?? "all"
+  const chatParam = searchParams.get("c") // deep link from the Message dashboard
   useEffect(() => setCreator(creatorParam), [creatorParam])
-  const [creators, setCreators] = useState<Creator[]>([])
   const [scripts, setScripts] = useState<Script[]>([])
   const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
   // Unread per creator for the sidebar badges; only recounted from the unfiltered list so other creators keep their badges.
@@ -179,7 +197,6 @@ export function LiveInbox() {
   const needsResyncRef = useRef(false)
 
   useEffect(() => {
-    api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
     api<{ scripts: Script[] }>(`${base}/scripts`).then((d) => setScripts(d.scripts)).catch(() => {})
   }, [base])
 
@@ -492,12 +509,21 @@ export function LiveInbox() {
     }
   }
 
+  const openedParam = useRef<string | null>(null)
+  useEffect(() => {
+    if (chatParam && list && openedParam.current !== chatParam && list.some((c) => c.id === chatParam)) {
+      openedParam.current = chatParam
+      open(chatParam)
+    }
+  })
+
   const scriptMatches = text.startsWith("/") ? scripts.filter((s) => s.shortcut.startsWith(text.split(" ")[0])) : []
   const totalUnread = (list ?? []).reduce((s, c) => s + c.unread, 0)
   const maxSpend = Math.max(0, ...(list ?? []).map((c) => c.totalSpendCents))
   // Chips: "subscribers" is filtered here from Fanvue insights. Sorting is done here too.
   const shown = (list ?? [])
     .filter((c) => tab !== "subscribers" || c.insights?.status === "subscriber")
+    .filter((c) => (SMART_LISTS.find((l) => l.value === smartList) ?? SMART_LISTS[0]).match(c))
     .sort((a, b) => sort === "spend" ? b.totalSpendCents - a.totalSpendCents
       : sort === "unread" ? b.unread - a.unread
       : new Date(b.lastMessageAt ?? 0).getTime() - new Date(a.lastMessageAt ?? 0).getTime())
@@ -534,12 +560,13 @@ export function LiveInbox() {
             </TooltipTrigger><TooltipContent>Refresh chats</TooltipContent></Tooltip>
             <ShiftNotes base={base} />
           </div>
-          <Select value={creator} onValueChange={setCreator}>
-            <SelectTrigger className="w-full md:hidden"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All creators</SelectItem>
-              {creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName || c.handle}</SelectItem>)}
-            </SelectContent>
+          {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
+          <CreatorRail variant="row" />
+          <Select value={smartList} onValueChange={setSmartList}>
+            <SelectTrigger size="sm" className="h-8 w-full border-0 bg-muted text-xs shadow-none" aria-label="Smart list">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>Smart list · {l.label}</SelectItem>)}</SelectContent>
           </Select>
           <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
             {CHIPS.map((v) => {
@@ -565,7 +592,7 @@ export function LiveInbox() {
           {list === null && <Loader2 className="mx-auto my-8 size-5 animate-spin text-muted-foreground" />}
           {list && shown.length === 0 && (
             <div className="space-y-2 p-6 text-center text-sm text-muted-foreground">
-              {tab === "all" && !q && creator === "all" ? (
+              {tab === "all" && smartList === "all" && !q && creator === "all" ? (
                 <>
                   <p>No conversations yet.</p>
                   <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>
@@ -696,6 +723,12 @@ export function LiveInbox() {
                 </Dialog>
               )
             })()}
+
+            {/* Small screens: fan summary on top of the messages (the side panel is hidden below xl) */}
+            <div className="xl:hidden">
+              <FanSummaryBar name={fanLabel(active)} avatarUrl={active.fanAvatarUrl} insights={active.insights ?? null}
+                totalSpendCents={active.totalSpendCents} tags={active.tags} onOpen={() => setProfileSheet(true)} />
+            </div>
 
             {find !== null && (
               <div className="flex items-center gap-2 border-b px-4 py-2">

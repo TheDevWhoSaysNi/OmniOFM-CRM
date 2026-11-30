@@ -227,6 +227,8 @@ func (s *Server) routes() http.Handler {
 						r.Post("/campaigns/{id}/send", s.sendCampaign)
 						r.Delete("/campaigns/{id}", s.deleteCampaign)
 						r.Get("/analytics", s.analytics)
+						r.Get("/messages-dashboard", s.messagesDashboard)
+						r.Get("/spender-report", s.spenderReport)
 					})
 
 					// Admin+.

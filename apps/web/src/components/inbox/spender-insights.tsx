@@ -142,3 +142,35 @@ export function SpenderInsights({ convId, insights, totalSpendCents, topSpender 
     </div>
   )
 }
+
+// Compact profile bar shown above the messages on small screens (where the side panel is hidden). Tap opens the full profile.
+export function FanSummaryBar({ name, avatarUrl, insights, totalSpendCents, tags, onOpen }: {
+  name: string; avatarUrl: string; insights: FanInsights | null; totalSpendCents: number; tags: string[]; onOpen: () => void
+}) {
+  const status = insights?.status
+  const statusLabel = status === "subscriber" ? ["Active", "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"]
+    : status === "expired" ? ["Expired", "bg-destructive/10 text-destructive"]
+    : status ? ["Follower", "bg-muted text-muted-foreground"] : null
+  return (
+    <button type="button" onClick={onOpen} className="flex w-full items-center gap-3 border-b bg-background px-3 py-2 text-left hover:bg-muted/50 md:px-4">
+      <span className="relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-xs font-semibold">
+        {avatarUrl
+          // eslint-disable-next-line @next/next/no-img-element
+          ? <img src={avatarUrl} alt="" className="size-full object-cover" />
+          : name.slice(0, 2).toUpperCase()}
+      </span>
+      <div className="grid min-w-0 flex-1 grid-cols-3 gap-2">
+        <div><div className="text-[10px] text-muted-foreground">Total spend</div><div className="font-data text-sm font-semibold">{usd(totalSpendCents)}</div></div>
+        <div><div className="text-[10px] text-muted-foreground">Last spend</div><div className="font-data text-sm font-semibold">{since(insights?.spending?.lastPurchaseAt)}</div></div>
+        <div className="min-w-0">
+          <div className="text-[10px] text-muted-foreground">Subscription</div>
+          {statusLabel ? <span className={cn("inline-block rounded-full px-1.5 text-[11px] font-medium", statusLabel[1])}>{statusLabel[0]}</span> : <span className="text-sm">—</span>}
+        </div>
+      </div>
+      <div className="hidden max-w-[35%] flex-wrap justify-end gap-1 sm:flex">
+        {tags.slice(0, 3).map((t) => <span key={t} className="truncate rounded-md bg-muted px-1.5 text-[11px]">{t}</span>)}
+      </div>
+      <ChevronDown className="size-4 shrink-0 -rotate-90 text-muted-foreground" />
+    </button>
+  )
+}
