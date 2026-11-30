@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Users,
+  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Split, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -58,6 +58,7 @@ export function AppSidebar({ ws }: { ws: string }) {
       { title: "Connections", url: `${base}/connections`, icon: Plug },
       { title: "Team", url: `${base}/team`, icon: Users },
       { title: "Billing", url: `${base}/billing`, icon: CreditCard },
+      ...(roleRank[workspace.role] >= roleRank.admin ? [{ title: "Tip credit", url: `${base}/tip-credit`, icon: Split }] : []),
       { title: "Settings", url: `${base}/settings`, icon: Settings },
     ]},
   ]
