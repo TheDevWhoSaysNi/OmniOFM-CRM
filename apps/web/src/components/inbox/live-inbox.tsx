@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, ArrowLeft, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, RotateCw, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, RotateCw, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -121,6 +121,15 @@ export function LiveInbox() {
   const base = `/w/${workspace.slug}`
   const [tab, setTab] = useState("all")
   const [sort, setSort] = useState("newest")
+  // Phones (< 768px) get bottom sheets; bigger screens get dialogs.
+  const [isPhone, setIsPhone] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)")
+    const update = () => setIsPhone(mq.matches)
+    update()
+    mq.addEventListener("change", update)
+    return () => mq.removeEventListener("change", update)
+  }, [])
   const [find, setFind] = useState<string | null>(null) // search inside the open chat (null = closed)
   const [ladder, setLadder] = useState<Ladder | null>(null)
   const [vaultOpen, setVaultOpen] = useState(false)
@@ -499,31 +508,31 @@ export function LiveInbox() {
       <CreatorRail />
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
-        <div className="flex h-14 items-center gap-2 border-b px-3">
-          <SidebarTrigger />
-          <h1 className="font-display text-xl font-bold tracking-tight">Inbox</h1>
-          <span title={streaming ? "Live updates connected" : "Background sync active"}
-            className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
-          <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger size="sm" className="ml-auto h-8 gap-1 text-xs" aria-label="Sort chats">
-              <ArrowDownUp className="size-3.5" /><SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
-          </Select>
-          <Button variant="outline" size="icon" className="size-8" aria-label="Refresh chats" onClick={() => void loadList()}>
-            <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
-          </Button>
-        </div>
-        {listError && (
-          <div className="flex items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="size-3 shrink-0" />
-            <span className="truncate">{listError}</span>
+        {/* List header (Infloww-style): search · Inbox + sort/refresh · filter chips. Top row lines up with the chat name row. */}
+        <div className="space-y-2.5 px-3 pt-2.5 pb-2">
+          <div className="flex items-center gap-1.5">
+            <SidebarTrigger className="size-9 shrink-0" />
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
+              <Input placeholder="Search" className="h-10 rounded-xl border-0 bg-muted pl-9 shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
           </div>
-        )}
-        <div className="space-y-2 border-b p-3">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-            <Input placeholder="Search fans or messages" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="flex items-center gap-1.5 px-1">
+            <h1 className="font-display text-xl font-bold tracking-tight">Inbox</h1>
+            <span title={streaming ? "Live updates connected" : "Background sync active"}
+              className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+            <Select value={sort} onValueChange={setSort}>
+              <SelectTrigger size="sm" className="ml-auto h-8 gap-1 border-0 bg-muted text-xs shadow-none" aria-label="Sort chats">
+                <ArrowDownUp className="size-3.5" /><SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+            </Select>
+            <Tooltip><TooltipTrigger asChild>
+              <Button variant="secondary" size="icon" className="size-8" aria-label="Refresh chats" onClick={() => void loadList()}>
+                <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
+              </Button>
+            </TooltipTrigger><TooltipContent>Refresh chats</TooltipContent></Tooltip>
+            <ShiftNotes base={base} />
           </div>
           <Select value={creator} onValueChange={setCreator}>
             <SelectTrigger className="w-full md:hidden"><SelectValue /></SelectTrigger>
@@ -532,23 +541,26 @@ export function LiveInbox() {
               {creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName || c.handle}</SelectItem>)}
             </SelectContent>
           </Select>
-          <div className="flex items-center gap-2">
-            <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
-              {CHIPS.map((v) => {
-                const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
-                return (
-                  <button key={v.value} onClick={() => setTab(v.value)}
-                    className={cn("flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
-                      tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
-                    {v.label}
-                    {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
-                  </button>
-                )
-              })}
-            </div>
-            <ShiftNotes base={base} />
+          <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+            {CHIPS.map((v) => {
+              const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
+              return (
+                <button key={v.value} onClick={() => setTab(v.value)}
+                  className={cn("flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[13px] font-medium transition-colors",
+                    tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                  {v.label}
+                  {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
+                </button>
+              )
+            })}
           </div>
         </div>
+        {listError && (
+          <div className="flex items-center gap-2 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-3 shrink-0" />
+            <span className="truncate">{listError}</span>
+          </div>
+        )}
         <ScrollArea className="min-h-0 flex-1">
           {list === null && <Loader2 className="mx-auto my-8 size-5 animate-spin text-muted-foreground" />}
           {list && shown.length === 0 && (
@@ -602,99 +614,88 @@ export function LiveInbox() {
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Select a conversation</div>
         ) : (
           <>
-            <div className="flex h-14 shrink-0 items-center gap-2.5 border-b px-3 md:gap-3 md:px-4">
-              <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
-              <button type="button" aria-label="Fan profile" className="shrink-0 xl:cursor-default" onClick={openProfile}>
-                <Avatar className="size-8">
-                  {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
-                  <AvatarFallback>{initials(fanLabel(active))}</AvatarFallback>
-                </Avatar>
-              </button>
-              <div className="min-w-0 flex-1 cursor-pointer xl:cursor-default" onClick={openProfile}>
-                <div className="flex items-center gap-1.5 text-base font-semibold">
+            {/* Chat header (Infloww-style): name box + icon actions, then @handle · online · Find */}
+            <div className="shrink-0 border-b px-3 pt-2.5 pb-2 md:px-4">
+              <div className="flex items-center gap-1.5">
+                <Button variant="ghost" size="icon" className="size-9 shrink-0 md:hidden" aria-label="Back" onClick={() => setMobileChat(false)}><X /></Button>
+                <button type="button" onClick={openProfile} title={`Chatting as ${active.creatorName}`}
+                  className="flex h-10 min-w-0 flex-1 items-center rounded-xl bg-muted px-3 text-left text-lg font-semibold xl:cursor-default">
                   <span className="truncate">{fanLabel(active)}</span>
-                  <Badge variant="outline" className="shrink-0 capitalize">{active.platform}</Badge>
-                </div>
-                <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-                  {active.fanHandle && <span className="shrink-0">@{active.fanHandle}</span>}
-                  {active.online ? (
-                    <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
-                  ) : active.lastSeenAt ? (
-                    <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
-                  ) : null}
-                  <button type="button" className="flex shrink-0 items-center gap-0.5 border-l pl-2 hover:text-foreground"
-                    onClick={(e) => { e.stopPropagation(); setFind(find === null ? "" : null) }}>
-                    <Search className="size-3" />Find
-                  </button>
-                  <span className="hidden truncate lg:inline">· as {active.creatorName}</span>
-                  {syncingMsgs && <span className="shrink-0 text-[11px] opacity-75">· Syncing…</span>}
-                </div>
-              </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                {active.automationPaused && (
-                  <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">
-                    {active.pausedUntil ? `Bot paused until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Bot paused"}
-                    {active.pauseReason && ` · ${active.pauseReason}`}
-                  </Badge>
-                )}
-                <Button variant="ghost" size="icon" className={cn("relative size-8 md:hidden", active.automationPaused && "text-amber-600 dark:text-amber-300")}
-                  aria-label="Bot settings" onClick={() => setBotSheet(true)}>
-                  <Bot />
-                  <span className={cn("absolute top-1 right-1 size-2 rounded-full", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
-                </Button>
-                <Select value="" onValueChange={(v) => {
-                  const o = PAUSE_OPTIONS.find((x) => x.value === v)
-                  if (v === "resume") patch({ automationPaused: false }, "Bot resumed for this chat")
-                  else if (o) patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
-                }}>
-                  <SelectTrigger size="sm" className="hidden gap-1.5 md:flex" aria-label="Bot control">
-                    <Bot className="size-4" />
-                    <SelectValue placeholder={active.automationPaused ? (active.needsHuman ? "Take over" : "Bot paused") : "Bot on"} />
-                  </SelectTrigger>
-                  <SelectContent align="end">
-                    {PAUSE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-                    {active.automationPaused && <SelectItem value="resume">Resume bot</SelectItem>}
-                  </SelectContent>
-                </Select>
+                </button>
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-8" aria-label="Favorite"
+                  <Button variant="ghost" size="icon" className="relative size-9" aria-label="Bot settings" onClick={() => setBotSheet(true)}>
+                    <Bot className={cn("size-5", active.automationPaused && "text-amber-600 dark:text-amber-300")} />
+                    <span className={cn("absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-background", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
+                  </Button>
+                </TooltipTrigger><TooltipContent>{active.automationPaused ? "Bot paused" : "Bot on"}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-9" aria-label="Favorite"
                     onClick={() => patch({ tags: active.tags.includes("Favorite") ? active.tags.filter((t) => t !== "Favorite") : [...active.tags, "Favorite"] })}>
-                    <Star className={cn(active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
+                    <Star className={cn("size-5", active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-8" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
-                    <RotateCw className={cn(syncingMsgs && "animate-spin")} />
+                  <Button variant="ghost" size="icon" className="size-9" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
+                    <RotateCw className={cn("size-5", syncingMsgs && "animate-spin")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>Refresh chat</TooltipContent></Tooltip>
-                <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound /></Button>
-                <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
+                <Button variant="ghost" size="icon" className="size-9 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-5" /></Button>
+                <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-9 xl:inline-flex" aria-label="Toggle fan panel"
+                  onClick={() => setShowFan(!showFan)}><PanelRight className="size-5" /></Button>
+              </div>
+              <div className="mt-1.5 flex min-w-0 items-center gap-2.5 px-1 text-xs text-muted-foreground md:pl-3">
+                {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
+                {active.online ? (
+                  <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
+                ) : active.lastSeenAt ? (
+                  <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
+                ) : null}
+                <button type="button" className={cn("flex shrink-0 items-center gap-1 border-l pl-2.5 hover:text-foreground", find !== null && "text-foreground")}
+                  onClick={() => setFind(find === null ? "" : null)}>
+                  <Search className="size-3" />Find
+                </button>
               </div>
             </div>
 
-            <Sheet open={botSheet} onOpenChange={setBotSheet}>
-              <SheetContent side="bottom" className="rounded-t-2xl pb-6 md:hidden">
-                <SheetHeader>
-                  <SheetTitle>Bot settings</SheetTitle>
-                  <SheetDescription>
-                    {active.automationPaused
-                      ? `Bot paused${active.pausedUntil ? ` until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}${active.pauseReason ? ` · ${active.pauseReason}` : ""}`
-                      : "Bot is replying in this chat."}
-                  </SheetDescription>
-                </SheetHeader>
-                <div className="grid gap-2 px-4">
+            {/* Bot settings: bottom sheet on phones, dialog on bigger screens */}
+            {(() => {
+              const title = <><Bot className="size-5" /> Bot for {fanLabel(active)}</>
+              const desc = active.automationPaused
+                ? `Bot paused${active.pausedUntil ? ` until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}${active.pauseReason ? ` · ${active.pauseReason}` : ""}`
+                : "Bot is replying in this chat."
+              const actions = (
+                <div className="grid gap-2">
+                  {active.automationPaused && (
+                    <Button onClick={() => { patch({ automationPaused: false }, "Bot resumed for this chat"); setBotSheet(false) }}>Resume bot</Button>
+                  )}
                   {PAUSE_OPTIONS.map((o) => (
                     <Button key={o.value} variant="outline" className="justify-start" onClick={() => {
                       patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
                       setBotSheet(false)
                     }}>{o.label}</Button>
                   ))}
-                  {active.automationPaused && (
-                    <Button onClick={() => { patch({ automationPaused: false }, "Bot resumed for this chat"); setBotSheet(false) }}>Resume bot</Button>
-                  )}
                 </div>
-              </SheetContent>
-            </Sheet>
+              )
+              return isPhone ? (
+                <Sheet open={botSheet} onOpenChange={setBotSheet}>
+                  <SheetContent side="bottom" className="rounded-t-2xl pb-6">
+                    <SheetHeader>
+                      <SheetTitle className="flex items-center gap-2">{title}</SheetTitle>
+                      <SheetDescription>{desc}</SheetDescription>
+                    </SheetHeader>
+                    <div className="px-4">{actions}</div>
+                  </SheetContent>
+                </Sheet>
+              ) : (
+                <Dialog open={botSheet} onOpenChange={setBotSheet}>
+                  <DialogContent className="sm:max-w-md">
+                    <DialogTitle className="flex items-center gap-2">{title}</DialogTitle>
+                    <p className="-mt-2 text-sm text-muted-foreground">{desc}</p>
+                    {actions}
+                  </DialogContent>
+                </Dialog>
+              )
+            })()}
 
             {find !== null && (
               <div className="flex items-center gap-2 border-b px-4 py-2">
@@ -1020,7 +1021,7 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
   }
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
-      <div className="flex h-14 items-center border-b px-4 font-semibold">Spender insights</div>
+      <div className="mt-2.5 flex h-10 shrink-0 items-center px-4 text-base font-semibold">Spender insights</div>
       {Body}
     </aside>
   )
@@ -1057,7 +1058,7 @@ function ShiftNotes({ base }: { base: string }) {
     <>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline" size="icon" className="relative shrink-0" aria-label="Shift notes" onClick={() => setOpenDlg(true)}>
+          <Button variant="secondary" size="icon" className="relative size-8 shrink-0" aria-label="Shift notes" onClick={() => setOpenDlg(true)}>
             <StickyNote />
             {latest && Date.now() - new Date(latest.at).getTime() < 12 * 3600_000 && <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-brand" />}
           </Button>
