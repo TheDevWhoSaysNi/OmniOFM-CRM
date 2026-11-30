@@ -199,6 +199,7 @@ func (s *Server) routes() http.Handler {
 					r.Get("/creators", s.listCreators)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
+					r.Get("/conversations/{id}/extras", s.fanExtras)
 					r.Get("/conversations/{id}/messages/{mid}/media", s.messageMedia)
 					r.Post("/conversations/{id}/messages", s.sendMessage)
 					r.Patch("/conversations/{id}", s.updateConversation)

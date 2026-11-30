@@ -867,3 +867,42 @@ func jsonText(v any) string {
 	}
 	return string(b)
 }
+
+// GET /w/{ws}/conversations/{id}/extras — Infloww-style extras for the fan panel:
+// spending power (rank among this workspace's paying fans) and subscription price/tier from Fanvue (one call, on demand).
+func (s *Server) fanExtras(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	out := map[string]any{"spendTopPct": nil, "subscription": nil}
+	if c.TotalSpendCents > 0 {
+		var higher, payers int
+		s.db.QueryRow(r.Context(), `SELECT count(*) FILTER (WHERE total_spend_cents > $2), count(*) FILTER (WHERE total_spend_cents > 0)
+			FROM crm_conversations WHERE workspace_id=$1`, currentMember(r).WorkspaceID, c.TotalSpendCents).Scan(&higher, &payers)
+		if payers > 0 {
+			out["spendTopPct"] = max(1, (higher+1)*100/payers)
+		}
+	}
+	var connID, creatorExt, fanExt string
+	if s.db.QueryRow(r.Context(), `SELECT cr.connection_id, cr.external_id, v.fan_external_id FROM crm_conversations v
+		JOIN crm_creators cr ON cr.id=v.creator_id WHERE v.id=$1`, c.ID).Scan(&connID, &creatorExt, &fanExt) == nil {
+		if token, mode, _, err := s.fanvueAccess(r.Context(), connID); err == nil {
+			path := "/subscribers/" + url.PathEscape(fanExt)
+			if mode == "agency" {
+				path = "/creators/" + url.PathEscape(creatorExt) + path
+			}
+			// A 404 just means the fan is not a subscriber; leave subscription empty.
+			if body, err := fanvueDo(r.Context(), token, "GET", path, nil, nil); err == nil {
+				if sub := sub(body, "subscription"); len(sub) > 0 {
+					out["subscription"] = map[string]any{
+						"status": str(sub, "status"), "priceCents": num(sub, "price"), "paidCents": num(sub, "amountPaid"),
+						"intervalMonths": num(sub, "intervalMonths"),
+					}
+				}
+			}
+		}
+	}
+	writeJSON(w, 200, out)
+}

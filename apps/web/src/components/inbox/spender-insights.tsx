@@ -1,11 +1,13 @@
 "use client"
 
-import { useState } from "react"
-import { ChevronDown, Crown } from "lucide-react"
+import { useEffect, useState } from "react"
+import { AlertTriangle, ChevronDown, Crown } from "lucide-react"
+import { useWorkspace } from "@/components/workspace-provider"
+import { api } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 // Raw Fanvue fan insights (GET /insights/fans). Money is in cents.
-type Source = { total?: number; count?: number; average?: number | null }
+type Source = { total?: number; count?: number; netCount?: number; average?: number | null }
 export type FanInsights = {
   status?: "subscriber" | "expired" | "follower" | "not_contactable"
   spending?: {
@@ -64,7 +66,19 @@ function Row({ label, value, sub, valueClass }: { label: string; value: React.Re
 }
 
 // Infloww-style "Spender insights": spending behaviour + subscription, all from Fanvue data.
-export function SpenderInsights({ insights, totalSpendCents, topSpender }: { insights: FanInsights | null; totalSpendCents: number; topSpender: boolean }) {
+// Extras loaded when a fan is opened: spending power (rank in this workspace) + Fanvue subscription price.
+type Extras = {
+  spendTopPct: number | null
+  subscription: { status: string; priceCents: number; paidCents: number; intervalMonths: number } | null
+}
+
+export function SpenderInsights({ convId, insights, totalSpendCents, topSpender }: { convId: string; insights: FanInsights | null; totalSpendCents: number; topSpender: boolean }) {
+  const { workspace } = useWorkspace()
+  const [extras, setExtras] = useState<Extras | null>(null)
+  useEffect(() => {
+    setExtras(null)
+    api<Extras>(`/w/${workspace.slug}/conversations/${convId}/extras`).then(setExtras).catch(() => {})
+  }, [workspace.slug, convId])
   const sp = insights?.spending
   const src = sp?.sources ?? {}
   const ppv = src.message ?? {}
@@ -73,6 +87,11 @@ export function SpenderInsights({ insights, totalSpendCents, topSpender }: { ins
   const subs = { total: (src.subscription?.total ?? 0) + (src.renewal?.total ?? 0) }
   const sub = insights?.subscription
   const hasData = !!insights?.status
+  // Purchases Fanvue counts but that no longer stand (refunded / charged back).
+  const reversed = Object.values(src).reduce((n, x) => n + Math.max(0, (x.count ?? 0) - (x.netCount ?? x.count ?? 0)), 0)
+  const fs = extras?.subscription
+  const tier = !fs ? null : fs.paidCents === 0 && fs.priceCents > 0 ? ["Free trial", "text-sky-600"] : fs.paidCents < fs.priceCents ? ["Discounted sub", "text-amber-600"] : ["Full price", ""]
+  const per = fs?.intervalMonths && fs.intervalMonths > 1 ? `/${fs.intervalMonths} months` : "/month"
 
   const status = { subscriber: ["Active", "text-emerald-600"], expired: ["Expired", "text-destructive"], follower: ["Follower", "text-muted-foreground"], not_contactable: ["Not contactable", "text-muted-foreground"] }[insights?.status ?? "follower"] ?? ["—", ""]
 
@@ -102,8 +121,18 @@ export function SpenderInsights({ insights, totalSpendCents, topSpender }: { ins
         )}
       </Card>
       {hasData && (
+        <Card title="Organization metrics">
+          <Row label="Spending power" value={extras?.spendTopPct ? `Top ${extras.spendTopPct}%` : "—"} />
+          <Row label="Chargeback risk" value={reversed > 0
+            ? <span className="inline-flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-xs text-brand-foreground"><AlertTriangle className="size-3" />High · {reversed} reversed</span>
+            : <span className="text-muted-foreground">Low</span>} />
+        </Card>
+      )}
+      {hasData && (
         <Card title="Subscription">
           <Row label="Status" value={status[0]} valueClass={status[1]} />
+          {tier && fs && <Row label="Tier" value={tier[0]} valueClass={tier[1]} />}
+          {fs && <Row label="Cost" value={`${usd(fs.paidCents < fs.priceCents ? fs.paidCents : fs.priceCents)}${per}`} sub={fs.paidCents < fs.priceCents ? `list ${usd(fs.priceCents)}` : undefined} />}
           <Row label="Subscribed since" value={date(sub?.createdAt)} />
           <Row label="Duration" value={duration(sub?.createdAt, sub?.renewsAt)} />
           <Row label={sub?.autoRenewalEnabled ? "Renews" : "Ends"} value={date(sub?.renewsAt)} />

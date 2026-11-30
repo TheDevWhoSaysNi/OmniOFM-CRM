@@ -774,7 +774,7 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
               )}
             </div>
           </div>
-          <SpenderInsights insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
+          <SpenderInsights key={conv.id} convId={conv.id} insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
           <div className="flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm">
             <span className="text-muted-foreground">Bot</span>
             <span className="font-medium">{conv.automationPaused ? "Paused" : "Active"}</span>
