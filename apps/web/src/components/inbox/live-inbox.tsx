@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useWorkspace } from "@/components/workspace-provider"
 import { useSearchParams } from "next/navigation"
 import { CreatorRail } from "@/components/inbox/creator-rail"
+import { SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[] }
@@ -54,6 +55,7 @@ type Conv = {
   lastMessage: string; lastMessageAt: string | null; lastSender: string; unread: number; needsHuman: boolean
   automationPaused: boolean; pauseReason: string; pausedUntil?: string | null; totalSpendCents: number; tags: string[]; notes: string
   lawn?: Lawn
+  insights?: FanInsights | null; online?: boolean; lastSeenAt?: string | null; topSpender?: boolean
 }
 type Msg = {
   id: string; sender: string; sentByName: string; text: string; tipCents: number; priceCents: number; vaultTitle: string
@@ -540,6 +542,11 @@ export function LiveInbox() {
                   <Badge variant="outline" className="shrink-0 capitalize">{active.platform}</Badge>
                 </div>
                 <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  {active.online ? (
+                    <span className="flex shrink-0 items-center gap-1 text-emerald-600"><span className="size-1.5 rounded-full bg-emerald-500" />Online now ·</span>
+                  ) : active.lastSeenAt ? (
+                    <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago ·</span>
+                  ) : null}
                   <span className="truncate">Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</span>
                   {syncingMsgs && <span className="shrink-0 text-[11px] opacity-75">· Syncing…</span>}
                 </div>
@@ -767,16 +774,10 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
               )}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border p-3">
-              <div className="text-xs text-muted-foreground">Lifetime spend</div>
-              <div className="font-data font-medium">{money(conv.totalSpendCents)}</div>
-              <div className="text-xs text-muted-foreground">{money(Math.round(conv.totalSpendCents * 0.8))} after Fanvue&apos;s 20%</div>
-            </div>
-            <div className="rounded-lg border p-3">
-              <div className="text-xs text-muted-foreground">Bot</div>
-              <div className="text-sm font-medium">{conv.automationPaused ? "Paused" : "Active"}</div>
-            </div>
+          <SpenderInsights insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
+          <div className="flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm">
+            <span className="text-muted-foreground">Bot</span>
+            <span className="font-medium">{conv.automationPaused ? "Paused" : "Active"}</span>
           </div>
           {conv.automationPaused && conv.pauseReason && (
             <p className="text-xs text-muted-foreground">Paused because: {conv.pauseReason}</p>
@@ -828,7 +829,7 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
   }
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
-      <div className="flex h-14 items-center border-b px-4 font-semibold">Fan profile</div>
+      <div className="flex h-14 items-center border-b px-4 font-semibold">Spender insights</div>
       {Body}
     </aside>
   )

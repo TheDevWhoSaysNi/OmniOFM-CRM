@@ -491,12 +491,14 @@ func (s *Server) refreshSpend(ctx context.Context, connID, token, mode string) {
 			for _, f := range chunk {
 				if r, ok := results[f.ext].(map[string]any); ok {
 					cents := int64(num(sub(sub(r, "spending"), "total"), "total"))
-					batch.Queue(`UPDATE crm_conversations SET total_spend_cents=$2, spend_synced_at=now() WHERE id=$1`, f.conv, cents)
+					batch.Queue(`UPDATE crm_conversations SET total_spend_cents=$2, fan_insights=$3::jsonb, spend_synced_at=now() WHERE id=$1`, f.conv, cents, jsonText(r))
 				} else {
 					batch.Queue(`UPDATE crm_conversations SET spend_synced_at=now() WHERE id=$1`, f.conv)
 				}
 			}
-			s.db.SendBatch(ctx, batch).Close()
+			if err := s.db.SendBatch(ctx, batch).Close(); err != nil {
+				log.Printf("spend save %s: %v", connID, err)
+			}
 		}
 	}
 }
@@ -515,9 +517,10 @@ func (s *Server) upsertCreator(ctx context.Context, wsID, connID string, c obj, 
 }
 
 const upsertChatSQL = `INSERT INTO crm_conversations(workspace_id,creator_id,fan_external_id,fan_handle,fan_name,fan_avatar_url,
-		last_message_text,last_message_at,last_sender,unread,needs_human)
-	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		last_message_text,last_message_at,last_sender,unread,needs_human,fan_online,fan_last_seen_at,fan_top_spender)
+	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
 	ON CONFLICT (creator_id,fan_external_id) DO UPDATE SET fan_handle=$4, fan_name=$5, fan_avatar_url=$6,
+		fan_online=$12, fan_last_seen_at=coalesce($13, crm_conversations.fan_last_seen_at), fan_top_spender=$14,
 		last_message_text=$7, last_message_at=$8,
 		last_sender = CASE
 			WHEN crm_conversations.last_sender='chatter' AND $9<>'fan' AND crm_conversations.last_message_at IS NOT NULL
@@ -532,6 +535,7 @@ const upsertChatSQL = `INSERT INTO crm_conversations(workspace_id,creator_id,fan
 			     AND abs(extract(epoch FROM crm_conversations.last_message_at - $8)) < 15
 			THEN false ELSE $11 END
 	WHERE crm_conversations.last_message_at IS DISTINCT FROM $8
+		OR crm_conversations.fan_online IS DISTINCT FROM $12 OR crm_conversations.fan_top_spender IS DISTINCT FROM $14
 	RETURNING id`
 
 // chatArgs maps a Fanvue chat object to upsertChatSQL params (nil if it has no fan).
@@ -560,7 +564,17 @@ func chatArgs(wsID, creatorID string, chat obj) []any {
 	return []any{wsID, creatorID, str(fan, "uuid"), str(fan, "handle"), firstNonEmpty(str(fan, "displayName", "display_name"), str(fan, "handle")),
 		firstNonEmpty(str(fan, "avatarUrl", "avatar_url"), str(sub(fan, "avatar"), "url")),
 		truncate(text, 500), at, sender,
-		int(num(chat, "unreadMessagesCount", "unreadCount", "unread")), sender == "fan"}
+		int(num(chat, "unreadMessagesCount", "unreadCount", "unread")), sender == "fan",
+		chat["online"] == true, timeOrNil(str(chat, "lastSeenAt")), fan["isTopSpender"] == true}
+}
+
+// timeOrNil parses an RFC3339 time, or returns nil when empty/invalid.
+func timeOrNil(v string) *time.Time {
+	t, err := time.Parse(time.RFC3339, v)
+	if err != nil {
+		return nil
+	}
+	return &t
 }
 
 func (s *Server) upsertChat(ctx context.Context, wsID, creatorID string, chat obj) {
@@ -844,3 +858,12 @@ var errNotFound = errors.New("not found")
 
 // chiParam is a tiny helper for readability.
 func chiParam(r *http.Request, k string) string { return chi.URLParam(r, k) }
+
+// jsonText encodes v as a JSON string (the DB pooler can't infer jsonb params from Go maps).
+func jsonText(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
+}

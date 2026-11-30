@@ -90,25 +90,29 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 // ---- Conversations ----
 
 type Conversation struct {
-	ID               string     `json:"id"`
-	CreatorID        string     `json:"creatorId"`
-	CreatorName      string     `json:"creatorName"`
-	Platform         string     `json:"platform"`
-	FanHandle        string     `json:"fanHandle"`
-	FanName          string     `json:"fanName"`
-	FanAvatarURL     string     `json:"fanAvatarUrl"`
-	LastMessage      string     `json:"lastMessage"`
-	LastMessageAt    *time.Time `json:"lastMessageAt"`
-	LastSender       string     `json:"lastSender"`
-	Unread           int        `json:"unread"`
-	NeedsHuman       bool       `json:"needsHuman"`
-	AutomationPaused bool       `json:"automationPaused"`
-	PauseReason      string     `json:"pauseReason"`
-	PausedUntil      *time.Time `json:"pausedUntil"`
-	TotalSpendCents  int64      `json:"totalSpendCents"`
-	Tags             []string   `json:"tags"`
-	Notes            string     `json:"notes"`
-	Lawn             Lawn       `json:"lawn"`
+	ID               string          `json:"id"`
+	CreatorID        string          `json:"creatorId"`
+	CreatorName      string          `json:"creatorName"`
+	Platform         string          `json:"platform"`
+	FanHandle        string          `json:"fanHandle"`
+	FanName          string          `json:"fanName"`
+	FanAvatarURL     string          `json:"fanAvatarUrl"`
+	LastMessage      string          `json:"lastMessage"`
+	LastMessageAt    *time.Time      `json:"lastMessageAt"`
+	LastSender       string          `json:"lastSender"`
+	Unread           int             `json:"unread"`
+	NeedsHuman       bool            `json:"needsHuman"`
+	AutomationPaused bool            `json:"automationPaused"`
+	PauseReason      string          `json:"pauseReason"`
+	PausedUntil      *time.Time      `json:"pausedUntil"`
+	TotalSpendCents  int64           `json:"totalSpendCents"`
+	Tags             []string        `json:"tags"`
+	Notes            string          `json:"notes"`
+	Lawn             Lawn            `json:"lawn"`
+	Insights         json.RawMessage `json:"insights"` // raw Fanvue fan insights (spending, subscription)
+	Online           bool            `json:"online"`
+	LastSeenAt       *time.Time      `json:"lastSeenAt"`
+	TopSpender       bool            `json:"topSpender"`
 }
 
 // scopeSQL limits chatters to assigned creators. $2 = see-all flag, $3 = user id.
@@ -117,12 +121,14 @@ const scopeSQL = `($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.
 func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["management"] }
 
 const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
-	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn`
+	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn,
+	v.fan_insights,v.fan_online,v.fan_last_seen_at,v.fan_top_spender`
 
 func scanConv(row pgx.CollectableRow) (Conversation, error) {
 	var x Conversation
 	return x, row.Scan(&x.ID, &x.CreatorID, &x.CreatorName, &x.Platform, &x.FanHandle, &x.FanName, &x.FanAvatarURL, &x.LastMessage,
-		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes, &x.Lawn)
+		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes, &x.Lawn,
+		&x.Insights, &x.Online, &x.LastSeenAt, &x.TopSpender)
 }
 
 // GET /w/{ws}/conversations?filter=all|shift|unread|human|whales|followup&q=&creator=
