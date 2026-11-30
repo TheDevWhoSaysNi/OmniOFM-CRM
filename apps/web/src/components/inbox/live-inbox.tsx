@@ -158,6 +158,11 @@ export function LiveInbox() {
   const [showFan, setShowFan] = useState(true)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  // Older history loaded by scrolling up, kept per chat so the 8s refresh (latest 200) doesn't drop it.
+  const topRef = useRef<HTMLDivElement>(null)
+  const olderRef = useRef<{ convId: string; msgs: Msg[] }>({ convId: "", msgs: [] })
+  const [hasOlder, setHasOlder] = useState(true)
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
   const listSeqRef = useRef(0)
@@ -216,7 +221,9 @@ export function LiveInbox() {
         const conv = { ...d.conversation, unread: 0 }
         saveCachedMsgs(workspace.slug, id, d.messages)
         setActive(conv)
-        setMsgs(d.messages)
+        const kept = olderRef.current.convId === id && d.messages.length
+          ? olderRef.current.msgs.filter((m) => m.createdAt < d.messages[0].createdAt) : []
+        setMsgs([...kept, ...d.messages])
         setLadder(d.ladder ?? null)
         setWarning(d.syncWarning ?? "")
         setList((prev) => prev?.map((c) => (c.id === id ? conv : c)) ?? prev)
@@ -310,7 +317,40 @@ export function LiveInbox() {
     return () => clearInterval(t)
   }, [activeId, loadChat, streaming, webhooksLive])
 
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
+  // Stick to the bottom when the chat changes or a newer message arrives (not when older ones are added on top).
+  const lastMsgId = msgs[msgs.length - 1]?.id
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, lastMsgId])
+
+  // Scroll to the top of the chat → load 50 older messages, keeping the scroll position.
+  const loadOlder = useCallback(async () => {
+    const id = activeRef.current
+    if (!id || loadingOlder || !hasOlder || msgs.length === 0) return
+    const viewport = topRef.current?.closest<HTMLElement>("[data-slot=scroll-area-viewport]")
+    const prevHeight = viewport?.scrollHeight ?? 0
+    setLoadingOlder(true)
+    try {
+      const d = await api<{ messages: Msg[]; hasMore: boolean }>(`${base}/conversations/${id}/messages?before=${encodeURIComponent(msgs[0].createdAt)}`)
+      if (activeRef.current !== id) return
+      const seen = new Set(msgs.map((m) => m.id))
+      const older = d.messages.filter((m) => !seen.has(m.id))
+      olderRef.current = { convId: id, msgs: [...older, ...(olderRef.current.convId === id ? olderRef.current.msgs : [])] }
+      setMsgs((cur) => [...older, ...cur])
+      setHasOlder(d.hasMore && older.length > 0)
+      requestAnimationFrame(() => { if (viewport) viewport.scrollTop += viewport.scrollHeight - prevHeight })
+    } catch {
+      toast.error("Could not load older messages")
+    } finally {
+      setLoadingOlder(false)
+    }
+  }, [base, msgs, hasOlder, loadingOlder])
+
+  useEffect(() => {
+    const el = topRef.current
+    if (!el) return
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) void loadOlder() })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [loadOlder])
 
   // Tapping a fan's avatar opens their profile as a bottom sheet (small screens only; wide screens have the side panel).
   function openProfile() {
@@ -318,6 +358,7 @@ export function LiveInbox() {
   }
 
   function open(id: string, showOnMobile = true) {
+    if (olderRef.current.convId !== id) { olderRef.current = { convId: id, msgs: [] }; setHasOlder(true) }
     const cachedMsgs = readCachedMsgs<Msg>(workspace.slug, id)
     setActiveId(id)
     setActive(list?.find((c) => c.id === id) ?? null)
@@ -675,6 +716,11 @@ export function LiveInbox() {
 
             <ScrollArea className="min-h-0 flex-1 bg-muted/20">
               <div className="flex flex-col gap-3 p-4">
+                {msgs.length > 0 && !find?.trim() && (
+                  <div ref={topRef} className="flex h-6 items-center justify-center text-xs text-muted-foreground">
+                    {loadingOlder ? <Loader2 className="size-4 animate-spin" /> : hasOlder ? "" : "Start of conversation"}
+                  </div>
+                )}
                 {loadingChat && msgs.length === 0 && <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />}
                 {!loadingChat && msgs.length === 0 && <p className="text-center text-sm text-muted-foreground">No messages yet.</p>}
                 {(find?.trim() ? msgs.filter((m) => m.text.toLowerCase().includes(find.trim().toLowerCase())) : msgs).map((m, i, arr) => {

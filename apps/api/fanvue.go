@@ -590,23 +590,30 @@ func (s *Server) upsertChat(ctx context.Context, wsID, creatorID string, chat ob
 
 // fetchMessages pulls the latest messages for a conversation from Fanvue and stores new ones.
 func (s *Server) fetchMessages(ctx context.Context, convID string) error {
+	_, err := s.fetchMessagesPage(ctx, convID, 1)
+	return err
+}
+
+// fetchMessagesPage stores one page (50, newest first) of a chat's Fanvue messages. more = Fanvue has older pages.
+func (s *Server) fetchMessagesPage(ctx context.Context, convID string, page int) (more bool, err error) {
 	var connID, creatorExt, fanExt, wsID string
 	if err := s.db.QueryRow(ctx, `SELECT c.connection_id,c.external_id,v.fan_external_id,v.workspace_id FROM crm_conversations v
 		JOIN crm_creators c ON c.id=v.creator_id WHERE v.id=$1`, convID).Scan(&connID, &creatorExt, &fanExt, &wsID); err != nil {
-		return err
+		return false, err
 	}
 	token, mode, _, err := s.fanvueAccess(ctx, connID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	path := "/chats/" + url.PathEscape(fanExt) + "/messages"
 	if mode == "agency" {
 		path = "/creators/" + url.PathEscape(creatorExt) + "/chats/" + url.PathEscape(fanExt) + "/messages"
 	}
-	body, err := fanvueDo(ctx, token, "GET", path, url.Values{"page": {"1"}, "size": {"50"}, "markAsRead": {"false"}}, nil)
+	body, err := fanvueDo(ctx, token, "GET", path, url.Values{"page": {strconv.Itoa(page)}, "size": {"50"}, "markAsRead": {"false"}}, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
+	more = hasMore(body)
 	batch := &pgx.Batch{}
 	for _, m := range list(body) {
 		sender := "creator"
@@ -642,10 +649,10 @@ func (s *Server) fetchMessages(ctx context.Context, convID string) error {
 			wsID, convID, str(m, "uuid"), sender, str(m, "text"), tip, price, mediaIDs, mediaType, gif, unlocked, fanvueTime(m))
 	}
 	if batch.Len() == 0 {
-		return nil
+		return false, nil
 	}
 	if err := s.db.SendBatch(ctx, batch).Close(); err != nil {
-		return err
+		return more, err
 	}
 	s.db.Exec(ctx, `UPDATE crm_conversations v SET
 		last_message_text = CASE WHEN m.text <> '' THEN left(m.text, 500) ELSE '[media]' END,
@@ -656,7 +663,7 @@ func (s *Server) fetchMessages(ctx context.Context, convID string) error {
 		WHERE conversation_id = $1 ORDER BY created_at DESC LIMIT 1
 	) m
 	WHERE v.id = $1 AND (v.last_message_at IS NULL OR m.created_at > v.last_message_at)`, convID)
-	return nil
+	return more, nil
 }
 
 var uuidRe = regexp.MustCompile(`^[0-9a-fA-F-]{36}$`)

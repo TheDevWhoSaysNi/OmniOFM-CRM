@@ -216,21 +216,10 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	cancel()
 	s.db.Exec(r.Context(), `UPDATE crm_conversations SET unread=0 WHERE id=$1`, c.ID)
-	rows, _ := s.db.Query(r.Context(), `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),
-		  cardinality(m.media_uuids),m.media_type,m.gif_url,m.unlocked,m.created_at
-		FROM crm_messages m LEFT JOIN crm_users u ON u.id=m.sent_by LEFT JOIN crm_vault_assets a ON a.id=m.vault_asset_id
-		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 200`, c.ID)
-	msgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
-		var x Message
-		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle,
-			&x.MediaCount, &x.MediaType, &x.GifURL, &x.Unlocked, &x.CreatedAt)
-	})
+	msgs, err := s.queryMessages(r.Context(), c.ID, nil, 200)
 	if err != nil {
 		serverError(w, r, err)
 		return
-	}
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	c.Unread = 0
 	if len(msgs) > 0 {
@@ -443,4 +432,68 @@ func (s *Server) resumeLoop(ctx context.Context) {
 				AND NOT (last_sender='chatter' AND last_message_at > now() - interval '10 minutes')`)
 		}
 	}
+}
+
+// queryMessages returns up to limit stored messages (oldest first), optionally only those before a time.
+func (s *Server) queryMessages(ctx context.Context, convID string, before *time.Time, limit int) ([]Message, error) {
+	rows, _ := s.db.Query(ctx, `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),
+		  cardinality(m.media_uuids),m.media_type,m.gif_url,m.unlocked,m.created_at
+		FROM crm_messages m LEFT JOIN crm_users u ON u.id=m.sent_by LEFT JOIN crm_vault_assets a ON a.id=m.vault_asset_id
+		WHERE m.conversation_id=$1 AND ($2::timestamptz IS NULL OR m.created_at < $2) ORDER BY m.created_at DESC LIMIT $3`, convID, before, limit)
+	msgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
+		var x Message
+		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle,
+			&x.MediaCount, &x.MediaType, &x.GifURL, &x.Unlocked, &x.CreatedAt)
+	})
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+	return msgs, err
+}
+
+// GET /w/{ws}/conversations/{id}/messages?before=<RFC3339> — 50 older messages for scroll-up.
+// Uses saved messages first; when they run out, pulls older Fanvue pages (50 each) and saves them.
+func (s *Server) olderMessages(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	before, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("before"))
+	if err != nil {
+		fail(w, 400, "before must be a time")
+		return
+	}
+	const want = 50
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	msgs, err := s.queryMessages(ctx, c.ID, &before, want)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	more := len(msgs) == want
+	if !more {
+		// Fanvue pages are newest first, 50 per page: start just past what we already have (overlap is harmless).
+		var stored int
+		s.db.QueryRow(ctx, `SELECT count(*) FROM crm_messages WHERE conversation_id=$1`, c.ID).Scan(&stored)
+		page := stored/50 + 1
+		for tries := 0; tries < 3 && len(msgs) < want; tries++ {
+			fvMore, err := s.fetchMessagesPage(ctx, c.ID, page)
+			if err != nil {
+				log.Printf("older messages %s page %d: %v", c.ID, page, err)
+				break
+			}
+			if msgs, err = s.queryMessages(ctx, c.ID, &before, want); err != nil {
+				serverError(w, r, err)
+				return
+			}
+			more = fvMore || len(msgs) == want
+			if !fvMore {
+				break
+			}
+			page++
+		}
+	}
+	writeJSON(w, 200, map[string]any{"messages": msgs, "hasMore": more})
 }
