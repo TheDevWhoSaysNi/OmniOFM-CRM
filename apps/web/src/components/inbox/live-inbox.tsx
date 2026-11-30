@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, Mic, PanelRight, Reply, UserRound, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, ArrowLeft, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, RotateCw, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -21,6 +21,7 @@ import { useWorkspace } from "@/components/workspace-provider"
 import { useSearchParams } from "next/navigation"
 import { CreatorRail } from "@/components/inbox/creator-rail"
 import { SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
+import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[] }
@@ -28,14 +29,21 @@ type Lawn = { location: string; age: string; work: string; name: string }
 // Ryan's fan types and behavior tags (2026-11-28). Whale and Ghost are also added automatically.
 const EMOJI = ["😘", "😍", "🥰", "😉", "😏", "😈", "🔥", "💦", "🍑", "💋", "❤️", "💕", "😂", "🤭", "🙈", "😇", "🥺", "😜", "👀", "✨", "🎁", "💸", "👅", "🫶"]
 const PRESET_TAGS = ["Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer", "Content-Only", "Ghost", "No mass"]
-// Inbox views from Ryan's chatter shift: waiting fans first (whales on top, oldest first), then follow-ups.
-const VIEWS = [
-  { value: "shift", label: "My shift: waiting, oldest first" },
-  { value: "all", label: "All chats" },
+
+// Infloww-style filter chips. "subscribers" is filtered in the browser from Fanvue insights; the rest are server views.
+const CHIPS = [
+  { value: "all", label: "All" },
   { value: "unread", label: "Unread" },
+  { value: "subscribers", label: "Subscribers" },
+  { value: "whales", label: "$$$" },
   { value: "human", label: "Needs human" },
-  { value: "whales", label: "Whales" },
-  { value: "followup", label: "Follow up: quiet or PPV not bought" },
+  { value: "followup", label: "Follow up" },
+  { value: "shift", label: "My shift" },
+]
+const SORTS = [
+  { value: "newest", label: "Newest" },
+  { value: "spend", label: "Top spenders" },
+  { value: "unread", label: "Most unread" },
 ]
 
 // Pause the bot for one fan (Ryan, 2026-11-27): until resumed, or for a set time. Synced with OmniOFM Chatbot.
@@ -112,6 +120,8 @@ export function LiveInbox() {
   const { user, workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const [tab, setTab] = useState("all")
+  const [sort, setSort] = useState("newest")
+  const [find, setFind] = useState<string | null>(null) // search inside the open chat (null = closed)
   const [ladder, setLadder] = useState<Ladder | null>(null)
   const [vaultOpen, setVaultOpen] = useState(false)
   const [botSheet, setBotSheet] = useState(false)
@@ -161,7 +171,7 @@ export function LiveInbox() {
 
   useEffect(() => {
     if (!q.trim()) {
-      const cached = readCachedChats<Conv>(workspace.slug, tab, creator)
+      const cached = readCachedChats<Conv>(workspace.slug, tab === "subscribers" ? "all" : tab, creator)
       if (cached) setList(cached)
     }
   }, [workspace.slug, tab, creator, q])
@@ -169,14 +179,15 @@ export function LiveInbox() {
   const loadList = useCallback(() => {
     const seq = ++listSeqRef.current
     const search = q.trim()
-    const p = new URLSearchParams({ filter: tab })
+    const view = tab === "subscribers" ? "all" : tab // Subscribers chip filters "all" in the browser
+    const p = new URLSearchParams({ filter: view })
     if (search) p.set("q", search)
     if (creator !== "all") p.set("creator", creator)
     setSyncingList(true)
     return api<{ conversations: Conv[] }>(`${base}/conversations?${p}`)
       .then((d) => {
         if (seq !== listSeqRef.current) return
-        if (!search) saveCachedChats(workspace.slug, tab, creator, d.conversations)
+        if (!search) saveCachedChats(workspace.slug, view, creator, d.conversations)
         setList(d.conversations)
         setListError("")
       })
@@ -433,6 +444,14 @@ export function LiveInbox() {
 
   const scriptMatches = text.startsWith("/") ? scripts.filter((s) => s.shortcut.startsWith(text.split(" ")[0])) : []
   const totalUnread = (list ?? []).reduce((s, c) => s + c.unread, 0)
+  const maxSpend = Math.max(0, ...(list ?? []).map((c) => c.totalSpendCents))
+  // Chips: "subscribers" is filtered here from Fanvue insights. Sorting is done here too.
+  const shown = (list ?? [])
+    .filter((c) => tab !== "subscribers" || c.insights?.status === "subscriber")
+    .sort((a, b) => sort === "spend" ? b.totalSpendCents - a.totalSpendCents
+      : sort === "unread" ? b.unread - a.unread
+      : new Date(b.lastMessageAt ?? 0).getTime() - new Date(a.lastMessageAt ?? 0).getTime())
+  const subsCount = (list ?? []).filter((c) => c.insights?.status === "subscriber").length
 
   return (
     <div className="flex h-svh min-w-0">
@@ -441,15 +460,18 @@ export function LiveInbox() {
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
         <div className="flex h-14 items-center gap-2 border-b px-3">
           <SidebarTrigger />
-          <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
-          <span
-            title={streaming ? "Live updates connected" : "Background sync active"}
-            className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
-          >
-            <span className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
-            {syncingList ? "Syncing…" : null}
-          </span>
-          <Badge variant="secondary">{totalUnread} unread</Badge>
+          <h1 className="font-display text-xl font-bold tracking-tight">Inbox</h1>
+          <span title={streaming ? "Live updates connected" : "Background sync active"}
+            className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+          <Select value={sort} onValueChange={setSort}>
+            <SelectTrigger size="sm" className="ml-auto h-8 gap-1 text-xs" aria-label="Sort chats">
+              <ArrowDownUp className="size-3.5" /><SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+          </Select>
+          <Button variant="outline" size="icon" className="size-8" aria-label="Refresh chats" onClick={() => void loadList()}>
+            <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
+          </Button>
         </div>
         {listError && (
           <div className="flex items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
@@ -469,19 +491,26 @@ export function LiveInbox() {
               {creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName || c.handle}</SelectItem>)}
             </SelectContent>
           </Select>
-          <div className="flex gap-2">
-            <Select value={tab} onValueChange={setTab}>
-              <SelectTrigger className="min-w-0 flex-1" aria-label="Inbox view"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {VIEWS.map((v) => <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]">
+              {CHIPS.map((v) => {
+                const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
+                return (
+                  <button key={v.value} onClick={() => setTab(v.value)}
+                    className={cn("flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors",
+                      tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                    {v.label}
+                    {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
+                  </button>
+                )
+              })}
+            </div>
             <ShiftNotes base={base} />
           </div>
         </div>
         <ScrollArea className="min-h-0 flex-1">
           {list === null && <Loader2 className="mx-auto my-8 size-5 animate-spin text-muted-foreground" />}
-          {list?.length === 0 && (
+          {list && shown.length === 0 && (
             <div className="space-y-2 p-6 text-center text-sm text-muted-foreground">
               {tab === "all" && !q && creator === "all" ? (
                 <>
@@ -491,30 +520,34 @@ export function LiveInbox() {
               ) : <p>No conversations match.</p>}
             </div>
           )}
-          {list?.map((c) => (
+          {shown.map((c) => (
             <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
               <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
                 onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
-                <Avatar>
-                  {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
-                  <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
-                </Avatar>
-                <span className={cn("rounded-full px-1.5 text-[10px] font-medium leading-4", c.totalSpendCents > 0 ? "bg-money/15 text-money" : "bg-muted text-muted-foreground")}>
-                  {money(c.totalSpendCents)}
-                </span>
+                <SpendRing cents={c.totalSpendCents} maxCents={maxSpend} online={c.online} insights={c.insights} />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <SubscribedPill insights={c.insights} />
                   <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
-                  <span className="text-xs text-muted-foreground">{ago(c.lastMessageAt)}</span>
+                  <span className="ml-auto flex shrink-0 items-center gap-1">
+                    <LastSpendPill insights={c.insights} />
+                  </span>
                 </div>
-                <p className="truncate text-xs text-muted-foreground">{c.lastMessage || <span className="italic">No messages yet</span>}</p>
+                <div className="flex items-center gap-1.5">
+                  <p className={cn("flex min-w-0 flex-1 items-center gap-1 truncate text-xs", c.unread > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
+                    {c.lastMessage === "[media]" ? <><ImageIcon className="size-3.5 shrink-0" />Media</> : c.lastMessage || <span className="italic">No messages yet</span>}
+                  </p>
+                  <span className={cn("shrink-0 text-[11px]", c.unread > 0 ? "text-brand" : "text-muted-foreground")}>{ago(c.lastMessageAt)}</span>
+                  {c.unread > 0
+                    ? <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>
+                    : c.lastSender !== "fan" && c.lastMessage && <CheckCheck className="size-3.5 shrink-0 text-sky-500" aria-label="Sent" />}
+                </div>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
                                     {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
                   {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
-                  {c.unread > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>}
                 </div>
               </div>
             </button>
@@ -537,17 +570,22 @@ export function LiveInbox() {
                 </Avatar>
               </button>
               <div className="min-w-0 flex-1 cursor-pointer xl:cursor-default" onClick={openProfile}>
-                <div className="flex items-center gap-1.5 text-sm font-medium">
+                <div className="flex items-center gap-1.5 text-base font-semibold">
                   <span className="truncate">{fanLabel(active)}</span>
                   <Badge variant="outline" className="shrink-0 capitalize">{active.platform}</Badge>
                 </div>
-                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                  {active.fanHandle && <span className="shrink-0">@{active.fanHandle}</span>}
                   {active.online ? (
-                    <span className="flex shrink-0 items-center gap-1 text-emerald-600"><span className="size-1.5 rounded-full bg-emerald-500" />Online now ·</span>
+                    <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
                   ) : active.lastSeenAt ? (
-                    <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago ·</span>
+                    <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
                   ) : null}
-                  <span className="truncate">Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</span>
+                  <button type="button" className="flex shrink-0 items-center gap-0.5 border-l pl-2 hover:text-foreground"
+                    onClick={(e) => { e.stopPropagation(); setFind(find === null ? "" : null) }}>
+                    <Search className="size-3" />Find
+                  </button>
+                  <span className="hidden truncate lg:inline">· as {active.creatorName}</span>
                   {syncingMsgs && <span className="shrink-0 text-[11px] opacity-75">· Syncing…</span>}
                 </div>
               </div>
@@ -577,6 +615,17 @@ export function LiveInbox() {
                     {active.automationPaused && <SelectItem value="resume">Resume bot</SelectItem>}
                   </SelectContent>
                 </Select>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-8" aria-label="Favorite"
+                    onClick={() => patch({ tags: active.tags.includes("Favorite") ? active.tags.filter((t) => t !== "Favorite") : [...active.tags, "Favorite"] })}>
+                    <Star className={cn(active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
+                  </Button>
+                </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-8" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
+                    <RotateCw className={cn(syncingMsgs && "animate-spin")} />
+                  </Button>
+                </TooltipTrigger><TooltipContent>Refresh chat</TooltipContent></Tooltip>
                 <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound /></Button>
                 <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
               </div>
@@ -606,6 +655,18 @@ export function LiveInbox() {
               </SheetContent>
             </Sheet>
 
+            {find !== null && (
+              <div className="flex items-center gap-2 border-b px-4 py-2">
+                <Search className="size-4 text-muted-foreground" />
+                <Input autoFocus placeholder="Find in this chat…" className="h-8" value={find} onChange={(e) => setFind(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Escape") setFind(null) }} />
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {find.trim() ? `${msgs.filter((m) => m.text.toLowerCase().includes(find.trim().toLowerCase())).length} found` : ""}
+                </span>
+                <Button variant="ghost" size="icon" className="size-8" aria-label="Close find" onClick={() => setFind(null)}><X /></Button>
+              </div>
+            )}
+
             {warning && (
               <div className="flex items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
                 <AlertTriangle className="size-3.5" /> {warning}
@@ -616,10 +677,26 @@ export function LiveInbox() {
               <div className="flex flex-col gap-3 p-4">
                 {loadingChat && msgs.length === 0 && <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />}
                 {!loadingChat && msgs.length === 0 && <p className="text-center text-sm text-muted-foreground">No messages yet.</p>}
-                {msgs.map((m) => {
+                {(find?.trim() ? msgs.filter((m) => m.text.toLowerCase().includes(find.trim().toLowerCase())) : msgs).map((m, i, arr) => {
                   const mine = m.sender !== "fan"
+                  // Tips show as a centered line, like Infloww ("$ Fan tipped $5").
+                  const tipLine = m.tipCents > 0 && (
+                    <div className="mx-auto flex items-center gap-1 rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                      <DollarSign className="size-3" />{mine ? "You" : fanLabel(active)} tipped <span className="font-medium text-money">{money(m.tipCents)}</span> · {clock(m.createdAt)}
+                    </div>
+                  )
+                  if (tipLine && !m.text && !m.mediaCount && !m.gifUrl) return <div key={m.id} className="flex">{tipLine}</div>
+                  // Fan avatar next to the last message of a run from the fan.
+                  const lastOfRun = !mine && (arr[i + 1]?.sender !== "fan")
                   return (
-                    <div key={m.id} className={cn("flex max-w-[75%] flex-col gap-1", mine ? "ml-auto items-end" : "items-start")}>
+                    <div key={m.id} className={cn("flex max-w-[80%] items-end gap-2", mine ? "ml-auto flex-row-reverse" : "")}>
+                    {!mine && (
+                      <Avatar className={cn("size-7 shrink-0", !lastOfRun && "invisible")}>
+                        {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
+                        <AvatarFallback className="text-[10px]">{initials(fanLabel(active))}</AvatarFallback>
+                      </Avatar>
+                    )}
+                    <div className={cn("flex min-w-0 flex-col gap-1", mine ? "items-end" : "items-start")}>
                       {m.mediaCount > 0 && activeId && <MessageMedia path={`${base}/conversations/${activeId}/messages/${m.id}/media`} count={m.mediaCount} onOpenImage={setPreviewUrl} />}
                       {m.gifUrl && (
                         <button type="button" onClick={() => setPreviewUrl(m.gifUrl)} className="cursor-zoom-in text-left">
@@ -644,12 +721,14 @@ export function LiveInbox() {
                           Pay-to-view {money(m.priceCents)} · {m.unlocked ? "Unlocked" : "Not unlocked"}
                         </Badge>
                       )}
-                      {m.tipCents > 0 && <span className="text-xs font-medium text-money">Tipped {money(m.tipCents)}</span>}
+                      {tipLine}
                       <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                         {m.sender === "bot" && <><Bot className="size-3" /> Bot ·</>}
                         {m.sender === "chatter" && m.sentByName && <>{m.sentByName} ·</>}
                         {clock(m.createdAt)}
+                        {mine && <CheckCheck className="size-3.5 text-sky-500" aria-label="Sent" />}
                       </span>
+                    </div>
                     </div>
                   )
                 })}
@@ -676,6 +755,30 @@ export function LiveInbox() {
                   <button type="button" aria-label="Cancel reply" onClick={() => setQuote("")}><X className="size-3.5" /></button>
                 </div>
               )}
+              {/* Quick emoji row + Scripts (Infloww-style) */}
+              <div className="mb-2 flex items-center gap-0.5">
+                {EMOJI.slice(0, 7).map((em) => (
+                  <button key={em} type="button" className="rounded-md p-1 text-base hover:bg-muted" onClick={() => setText((t) => t + em)}>{em}</button>
+                ))}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="secondary" size="sm" className="ml-auto h-7 gap-1.5 text-xs"><FileText className="size-3.5" />Scripts</Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-80 p-1">
+                    {scripts.length === 0 && <p className="p-3 text-center text-xs text-muted-foreground">No scripts yet. Add them in Settings.</p>}
+                    <div className="max-h-72 overflow-y-auto">
+                      {scripts.map((sc) => (
+                        <button key={sc.id} type="button" className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted" onClick={() => setText(sc.body)}>
+                          <span className="flex w-full items-center gap-2 text-xs"><code className="font-semibold">{sc.shortcut}</code>
+                            {sc.category && <Badge variant="outline" className="h-4 px-1 text-[10px]">{sc.category}</Badge>}
+                            {sc.priceCents > 0 && <span className="ml-auto font-data text-money">{money(sc.priceCents)}</span>}</span>
+                          <span className="line-clamp-2 text-xs text-muted-foreground">{sc.body}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
               <Textarea
                 placeholder="Type a message… use / for scripts"
                 className="min-h-16 resize-none"
@@ -715,8 +818,8 @@ export function LiveInbox() {
         <VaultSendDialog base={base} conv={active} ladder={ladder} caption={text} onClose={() => setVaultOpen(false)}
           onSent={() => { setVaultOpen(false); setText(""); void loadChat(active.id, true); void loadList() }} />
       )}
-      {showFan && active && <FanPanel key={active.id} conv={active} onPatch={patch} />}
-      {active && <FanPanel key={`sheet-${active.id}`} conv={active} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
+      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} />}
+      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
 
       <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
         <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
@@ -731,10 +834,13 @@ export function LiveInbox() {
   )
 }
 
-function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
-  conv: Conv; onPatch: (body: Record<string, unknown>, ok?: string) => void
+function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
+  conv: Conv; msgs: Msg[]; onPatch: (body: Record<string, unknown>, ok?: string) => void
   sheet?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void
 }) {
+  const [panelTab, setPanelTab] = useState<"insights" | "sales" | "notes">("insights")
+  // Sales tab: PPV and tips found in this chat's history, newest first.
+  const sales = msgs.filter((m) => m.priceCents > 0 || m.tipCents > 0).slice().reverse()
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState("")
   const [notes, setNotes] = useState(conv.notes)
@@ -774,6 +880,7 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
               )}
             </div>
           </div>
+          {panelTab === "insights" && <>
           <SpenderInsights key={conv.id} convId={conv.id} insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
           <div className="flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm">
             <span className="text-muted-foreground">Bot</span>
@@ -782,6 +889,33 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
           {conv.automationPaused && conv.pauseReason && (
             <p className="text-xs text-muted-foreground">Paused because: {conv.pauseReason}</p>
           )}
+          </>}
+          {panelTab === "sales" && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl border p-3"><div className="text-xs text-muted-foreground">PPV unlocked</div>
+                  <div className="font-data font-semibold">{money(sales.filter((m) => m.priceCents > 0 && m.unlocked).reduce((t, m) => t + m.priceCents, 0))}</div></div>
+                <div className="rounded-xl border p-3"><div className="text-xs text-muted-foreground">Tips</div>
+                  <div className="font-data font-semibold">{money(sales.reduce((t, m) => t + m.tipCents, 0))}</div></div>
+              </div>
+              {sales.length === 0 && <p className="py-6 text-center text-xs text-muted-foreground">No PPV or tips in this chat yet.</p>}
+              {sales.map((m) => (
+                <div key={m.id} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+                  {m.tipCents > 0 ? <DollarSign className="size-4 text-money" /> : <ImageIcon className="size-4 text-muted-foreground" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{m.tipCents > 0 ? "Tip" : m.vaultTitle || "PPV"}</div>
+                    <div className="text-xs text-muted-foreground">{new Date(m.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-data font-medium">{money(m.tipCents || m.priceCents)}</div>
+                    {m.priceCents > 0 && !m.tipCents && <div className={cn("text-[11px]", m.unlocked ? "text-emerald-600" : "text-muted-foreground")}>{m.unlocked ? "Unlocked" : "Not bought"}</div>}
+                  </div>
+                </div>
+              ))}
+              <p className="text-[11px] text-muted-foreground">From this chat&apos;s history. Total spend above includes all Fanvue purchases.</p>
+            </div>
+          )}
+          {panelTab === "notes" && <>
           <div>
             <div className="mb-1.5 text-xs text-muted-foreground">Quick tags</div>
             <div className="flex flex-wrap gap-1">
@@ -812,8 +946,19 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
               <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={() => onPatch({ notes }, "Notes saved")}>Save notes</Button>
             )}
           </div>
+          </>}
         </div>
       </ScrollArea>
+      {/* Infloww-style bottom tabs */}
+      <div className="grid shrink-0 grid-cols-3 gap-1 border-t p-1.5">
+        {([["insights", "Insights", ScanEye], ["sales", "Sales", Tag], ["notes", "Notes", StickyNote]] as const).map(([v, label, Icon]) => (
+          <button key={v} type="button" onClick={() => setPanelTab(v)}
+            className={cn("flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition-colors",
+              panelTab === v ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <Icon className="size-4" />{label}
+          </button>
+        ))}
+      </div>
     </>
   )
 
