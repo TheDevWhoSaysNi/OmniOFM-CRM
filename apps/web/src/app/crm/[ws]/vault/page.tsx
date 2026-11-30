@@ -22,6 +22,7 @@ import { creatorById, vault as mockVault } from "@/lib/mock"
 type Asset = {
   id: string; creatorId: string | null; creatorName: string; title: string; mediaType: "image" | "video" | "audio" | "document"; onFanvue?: boolean; fanvueIds?: string[]
   sizeBytes: number; priceCents: number; tags: string[]; url: string; createdAt: string
+  sends?: number; unlocks?: number; revenueCents?: number; suggestedCents?: number
 }
 type Creator = { id: string; displayName: string; platform?: string }
 
@@ -79,7 +80,7 @@ function UploadDialog({ slug, creators, onDone }: { slug: string; creators: Crea
       <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
         <DialogContent>
           <form onSubmit={submit} className="grid gap-4">
-            <DialogHeader><DialogTitle>Upload media</DialogTitle><DialogDescription>JPG, PNG, WEBP, GIF, MP4, MOV, WEBM or audio (MP3, M4A, WAV, OGG) or PDF, up to 500 MB (PDF 100 MB).</DialogDescription></DialogHeader>
+            <DialogHeader><DialogTitle>Upload media</DialogTitle><DialogDescription>JPG, PNG, WEBP, GIF, MP4, MOV, WEBM or audio (MP3, M4A, WAV, OGG) or PDF, up to 1.5 GB (PDF 100 MB). Large videos are compressed automatically.</DialogDescription></DialogHeader>
             <Input type="file" required accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/ogg,application/pdf"
               onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, "")) }} />
             <div className="grid grid-cols-2 gap-3">
@@ -121,7 +122,15 @@ function EditDialog({ asset, base, onClose }: { asset: Asset; base: string; onCl
         <DialogHeader><DialogTitle>Edit media</DialogTitle></DialogHeader>
         <div className="grid gap-4">
           <div className="grid gap-2"><Label>Title</Label><Input maxLength={120} value={title} onChange={(e) => setTitle(e.target.value)} /></div>
-          <div className="grid gap-2"><Label>Price ($)</Label><Input type="number" min={0} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} /></div>
+          <div className="grid gap-2">
+            <Label>Price ($)</Label>
+            <Input type="number" min={0} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} />
+            {!!asset.suggestedCents && asset.suggestedCents !== toCents(price) && (
+              <button type="button" className="w-fit text-xs text-muted-foreground underline" onClick={() => setPrice(String(asset.suggestedCents! / 100))}>
+                Suggested ${(asset.suggestedCents / 100).toFixed(0)} · based on what {asset.unlocks ? "this item" : "similar items"} sold for
+              </button>
+            )}
+          </div>
           <div className="grid gap-2"><Label>Tags</Label><Input value={tags} onChange={(e) => setTags(e.target.value)} /></div>
         </div>
         <DialogFooter><Button onClick={save} disabled={!title.trim()}>Save</Button></DialogFooter>
@@ -255,6 +264,19 @@ export default function VaultPage() {
                     )}
                   </div>
                   <div className="text-xs text-muted-foreground">{v.creatorName || "Shared"}</div>
+                  {!demo && (
+                    <>
+                      <div className="flex flex-wrap gap-1">
+                        {v.priceCents === 0 ? <Badge variant="secondary" className="text-[10px]">Free</Badge> : null}
+                        {(v.unlocks ?? 0) > 0 && <Badge className="bg-emerald-500/15 text-[10px] text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300">Bought</Badge>}
+                        {(v.sends ?? 0) > 0 ? <Badge variant="secondary" className="text-[10px]">Sent</Badge> : <Badge variant="outline" className="text-[10px]">Unsent</Badge>}
+                      </div>
+                      <div className="font-data text-xs text-muted-foreground">
+                        {v.sends ?? 0} sent · {v.unlocks ?? 0} unlocked · ${((v.revenueCents ?? 0) / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}
+                        {v.priceCents === 0 && !!v.suggestedCents && <span className="ml-1 text-foreground">· suggest ${(v.suggestedCents / 100).toFixed(0)}</span>}
+                      </div>
+                    </>
+                  )}
                   <div className="flex flex-wrap gap-1">{v.tags.map((t) => <Badge key={t} variant="outline" className="text-[10px]">{t}</Badge>)}</div>
                 </div>
               </Card>

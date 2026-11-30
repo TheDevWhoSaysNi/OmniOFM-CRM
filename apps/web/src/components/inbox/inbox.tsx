@@ -23,6 +23,8 @@ import { conversations, creatorById, creators, initials, scripts, threads, usd, 
 import { cn } from "@/lib/utils"
 import { useWorkspace } from "@/components/workspace-provider"
 import { LiveInbox } from "@/components/inbox/live-inbox"
+import { useSearchParams } from "next/navigation"
+import { CreatorRail } from "@/components/inbox/creator-rail"
 
 type Note = { body: string; author: string; time: string }
 
@@ -46,6 +48,9 @@ function DemoInbox() {
   const [tab, setTab] = useState("all")
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
+  // The left sidebar picks the creator via ?creator=<id>
+  const creatorParam = useSearchParams().get("creator") ?? "all"
+  useEffect(() => setCreator(creatorParam), [creatorParam])
   const [activeId, setActiveId] = useState(conversations[0].id)
   const [bot, setBot] = useState<Record<string, boolean>>(() => Object.fromEntries(conversations.map((c) => [c.id, c.botActive])))
   const [killReason, setKillReason] = useState<Record<string, string>>(() => Object.fromEntries(conversations.map((c) => [c.id, c.botKillReason])))
@@ -80,6 +85,14 @@ function DemoInbox() {
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
 
+  // Picking a creator profile also switches the open chat to that creator's latest chat.
+  useEffect(() => {
+    if (creator === "all" || active.creatorId === creator) return
+    const first = conversations.find((c) => c.creatorId === creator)
+    if (first) { setActiveId(first.id); setRead((r) => ({ ...r, [first.id]: true })) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creator])
+
   function open(id: string) {
     setActiveId(id)
     setRead((r) => ({ ...r, [id]: true }))
@@ -106,8 +119,16 @@ function DemoInbox() {
 
   const activeReason = killReason[activeId]
 
+  // Unread per creator, shown as badges on the creators in the left sidebar
+  useEffect(() => {
+    const counts: Record<string, number> = {}
+    conversations.forEach((c) => { counts[c.creatorId] = (counts[c.creatorId] ?? 0) + (read[c.id] ? 0 : c.unread) })
+    window.dispatchEvent(new CustomEvent("creator-unread", { detail: counts }))
+  }, [read])
+
   return (
     <div className="flex h-svh min-w-0">
+      <CreatorRail />
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
         <div className="flex h-14 items-center gap-2 border-b px-3">
@@ -121,7 +142,7 @@ function DemoInbox() {
             <Input placeholder="Search fans" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <Select value={creator} onValueChange={setCreator}>
-            <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-full md:hidden"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All creators</SelectItem>
               {creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Users,
+  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, UserSearch, Plug, Settings, Split, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -53,11 +53,17 @@ export function AppSidebar({ ws }: { ws: string }) {
       { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
       { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone },
       { title: "Analytics", url: `${base}/analytics`, icon: BarChart3 },
+      ...(roleRank[workspace.role] >= roleRank.management ? [
+        { title: "Message dashboard", url: `${base}/messages-dashboard`, icon: MessagesSquare },
+        { title: "Spender report", url: `${base}/spenders`, icon: UserSearch },
+        { title: "Tracking links", url: `${base}/links`, icon: Link2 },
+      ] : []),
     ]},
     { label: "Manage", items: [
       { title: "Connections", url: `${base}/connections`, icon: Plug },
       { title: "Team", url: `${base}/team`, icon: Users },
       { title: "Billing", url: `${base}/billing`, icon: CreditCard },
+      ...(roleRank[workspace.role] >= roleRank.admin ? [{ title: "Tip credit", url: `${base}/tip-credit`, icon: Split }] : []),
       { title: "Settings", url: `${base}/settings`, icon: Settings },
     ]},
   ]

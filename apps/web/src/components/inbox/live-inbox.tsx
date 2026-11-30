@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, Mic, PanelRight, Reply, UserRound, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, RotateCw, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -18,6 +18,11 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWorkspace } from "@/components/workspace-provider"
+import { useSearchParams } from "next/navigation"
+import { CreatorRail } from "@/components/inbox/creator-rail"
+import { SplitInbox } from "@/components/inbox/split-inbox"
+import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
+import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[] }
@@ -25,14 +30,39 @@ type Lawn = { location: string; age: string; work: string; name: string }
 // Ryan's fan types and behavior tags (2026-11-28). Whale and Ghost are also added automatically.
 const EMOJI = ["😘", "😍", "🥰", "😉", "😏", "😈", "🔥", "💦", "🍑", "💋", "❤️", "💕", "😂", "🤭", "🙈", "😇", "🥺", "😜", "👀", "✨", "🎁", "💸", "👅", "🫶"]
 const PRESET_TAGS = ["Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer", "Content-Only", "Ghost", "No mass"]
-// Inbox views from Ryan's chatter shift: waiting fans first (whales on top, oldest first), then follow-ups.
-const VIEWS = [
-  { value: "shift", label: "My shift: waiting, oldest first" },
-  { value: "all", label: "All chats" },
+
+// Infloww-style filter chips. "subscribers" is filtered in the browser from Fanvue insights; the rest are server views.
+const CHIPS = [
+  { value: "all", label: "All" },
   { value: "unread", label: "Unread" },
+  { value: "mine", label: "Mine" },
+  { value: "subscribers", label: "Subscribers" },
+  { value: "whales", label: "$$$" },
   { value: "human", label: "Needs human" },
-  { value: "whales", label: "Whales" },
-  { value: "followup", label: "Follow up: quiet or PPV not bought" },
+  { value: "followup", label: "Follow up" },
+  { value: "shift", label: "My shift" },
+]
+const SORTS = [
+  { value: "newest", label: "Newest" },
+  { value: "spend", label: "Top spenders" },
+  { value: "unread", label: "Most unread" },
+]
+
+// Smart Lists (Infloww-style): fans grouped by total spend or subscription length. Filtered in the browser from Fanvue insights.
+const DAY = 86_400_000
+const SMART_LISTS: { value: string; label: string; match: (c: { totalSpendCents: number; insights?: FanInsights | null }) => boolean }[] = [
+  { value: "all", label: "All fans", match: () => true },
+  { value: "spend100", label: "Spent $100+", match: (c) => c.totalSpendCents >= 10_000 },
+  { value: "spend500", label: "Spent $500+", match: (c) => c.totalSpendCents >= 50_000 },
+  { value: "sub3m", label: "Subscribed 3+ months", match: (c) => {
+    const s = c.insights?.subscription?.createdAt
+    return c.insights?.status === "subscriber" && !!s && Date.now() - new Date(s).getTime() >= 90 * DAY
+  } },
+  { value: "renewing", label: "Renews in 7 days", match: (c) => {
+    const r = c.insights?.subscription?.renewsAt
+    return c.insights?.status === "subscriber" && !!r && new Date(r).getTime() - Date.now() <= 7 * DAY
+  } },
+  { value: "expired", label: "Expired subscribers", match: (c) => c.insights?.status === "expired" },
 ]
 
 // Pause the bot for one fan (Ryan, 2026-11-27): until resumed, or for a set time. Synced with OmniOFM Chatbot.
@@ -42,7 +72,7 @@ const PAUSE_OPTIONS = [
   { value: "60", label: "Pause 1 hour", minutes: 60, short: "1 hour" },
   { value: "240", label: "Pause 4 hours", minutes: 240, short: "4 hours" },
 ]
-import { api, ApiError } from "@/lib/api"
+import { api } from "@/lib/api"
 import { readCachedChats, readCachedMsgs, saveCachedChats, saveCachedMsgs, updateCachedChatsInWorkspace } from "@/lib/inbox-cache"
 import { initials } from "@/lib/mock"
 import { cn } from "@/lib/utils"
@@ -52,6 +82,7 @@ type Conv = {
   lastMessage: string; lastMessageAt: string | null; lastSender: string; unread: number; needsHuman: boolean
   automationPaused: boolean; pauseReason: string; pausedUntil?: string | null; totalSpendCents: number; tags: string[]; notes: string
   lawn?: Lawn
+  replyingBy?: string; insights?: FanInsights | null; online?: boolean; lastSeenAt?: string | null; topSpender?: boolean
 }
 type Msg = {
   id: string; sender: string; sentByName: string; text: string; tipCents: number; priceCents: number; vaultTitle: string
@@ -88,7 +119,6 @@ function MessageMedia({ path, count, onOpenImage }: { path: string; count: numbe
   )
 }
 type Script = { id: string; shortcut: string; category: string; body: string; priceCents: number }
-type Creator = { id: string; displayName: string; handle: string }
 
 const money = (cents: number) => "$" + (cents / 100).toLocaleString("en-US", { maximumFractionDigits: 2 })
 const fanLabel = (c: Conv) => c.fanName || c.fanHandle || "Fan"
@@ -108,15 +138,44 @@ export function LiveInbox() {
   const { user, workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const [tab, setTab] = useState("all")
+  const [sort, setSort] = useState("newest")
+  const [smartList, setSmartList] = useState("all")
+  // Phones (< 768px) get bottom sheets; bigger screens get dialogs.
+  const [isPhone, setIsPhone] = useState(false)
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)")
+    const update = () => setIsPhone(mq.matches)
+    update()
+    mq.addEventListener("change", update)
+    return () => mq.removeEventListener("change", update)
+  }, [])
+  const [find, setFind] = useState<string | null>(null) // search inside the open chat (null = closed)
   const [ladder, setLadder] = useState<Ladder | null>(null)
+  const [prior, setPrior] = useState<Record<string, string>>({}) // vault items already sent / bought in the open chat
+  // Who is typing a reply in which chat (a teammate, not me). Everyone can open every chat; this only shows who is on it.
+  const [replying, setReplying] = useState<Record<string, string>>({})
+  const typedAtRef = useRef(0)
+  const userIdRef = useRef(user.id)
+  const whoReplies = (c: { id: string; replyingBy?: string }) => (c.id in replying ? replying[c.id] : c.replyingBy) || ""
   const [vaultOpen, setVaultOpen] = useState(false)
   const [botSheet, setBotSheet] = useState(false)
   const [profileSheet, setProfileSheet] = useState(false)
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
-  const [creators, setCreators] = useState<Creator[]>([])
+  // The left sidebar picks the creator via ?creator=<id>
+  const searchParams = useSearchParams()
+  const creatorParam = searchParams.get("creator") ?? "all"
+  const chatParam = searchParams.get("c") // deep link from the Message dashboard
+  useEffect(() => setCreator(creatorParam), [creatorParam])
   const [scripts, setScripts] = useState<Script[]>([])
   const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
+  // Unread per creator for the sidebar badges; only recounted from the unfiltered list so other creators keep their badges.
+  useEffect(() => {
+    if (creator !== "all" || q || !list) return
+    const counts: Record<string, number> = {}
+    list.forEach((c) => { counts[c.creatorId] = (counts[c.creatorId] ?? 0) + c.unread })
+    window.dispatchEvent(new CustomEvent("creator-unread", { detail: counts }))
+  }, [list, creator, q])
   const [syncingList, setSyncingList] = useState(false)
   const [listError, setListError] = useState("")
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -134,6 +193,11 @@ export function LiveInbox() {
   const [showFan, setShowFan] = useState(true)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  // Older history loaded by scrolling up, kept per chat so the 8s refresh (latest 200) doesn't drop it.
+  const topRef = useRef<HTMLDivElement>(null)
+  const olderRef = useRef<{ convId: string; msgs: Msg[] }>({ convId: "", msgs: [] })
+  const [hasOlder, setHasOlder] = useState(true)
+  const [loadingOlder, setLoadingOlder] = useState(false)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
   const listSeqRef = useRef(0)
@@ -141,13 +205,12 @@ export function LiveInbox() {
   const needsResyncRef = useRef(false)
 
   useEffect(() => {
-    api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
     api<{ scripts: Script[] }>(`${base}/scripts`).then((d) => setScripts(d.scripts)).catch(() => {})
   }, [base])
 
   useEffect(() => {
     if (!q.trim()) {
-      const cached = readCachedChats<Conv>(workspace.slug, tab, creator)
+      const cached = readCachedChats<Conv>(workspace.slug, tab === "subscribers" ? "all" : tab, creator)
       if (cached) setList(cached)
     }
   }, [workspace.slug, tab, creator, q])
@@ -155,14 +218,15 @@ export function LiveInbox() {
   const loadList = useCallback(() => {
     const seq = ++listSeqRef.current
     const search = q.trim()
-    const p = new URLSearchParams({ filter: tab })
+    const view = tab === "subscribers" ? "all" : tab // Subscribers chip filters "all" in the browser
+    const p = new URLSearchParams({ filter: view })
     if (search) p.set("q", search)
     if (creator !== "all") p.set("creator", creator)
     setSyncingList(true)
     return api<{ conversations: Conv[] }>(`${base}/conversations?${p}`)
       .then((d) => {
         if (seq !== listSeqRef.current) return
-        if (!search) saveCachedChats(workspace.slug, tab, creator, d.conversations)
+        if (!search) saveCachedChats(workspace.slug, view, creator, d.conversations)
         setList(d.conversations)
         setListError("")
       })
@@ -185,14 +249,17 @@ export function LiveInbox() {
     const seq = ++chatSeqRef.current
     if (!quiet) setLoadingChat(true)
     setSyncingMsgs(true)
-    return api<{ conversation: Conv; messages: Msg[]; syncWarning?: string; ladder?: Ladder }>(`${base}/conversations/${id}`)
+    return api<{ conversation: Conv; messages: Msg[]; syncWarning?: string; ladder?: Ladder; priorAssets?: Record<string, string> }>(`${base}/conversations/${id}`)
       .then((d) => {
         if (activeRef.current !== id || seq !== chatSeqRef.current) return
         const conv = { ...d.conversation, unread: 0 }
         saveCachedMsgs(workspace.slug, id, d.messages)
         setActive(conv)
-        setMsgs(d.messages)
+        const kept = olderRef.current.convId === id && d.messages.length
+          ? olderRef.current.msgs.filter((m) => m.createdAt < d.messages[0].createdAt) : []
+        setMsgs([...kept, ...d.messages])
         setLadder(d.ladder ?? null)
+        setPrior(d.priorAssets ?? {})
         setWarning(d.syncWarning ?? "")
         setList((prev) => prev?.map((c) => (c.id === id ? conv : c)) ?? prev)
         updateCachedChatsInWorkspace<Conv>(workspace.slug, (rows) =>
@@ -238,7 +305,14 @@ export function LiveInbox() {
     }
     es.onmessage = (e) => {
       try {
-        const ev = JSON.parse(e.data) as { type: string; id?: string }
+        const ev = JSON.parse(e.data) as { type: string; id?: string; by?: string; data?: string }
+        if (ev.type === "presence" && ev.id) {
+          // A teammate started or stopped typing: only update the label, no refetch while they type.
+          if (ev.by === userIdRef.current) return
+          if (ev.data) setReplying((p) => ({ ...p, [ev.id!]: ev.data! }))
+          else { setReplying((p) => { const n = { ...p }; delete n[ev.id!]; return n }); void loadList() }
+          return
+        }
         void loadList()
         if (activeRef.current && (!ev.id || ev.id === activeRef.current)) {
           void loadChat(activeRef.current, true)
@@ -285,7 +359,40 @@ export function LiveInbox() {
     return () => clearInterval(t)
   }, [activeId, loadChat, streaming, webhooksLive])
 
-  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
+  // Stick to the bottom when the chat changes or a newer message arrives (not when older ones are added on top).
+  const lastMsgId = msgs[msgs.length - 1]?.id
+  useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, lastMsgId])
+
+  // Scroll to the top of the chat → load 50 older messages, keeping the scroll position.
+  const loadOlder = useCallback(async () => {
+    const id = activeRef.current
+    if (!id || loadingOlder || !hasOlder || msgs.length === 0) return
+    const viewport = topRef.current?.closest<HTMLElement>("[data-slot=scroll-area-viewport]")
+    const prevHeight = viewport?.scrollHeight ?? 0
+    setLoadingOlder(true)
+    try {
+      const d = await api<{ messages: Msg[]; hasMore: boolean }>(`${base}/conversations/${id}/messages?before=${encodeURIComponent(msgs[0].createdAt)}`)
+      if (activeRef.current !== id) return
+      const seen = new Set(msgs.map((m) => m.id))
+      const older = d.messages.filter((m) => !seen.has(m.id))
+      olderRef.current = { convId: id, msgs: [...older, ...(olderRef.current.convId === id ? olderRef.current.msgs : [])] }
+      setMsgs((cur) => [...older, ...cur])
+      setHasOlder(d.hasMore && older.length > 0)
+      requestAnimationFrame(() => { if (viewport) viewport.scrollTop += viewport.scrollHeight - prevHeight })
+    } catch {
+      toast.error("Could not load older messages")
+    } finally {
+      setLoadingOlder(false)
+    }
+  }, [base, msgs, hasOlder, loadingOlder])
+
+  useEffect(() => {
+    const el = topRef.current
+    if (!el) return
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) void loadOlder() })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [loadOlder])
 
   // Tapping a fan's avatar opens their profile as a bottom sheet (small screens only; wide screens have the side panel).
   function openProfile() {
@@ -293,6 +400,7 @@ export function LiveInbox() {
   }
 
   function open(id: string, showOnMobile = true) {
+    if (olderRef.current.convId !== id) { olderRef.current = { convId: id, msgs: [] }; setHasOlder(true) }
     const cachedMsgs = readCachedMsgs<Msg>(workspace.slug, id)
     setActiveId(id)
     setActive(list?.find((c) => c.id === id) ?? null)
@@ -312,6 +420,14 @@ export function LiveInbox() {
     if (!activeId && list && list.length > 0) open(list[0].id, false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, activeId])
+
+  // Picking a creator profile also switches the open chat to that creator's latest chat.
+  useEffect(() => {
+    if (creator === "all" || !active || active.creatorId === creator) return
+    const first = list?.find((c) => c.creatorId === creator)
+    if (first) open(first.id, false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creator, list])
 
   async function patch(body: Record<string, unknown>, ok?: string) {
     if (!active) return
@@ -409,58 +525,91 @@ export function LiveInbox() {
     }
   }
 
+  const openedParam = useRef<string | null>(null)
+  useEffect(() => {
+    if (chatParam && list && openedParam.current !== chatParam && list.some((c) => c.id === chatParam)) {
+      openedParam.current = chatParam
+      open(chatParam)
+    }
+  })
+
   const scriptMatches = text.startsWith("/") ? scripts.filter((s) => s.shortcut.startsWith(text.split(" ")[0])) : []
   const totalUnread = (list ?? []).reduce((s, c) => s + c.unread, 0)
+  const maxSpend = Math.max(0, ...(list ?? []).map((c) => c.totalSpendCents))
+  // Chips: "subscribers" is filtered here from Fanvue insights. Sorting is done here too.
+  const shown = (list ?? [])
+    .filter((c) => tab !== "subscribers" || c.insights?.status === "subscriber")
+    .filter((c) => (SMART_LISTS.find((l) => l.value === smartList) ?? SMART_LISTS[0]).match(c))
+    .sort((a, b) => sort === "spend" ? b.totalSpendCents - a.totalSpendCents
+      : sort === "unread" ? b.unread - a.unread
+      : new Date(b.lastMessageAt ?? 0).getTime() - new Date(a.lastMessageAt ?? 0).getTime())
+  const subsCount = (list ?? []).filter((c) => c.insights?.status === "subscriber").length
 
   return (
     <div className="flex h-svh min-w-0">
+      <CreatorRail />
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
-        <div className="flex h-14 items-center gap-2 border-b px-3">
-          <SidebarTrigger />
-          <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
-          <span
-            title={streaming ? "Live updates connected" : "Background sync active"}
-            className="ml-auto inline-flex items-center gap-1.5 text-[11px] text-muted-foreground"
-          >
-            <span className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
-            {syncingList ? "Syncing…" : null}
-          </span>
-          <Badge variant="secondary">{totalUnread} unread</Badge>
+        {/* List header (Infloww-style): search · Inbox + sort/refresh · filter chips. Top row lines up with the chat name row. */}
+        <div className="space-y-2.5 px-3 pt-2.5 pb-2">
+          <div className="flex items-center gap-1.5">
+            <SidebarTrigger className="size-9 shrink-0" />
+            <div className="relative min-w-0 flex-1">
+              <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
+              <Input placeholder="Search" className="h-10 rounded-xl border-0 bg-muted pl-9 shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 px-1">
+            <h1 className="font-display text-xl font-bold tracking-tight">Inbox</h1>
+            <span title={streaming ? "Live updates connected" : "Background sync active"}
+              className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+            <Select value={sort} onValueChange={setSort}>
+              <SelectTrigger size="sm" className="ml-auto h-8 gap-1 border-0 bg-muted text-xs shadow-none" aria-label="Sort chats">
+                <ArrowDownUp className="size-3.5" /><SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+            </Select>
+            <Tooltip><TooltipTrigger asChild>
+              <Button variant="secondary" size="icon" className="size-8" aria-label="Refresh chats" onClick={() => void loadList()}>
+                <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
+              </Button>
+            </TooltipTrigger><TooltipContent>Refresh chats</TooltipContent></Tooltip>
+            <SplitInbox base={base} creatorId={creator} onDone={() => void loadList()} />
+            <ShiftNotes base={base} />
+          </div>
+          {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
+          <CreatorRail variant="row" />
+          <Select value={smartList} onValueChange={setSmartList}>
+            <SelectTrigger size="sm" className="h-8 w-full border-0 bg-muted text-xs shadow-none" aria-label="Smart list">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>Smart list · {l.label}{l.value !== "all" ? ` (${(list ?? []).filter(l.match).length})` : ""}</SelectItem>)}</SelectContent>
+          </Select>
+          <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+            {CHIPS.map((v) => {
+              const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
+              return (
+                <button key={v.value} onClick={() => setTab(v.value)}
+                  className={cn("flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[13px] font-medium transition-colors",
+                    tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                  {v.label}
+                  {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
+                </button>
+              )
+            })}
+          </div>
         </div>
         {listError && (
-          <div className="flex items-center gap-2 border-b bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+          <div className="flex items-center gap-2 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
             <AlertTriangle className="size-3 shrink-0" />
             <span className="truncate">{listError}</span>
           </div>
         )}
-        <div className="space-y-2 border-b p-3">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-            <Input placeholder="Search fans or messages" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
-          </div>
-          <Select value={creator} onValueChange={setCreator}>
-            <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All creators</SelectItem>
-              {creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName || c.handle}</SelectItem>)}
-            </SelectContent>
-          </Select>
-          <div className="flex gap-2">
-            <Select value={tab} onValueChange={setTab}>
-              <SelectTrigger className="min-w-0 flex-1" aria-label="Inbox view"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {VIEWS.map((v) => <SelectItem key={v.value} value={v.value}>{v.label}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <ShiftNotes base={base} />
-          </div>
-        </div>
         <ScrollArea className="min-h-0 flex-1">
           {list === null && <Loader2 className="mx-auto my-8 size-5 animate-spin text-muted-foreground" />}
-          {list?.length === 0 && (
+          {list && shown.length === 0 && (
             <div className="space-y-2 p-6 text-center text-sm text-muted-foreground">
-              {tab === "all" && !q && creator === "all" ? (
+              {tab === "all" && smartList === "all" && !q && creator === "all" ? (
                 <>
                   <p>No conversations yet.</p>
                   <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>
@@ -468,30 +617,36 @@ export function LiveInbox() {
               ) : <p>No conversations match.</p>}
             </div>
           )}
-          {list?.map((c) => (
+          {shown.map((c) => (
             <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
               <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
                 onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
-                <Avatar>
-                  {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
-                  <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
-                </Avatar>
-                <span className={cn("rounded-full px-1.5 text-[10px] font-medium leading-4", c.totalSpendCents > 0 ? "bg-money/15 text-money" : "bg-muted text-muted-foreground")}>
-                  {money(c.totalSpendCents)}
-                </span>
+                <SpendRing cents={c.totalSpendCents} maxCents={maxSpend} online={c.online} insights={c.insights} />
               </div>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <SubscribedPill insights={c.insights} />
                   <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
-                  <span className="text-xs text-muted-foreground">{ago(c.lastMessageAt)}</span>
+                  <span className="ml-auto flex shrink-0 items-center gap-1">
+                    <LastSpendPill insights={c.insights} />
+                  </span>
                 </div>
-                <p className="truncate text-xs text-muted-foreground">{c.lastMessage || <span className="italic">No messages yet</span>}</p>
+                <div className="flex items-center gap-1.5">
+                  <p className={cn("flex min-w-0 flex-1 items-center gap-1 truncate text-xs", c.unread > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
+                    {whoReplies(c)
+                      ? <span className="truncate font-medium text-brand">{whoReplies(c)} is replying…</span>
+                      : c.lastMessage === "[media]" ? <><ImageIcon className="size-3.5 shrink-0" />Media</> : c.lastMessage || <span className="italic">No messages yet</span>}
+                  </p>
+                  <span className={cn("shrink-0 text-[11px]", c.unread > 0 ? "text-brand" : "text-muted-foreground")}>{ago(c.lastMessageAt)}</span>
+                  {c.unread > 0
+                    ? <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>
+                    : c.lastSender !== "fan" && c.lastMessage && <CheckCheck className="size-3.5 shrink-0 text-sky-500" aria-label="Sent" />}
+                </div>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
                                     {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
                   {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
-                  {c.unread > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>}
                 </div>
               </div>
             </button>
@@ -505,78 +660,107 @@ export function LiveInbox() {
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Select a conversation</div>
         ) : (
           <>
-            <div className="flex h-14 shrink-0 items-center gap-2.5 border-b px-3 md:gap-3 md:px-4">
-              <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
-              <button type="button" aria-label="Fan profile" className="shrink-0 xl:cursor-default" onClick={openProfile}>
-                <Avatar className="size-8">
-                  {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
-                  <AvatarFallback>{initials(fanLabel(active))}</AvatarFallback>
-                </Avatar>
-              </button>
-              <div className="min-w-0 flex-1 cursor-pointer xl:cursor-default" onClick={openProfile}>
-                <div className="flex items-center gap-1.5 text-sm font-medium">
+            {/* Chat header (Infloww-style): name box + icon actions, then @handle · online · Find */}
+            <div className="shrink-0 border-b px-3 pt-2.5 pb-2 md:px-4">
+              <div className="flex items-center gap-1.5">
+                <Button variant="ghost" size="icon" className="size-9 shrink-0 md:hidden" aria-label="Back" onClick={() => setMobileChat(false)}><X /></Button>
+                <button type="button" onClick={openProfile} title={`Chatting as ${active.creatorName}`}
+                  className="flex h-10 min-w-0 flex-1 items-center rounded-xl bg-muted px-3 text-left text-lg font-semibold xl:cursor-default">
                   <span className="truncate">{fanLabel(active)}</span>
-                  <Badge variant="outline" className="shrink-0 capitalize">{active.platform}</Badge>
-                </div>
-                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="truncate">Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</span>
-                  {syncingMsgs && <span className="shrink-0 text-[11px] opacity-75">· Syncing…</span>}
-                </div>
+                </button>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="relative size-9" aria-label="Bot settings" onClick={() => setBotSheet(true)}>
+                    <Bot className={cn("size-5", active.automationPaused && "text-amber-600 dark:text-amber-300")} />
+                    <span className={cn("absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-background", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
+                  </Button>
+                </TooltipTrigger><TooltipContent>{active.automationPaused ? "Bot paused" : "Bot on"}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-9" aria-label="Favorite"
+                    onClick={() => patch({ tags: active.tags.includes("Favorite") ? active.tags.filter((t) => t !== "Favorite") : [...active.tags, "Favorite"] })}>
+                    <Star className={cn("size-5", active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
+                  </Button>
+                </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-9" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
+                    <RotateCw className={cn("size-5", syncingMsgs && "animate-spin")} />
+                  </Button>
+                </TooltipTrigger><TooltipContent>Refresh chat</TooltipContent></Tooltip>
+                <Button variant="ghost" size="icon" className="size-9 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-5" /></Button>
+                <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-9 xl:inline-flex" aria-label="Toggle fan panel"
+                  onClick={() => setShowFan(!showFan)}><PanelRight className="size-5" /></Button>
               </div>
-              <div className="ml-auto flex shrink-0 items-center gap-2">
-                {active.automationPaused && (
-                  <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">
-                    {active.pausedUntil ? `Bot paused until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Bot paused"}
-                    {active.pauseReason && ` · ${active.pauseReason}`}
-                  </Badge>
-                )}
-                <Button variant="ghost" size="icon" className={cn("relative size-8 md:hidden", active.automationPaused && "text-amber-600 dark:text-amber-300")}
-                  aria-label="Bot settings" onClick={() => setBotSheet(true)}>
-                  <Bot />
-                  <span className={cn("absolute top-1 right-1 size-2 rounded-full", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
-                </Button>
-                <Select value="" onValueChange={(v) => {
-                  const o = PAUSE_OPTIONS.find((x) => x.value === v)
-                  if (v === "resume") patch({ automationPaused: false }, "Bot resumed for this chat")
-                  else if (o) patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
-                }}>
-                  <SelectTrigger size="sm" className="hidden gap-1.5 md:flex" aria-label="Bot control">
-                    <Bot className="size-4" />
-                    <SelectValue placeholder={active.automationPaused ? (active.needsHuman ? "Take over" : "Bot paused") : "Bot on"} />
-                  </SelectTrigger>
-                  <SelectContent align="end">
-                    {PAUSE_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
-                    {active.automationPaused && <SelectItem value="resume">Resume bot</SelectItem>}
-                  </SelectContent>
-                </Select>
-                <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound /></Button>
-                <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
+              <div className="mt-1.5 flex min-w-0 items-center gap-2.5 px-1 text-xs text-muted-foreground md:pl-3">
+                {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
+                {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
+                {active.online ? (
+                  <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
+                ) : active.lastSeenAt ? (
+                  <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
+                ) : null}
+                <button type="button" className={cn("flex shrink-0 items-center gap-1 border-l pl-2.5 hover:text-foreground", find !== null && "text-foreground")}
+                  onClick={() => setFind(find === null ? "" : null)}>
+                  <Search className="size-3" />Find
+                </button>
               </div>
             </div>
 
-            <Sheet open={botSheet} onOpenChange={setBotSheet}>
-              <SheetContent side="bottom" className="rounded-t-2xl pb-6 md:hidden">
-                <SheetHeader>
-                  <SheetTitle>Bot settings</SheetTitle>
-                  <SheetDescription>
-                    {active.automationPaused
-                      ? `Bot paused${active.pausedUntil ? ` until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}${active.pauseReason ? ` · ${active.pauseReason}` : ""}`
-                      : "Bot is replying in this chat."}
-                  </SheetDescription>
-                </SheetHeader>
-                <div className="grid gap-2 px-4">
+            {/* Bot settings: bottom sheet on phones, dialog on bigger screens */}
+            {(() => {
+              const title = <><Bot className="size-5" /> Bot for {fanLabel(active)}</>
+              const desc = active.automationPaused
+                ? `Bot paused${active.pausedUntil ? ` until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}${active.pauseReason ? ` · ${active.pauseReason}` : ""}`
+                : "Bot is replying in this chat."
+              const actions = (
+                <div className="grid gap-2">
+                  {active.automationPaused && (
+                    <Button onClick={() => { patch({ automationPaused: false }, "Bot resumed for this chat"); setBotSheet(false) }}>Resume bot</Button>
+                  )}
                   {PAUSE_OPTIONS.map((o) => (
                     <Button key={o.value} variant="outline" className="justify-start" onClick={() => {
                       patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
                       setBotSheet(false)
                     }}>{o.label}</Button>
                   ))}
-                  {active.automationPaused && (
-                    <Button onClick={() => { patch({ automationPaused: false }, "Bot resumed for this chat"); setBotSheet(false) }}>Resume bot</Button>
-                  )}
                 </div>
-              </SheetContent>
-            </Sheet>
+              )
+              return isPhone ? (
+                <Sheet open={botSheet} onOpenChange={setBotSheet}>
+                  <SheetContent side="bottom" className="rounded-t-2xl pb-6">
+                    <SheetHeader>
+                      <SheetTitle className="flex items-center gap-2">{title}</SheetTitle>
+                      <SheetDescription>{desc}</SheetDescription>
+                    </SheetHeader>
+                    <div className="px-4">{actions}</div>
+                  </SheetContent>
+                </Sheet>
+              ) : (
+                <Dialog open={botSheet} onOpenChange={setBotSheet}>
+                  <DialogContent className="sm:max-w-md">
+                    <DialogTitle className="flex items-center gap-2">{title}</DialogTitle>
+                    <p className="-mt-2 text-sm text-muted-foreground">{desc}</p>
+                    {actions}
+                  </DialogContent>
+                </Dialog>
+              )
+            })()}
+
+            {/* Small screens: fan summary on top of the messages (the side panel is hidden below xl) */}
+            <div className="xl:hidden">
+              <FanSummaryBar name={fanLabel(active)} avatarUrl={active.fanAvatarUrl} insights={active.insights ?? null}
+                totalSpendCents={active.totalSpendCents} tags={active.tags} onOpen={() => setProfileSheet(true)} />
+            </div>
+
+            {find !== null && (
+              <div className="flex items-center gap-2 border-b px-4 py-2">
+                <Search className="size-4 text-muted-foreground" />
+                <Input autoFocus placeholder="Find in this chat…" className="h-8" value={find} onChange={(e) => setFind(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Escape") setFind(null) }} />
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  {find.trim() ? `${msgs.filter((m) => m.text.toLowerCase().includes(find.trim().toLowerCase())).length} found` : ""}
+                </span>
+                <Button variant="ghost" size="icon" className="size-8" aria-label="Close find" onClick={() => setFind(null)}><X /></Button>
+              </div>
+            )}
 
             {warning && (
               <div className="flex items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
@@ -586,12 +770,33 @@ export function LiveInbox() {
 
             <ScrollArea className="min-h-0 flex-1 bg-muted/20">
               <div className="flex flex-col gap-3 p-4">
+                {msgs.length > 0 && !find?.trim() && (
+                  <div ref={topRef} className="flex h-6 items-center justify-center text-xs text-muted-foreground">
+                    {loadingOlder ? <Loader2 className="size-4 animate-spin" /> : hasOlder ? "" : "Start of conversation"}
+                  </div>
+                )}
                 {loadingChat && msgs.length === 0 && <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />}
                 {!loadingChat && msgs.length === 0 && <p className="text-center text-sm text-muted-foreground">No messages yet.</p>}
-                {msgs.map((m) => {
+                {(find?.trim() ? msgs.filter((m) => m.text.toLowerCase().includes(find.trim().toLowerCase())) : msgs).map((m, i, arr) => {
                   const mine = m.sender !== "fan"
+                  // Tips show as a centered line, like Infloww ("$ Fan tipped $5").
+                  const tipLine = m.tipCents > 0 && (
+                    <div className="mx-auto flex items-center gap-1 rounded-full bg-muted px-3 py-1 text-xs text-muted-foreground">
+                      <DollarSign className="size-3" />{mine ? "You" : fanLabel(active)} tipped <span className="font-medium text-money">{money(m.tipCents)}</span> · {clock(m.createdAt)}
+                    </div>
+                  )
+                  if (tipLine && !m.text && !m.mediaCount && !m.gifUrl) return <div key={m.id} className="flex">{tipLine}</div>
+                  // Fan avatar next to the last message of a run from the fan.
+                  const lastOfRun = !mine && (arr[i + 1]?.sender !== "fan")
                   return (
-                    <div key={m.id} className={cn("flex max-w-[75%] flex-col gap-1", mine ? "ml-auto items-end" : "items-start")}>
+                    <div key={m.id} className={cn("flex max-w-[80%] items-end gap-2", mine ? "ml-auto flex-row-reverse" : "")}>
+                    {!mine && (
+                      <Avatar className={cn("size-7 shrink-0", !lastOfRun && "invisible")}>
+                        {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
+                        <AvatarFallback className="text-[10px]">{initials(fanLabel(active))}</AvatarFallback>
+                      </Avatar>
+                    )}
+                    <div className={cn("flex min-w-0 flex-col gap-1", mine ? "items-end" : "items-start")}>
                       {m.mediaCount > 0 && activeId && <MessageMedia path={`${base}/conversations/${activeId}/messages/${m.id}/media`} count={m.mediaCount} onOpenImage={setPreviewUrl} />}
                       {m.gifUrl && (
                         <button type="button" onClick={() => setPreviewUrl(m.gifUrl)} className="cursor-zoom-in text-left">
@@ -616,12 +821,14 @@ export function LiveInbox() {
                           Pay-to-view {money(m.priceCents)} · {m.unlocked ? "Unlocked" : "Not unlocked"}
                         </Badge>
                       )}
-                      {m.tipCents > 0 && <span className="text-xs font-medium text-money">Tipped {money(m.tipCents)}</span>}
+                      {tipLine}
                       <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                         {m.sender === "bot" && <><Bot className="size-3" /> Bot ·</>}
                         {m.sender === "chatter" && m.sentByName && <>{m.sentByName} ·</>}
                         {clock(m.createdAt)}
+                        {mine && <CheckCheck className="size-3.5 text-sky-500" aria-label="Sent" />}
                       </span>
+                    </div>
                     </div>
                   )
                 })}
@@ -648,12 +855,43 @@ export function LiveInbox() {
                   <button type="button" aria-label="Cancel reply" onClick={() => setQuote("")}><X className="size-3.5" /></button>
                 </div>
               )}
+              {/* Quick emoji row + Scripts (Infloww-style) */}
+              <div className="mb-2 flex items-center gap-0.5">
+                {EMOJI.slice(0, 7).map((em) => (
+                  <button key={em} type="button" className="rounded-md p-1 text-base hover:bg-muted" onClick={() => setText((t) => t + em)}>{em}</button>
+                ))}
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="secondary" size="sm" className="ml-auto h-7 gap-1.5 text-xs"><FileText className="size-3.5" />Scripts</Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="end" className="w-80 p-1">
+                    {scripts.length === 0 && <p className="p-3 text-center text-xs text-muted-foreground">No scripts yet. Add them in Settings.</p>}
+                    <div className="max-h-72 overflow-y-auto">
+                      {scripts.map((sc) => (
+                        <button key={sc.id} type="button" className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted" onClick={() => setText(sc.body)}>
+                          <span className="flex w-full items-center gap-2 text-xs"><code className="font-semibold">{sc.shortcut}</code>
+                            {sc.category && <Badge variant="outline" className="h-4 px-1 text-[10px]">{sc.category}</Badge>}
+                            {sc.priceCents > 0 && <span className="ml-auto font-data text-money">{money(sc.priceCents)}</span>}</span>
+                          <span className="line-clamp-2 text-xs text-muted-foreground">{sc.body}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
+              </div>
               <Textarea
                 placeholder="Type a message… use / for scripts"
                 className="min-h-16 resize-none"
                 maxLength={4000}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value)
+                  // Tell teammates I am replying (every ~4s while typing).
+                  if (e.target.value && active && Date.now() - typedAtRef.current > 4000) {
+                    typedAtRef.current = Date.now()
+                    void api(`${base}/conversations/${active.id}/typing`, { method: "POST" }).catch(() => {})
+                  }
+                }}
                 onKeyDown={(e) => {
                   // "/" shortcut open: Enter or Tab drops in the first matching script instead of sending.
                   if (scriptMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) { e.preventDefault(); setText(scriptMatches[0].body); return }
@@ -684,11 +922,11 @@ export function LiveInbox() {
       </div>
 
       {active && vaultOpen && (
-        <VaultSendDialog base={base} conv={active} ladder={ladder} caption={text} onClose={() => setVaultOpen(false)}
+        <VaultSendDialog base={base} conv={active} ladder={ladder} prior={prior} caption={text} onClose={() => setVaultOpen(false)}
           onSent={() => { setVaultOpen(false); setText(""); void loadChat(active.id, true); void loadList() }} />
       )}
-      {showFan && active && <FanPanel key={active.id} conv={active} onPatch={patch} />}
-      {active && <FanPanel key={`sheet-${active.id}`} conv={active} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
+      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} />}
+      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
 
       <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
         <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
@@ -703,10 +941,13 @@ export function LiveInbox() {
   )
 }
 
-function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
-  conv: Conv; onPatch: (body: Record<string, unknown>, ok?: string) => void
+function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
+  conv: Conv; msgs: Msg[]; onPatch: (body: Record<string, unknown>, ok?: string) => void
   sheet?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void
 }) {
+  const [panelTab, setPanelTab] = useState<"insights" | "sales" | "notes">("insights")
+  // Sales tab: PPV and tips found in this chat's history, newest first.
+  const sales = msgs.filter((m) => m.priceCents > 0 || m.tipCents > 0).slice().reverse()
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState("")
   const [notes, setNotes] = useState(conv.notes)
@@ -746,19 +987,42 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
               )}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-lg border p-3">
-              <div className="text-xs text-muted-foreground">Lifetime spend</div>
-              <div className="font-data font-medium">{money(conv.totalSpendCents)}</div>
-            </div>
-            <div className="rounded-lg border p-3">
-              <div className="text-xs text-muted-foreground">Bot</div>
-              <div className="text-sm font-medium">{conv.automationPaused ? "Paused" : "Active"}</div>
-            </div>
+          {panelTab === "insights" && <>
+          <SpenderInsights key={conv.id} convId={conv.id} insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
+          <div className="flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm">
+            <span className="text-muted-foreground">Bot</span>
+            <span className="font-medium">{conv.automationPaused ? "Paused" : "Active"}</span>
           </div>
           {conv.automationPaused && conv.pauseReason && (
             <p className="text-xs text-muted-foreground">Paused because: {conv.pauseReason}</p>
           )}
+          </>}
+          {panelTab === "sales" && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="rounded-xl border p-3"><div className="text-xs text-muted-foreground">PPV unlocked</div>
+                  <div className="font-data font-semibold">{money(sales.filter((m) => m.priceCents > 0 && m.unlocked).reduce((t, m) => t + m.priceCents, 0))}</div></div>
+                <div className="rounded-xl border p-3"><div className="text-xs text-muted-foreground">Tips</div>
+                  <div className="font-data font-semibold">{money(sales.reduce((t, m) => t + m.tipCents, 0))}</div></div>
+              </div>
+              {sales.length === 0 && <p className="py-6 text-center text-xs text-muted-foreground">No PPV or tips in this chat yet.</p>}
+              {sales.map((m) => (
+                <div key={m.id} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-sm">
+                  {m.tipCents > 0 ? <DollarSign className="size-4 text-money" /> : <ImageIcon className="size-4 text-muted-foreground" />}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate">{m.tipCents > 0 ? "Tip" : m.vaultTitle || "PPV"}</div>
+                    <div className="text-xs text-muted-foreground">{new Date(m.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-data font-medium">{money(m.tipCents || m.priceCents)}</div>
+                    {m.priceCents > 0 && !m.tipCents && <div className={cn("text-[11px]", m.unlocked ? "text-emerald-600" : "text-muted-foreground")}>{m.unlocked ? "Unlocked" : "Not bought"}</div>}
+                  </div>
+                </div>
+              ))}
+              <p className="text-[11px] text-muted-foreground">From this chat&apos;s history. Total spend above includes all Fanvue purchases.</p>
+            </div>
+          )}
+          {panelTab === "notes" && <>
           <div>
             <div className="mb-1.5 text-xs text-muted-foreground">Quick tags</div>
             <div className="flex flex-wrap gap-1">
@@ -789,8 +1053,19 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
               <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={() => onPatch({ notes }, "Notes saved")}>Save notes</Button>
             )}
           </div>
+          </>}
         </div>
       </ScrollArea>
+      {/* Infloww-style bottom tabs */}
+      <div className="grid shrink-0 grid-cols-3 gap-1 border-t p-1.5">
+        {([["insights", "Insights", ScanEye], ["sales", "Sales", Tag], ["notes", "Notes", StickyNote]] as const).map(([v, label, Icon]) => (
+          <button key={v} type="button" onClick={() => setPanelTab(v)}
+            className={cn("flex flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] font-medium transition-colors",
+              panelTab === v ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <Icon className="size-4" />{label}
+          </button>
+        ))}
+      </div>
     </>
   )
 
@@ -806,7 +1081,7 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
   }
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
-      <div className="flex h-14 items-center border-b px-4 font-semibold">Fan profile</div>
+      <div className="mt-2.5 flex h-10 shrink-0 items-center px-4 text-base font-semibold">Spender insights</div>
       {Body}
     </aside>
   )
@@ -843,7 +1118,7 @@ function ShiftNotes({ base }: { base: string }) {
     <>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline" size="icon" className="relative shrink-0" aria-label="Shift notes" onClick={() => setOpenDlg(true)}>
+          <Button variant="secondary" size="icon" className="relative size-8 shrink-0" aria-label="Shift notes" onClick={() => setOpenDlg(true)}>
             <StickyNote />
             {latest && Date.now() - new Date(latest.at).getTime() < 12 * 3600_000 && <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-brand" />}
           </Button>
@@ -875,16 +1150,15 @@ function ShiftNotes({ base }: { base: string }) {
   )
 }
 
-// Send vault media / PPV (Ryan: price ladder, and always check purchase history before sending).
-function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
-  base: string; conv: Conv; ladder: Ladder | null; caption: string; onClose: () => void; onSent: () => void
+// Send vault media / PPV (Ryan: price ladder; show what was already sent or bought, never block).
+function VaultSendDialog({ base, conv, ladder, prior, caption, onClose, onSent }: {
+  base: string; conv: Conv; ladder: Ladder | null; prior: Record<string, string>; caption: string; onClose: () => void; onSent: () => void
 }) {
   const [assets, setAssets] = useState<VaultAsset[] | null>(null)
   const [picks, setPicks] = useState<VaultAsset[]>([]) // 2+ items = a bundle in one PPV
   const [price, setPrice] = useState("")
   const [text, setText] = useState(caption)
   const [sending, setSending] = useState(false)
-  const [warnOwned, setWarnOwned] = useState("")
   useEffect(() => {
     api<{ assets: VaultAsset[] }>(`${base}/vault`)
       .then((d) => setAssets(d.assets.filter((a) => !a.creatorId || a.creatorId === conv.creatorId).sort((a, b) => a.priceCents - b.priceCents)))
@@ -893,22 +1167,24 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
   function choose(a: VaultAsset) {
     const next = picks.some((p) => p.id === a.id) ? picks.filter((p) => p.id !== a.id) : picks.length < 10 ? [...picks, a] : picks
     setPicks(next)
-    setWarnOwned("")
     const sum = next.reduce((t, p) => t + p.priceCents, 0)
     setPrice(sum ? String(sum / 100) : "")
   }
   const cents = price.trim() ? Math.round(Number(price) * 100) : 0
   const priceError = price.trim() && (!Number.isFinite(cents) || cents < 300 || cents > 50000) ? "Price must be $3 to $500" : ""
-  async function sendIt(force = false) {
+  // Ryan (pilot): show what was already sent or bought, but never block sending.
+  const priorNote = picks.some((p) => prior[p.id] === "bought")
+    ? "This fan already bought this. Resending it can cause a refund."
+    : picks.some((p) => prior[p.id]) ? "You already sent this to this fan." : ""
+  async function sendIt() {
     if (!picks.length || priceError || sending) return
     setSending(true)
     try {
-      await api(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetIds: picks.map((p) => p.id), priceCents: cents, force } })
-      toast(cents ? `PPV sent for ${money(cents)}` : "Media sent")
+      const r = await api<{ warning?: string }>(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetIds: picks.map((p) => p.id), priceCents: cents } })
+      toast(cents ? `PPV sent for ${money(cents)}` : "Media sent", r.warning ? { description: r.warning } : undefined)
       onSent()
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setWarnOwned(e.message)
-      else toast.error(e instanceof Error ? e.message : "Not sent")
+      toast.error(e instanceof Error ? e.message : "Not sent")
     } finally {
       setSending(false)
     }
@@ -939,6 +1215,11 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
                   : /* eslint-disable-next-line @next/next/no-img-element */ <img src={a.url} alt="" className="aspect-square w-full object-cover" />}
                 <div className="truncate px-1.5 py-1 text-[11px]">{a.title}</div>
                 {a.priceCents > 0 && <Badge className="absolute right-1 top-1 h-4 px-1 text-[10px]">{money(a.priceCents)}</Badge>}
+                {prior[a.id] && (
+                  <Badge className={cn("absolute bottom-6 left-1 h-4 px-1 text-[10px]", prior[a.id] === "bought" ? "bg-emerald-600 text-white" : "bg-amber-500 text-white")}>
+                    {prior[a.id] === "bought" ? "Bought" : "Sent"}
+                  </Badge>
+                )}
               </button>
             ))}
           </div>
@@ -949,13 +1230,12 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
             <Input placeholder="Caption (optional): a short tease works best" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">PPV price $</span>
-              <Input className="w-24" inputMode="decimal" placeholder="free" value={price} onChange={(e) => { setPrice(e.target.value); setWarnOwned("") }} />
+              <Input className="w-24" inputMode="decimal" placeholder="free" value={price} onChange={(e) => setPrice(e.target.value)} />
               {priceError && <span className="text-xs text-destructive">{priceError}</span>}
             </div>
-            {warnOwned && (
+            {priorNote && (
               <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="size-4 shrink-0" /> <span className="flex-1">{warnOwned}</span>
-                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => sendIt(true)} disabled={sending}>Send anyway</Button>
+                <AlertTriangle className="size-4 shrink-0" /> <span className="flex-1">{priorNote} You can still send it.</span>
               </div>
             )}
             <Button className="w-full bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => sendIt()} disabled={sending || !!priceError}>

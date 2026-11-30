@@ -27,6 +27,8 @@ type Config struct {
 	FirebaseEmail string
 	FirebaseKey   string
 
+	SMTPHost, SMTPPort, SMTPUser, SMTPPass, SMTPFrom string
+
 	FanvueClientID      string
 	FanvueSecret        string
 	FanvueRedirect      string
@@ -55,6 +57,11 @@ func loadConfig() Config {
 		FirebaseProj:        os.Getenv("FIREBASE_PROJECT_ID"),
 		FirebaseEmail:       os.Getenv("FIREBASE_CLIENT_EMAIL"),
 		FirebaseKey:         strings.ReplaceAll(os.Getenv("FIREBASE_PRIVATE_KEY"), `\n`, "\n"),
+		SMTPHost:            os.Getenv("SMTP_HOST"),
+		SMTPPort:            env("SMTP_PORT", "587"),
+		SMTPUser:            os.Getenv("SMTP_USER"),
+		SMTPPass:            strings.ReplaceAll(os.Getenv("SMTP_PASS"), " ", ""),
+		SMTPFrom:            os.Getenv("SMTP_FROM"),
 		FanvueClientID:      os.Getenv("FANVUE_CLIENT_ID"),
 		FanvueSecret:        os.Getenv("FANVUE_CLIENT_SECRET"),
 		FanvueRedirect:      os.Getenv("FANVUE_REDIRECT_URI"),
@@ -112,7 +119,8 @@ func main() {
 	}
 	fb, err := newFirebaseVerifier(ctx, cfg)
 	if err != nil {
-		log.Fatalf("firebase: %v", err)
+		log.Printf("firebase disabled (Google sign-in unavailable): %v", err)
+		fb = nil
 	}
 	seal, err := newSealer(cfg.EncryptionKey)
 	if err != nil {
@@ -168,6 +176,10 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(limitBody(1<<20), rateLimit(10, 20))
 			r.Post("/auth/session", s.createSession)
+			r.Post("/auth/register", s.register)
+			r.Post("/auth/login", s.login)
+			r.Post("/auth/forgot", s.forgotPassword)
+			r.Post("/auth/reset", s.resetPassword)
 			r.Post("/auth/logout", s.logout)
 			r.Get("/invites/{token}", s.getInvite)
 			r.Post("/invites/{token}/decline", s.declineInvite)
@@ -199,8 +211,11 @@ func (s *Server) routes() http.Handler {
 					r.Get("/creators", s.listCreators)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
+					r.Get("/conversations/{id}/extras", s.fanExtras)
+					r.Get("/conversations/{id}/messages", s.olderMessages)
 					r.Get("/conversations/{id}/messages/{mid}/media", s.messageMedia)
 					r.Post("/conversations/{id}/messages", s.sendMessage)
+					r.Post("/conversations/{id}/typing", s.typing)
 					r.Patch("/conversations/{id}", s.updateConversation)
 					r.Get("/vault", s.listVault)
 					r.Get("/scripts", s.listScripts)
@@ -221,15 +236,22 @@ func (s *Server) routes() http.Handler {
 						r.Post("/scripts", s.createScript)
 						r.Delete("/scripts/{id}", s.deleteScript)
 						r.Get("/campaigns", s.listCampaigns)
-						r.Post("/campaigns", s.createCampaign)
-						r.Post("/campaigns/{id}/send", s.sendCampaign)
-						r.Delete("/campaigns/{id}", s.deleteCampaign)
 						r.Get("/analytics", s.analytics)
+						r.Get("/messages-dashboard", s.messagesDashboard)
+						r.Get("/spender-report", s.spenderReport)
+						r.Get("/earnings-summary", s.earningsSummary)
+						r.Get("/tracking-links", s.trackingLinks)
+						r.Post("/creators/{id}/split", s.splitInbox)
 					})
 
 					// Admin+.
 					r.Group(func(r chi.Router) {
 						r.Use(requireRole("admin"))
+						// Mass messages (Ryan, pilot): only QC schedules, sends and unsends. Later, selected chatters may get this too.
+						r.Post("/campaigns", s.createCampaign)
+						r.Post("/campaigns/{id}/send", s.sendCampaign)
+						r.Post("/campaigns/{id}/unsend", s.unsendCampaign)
+						r.Delete("/campaigns/{id}", s.deleteCampaign)
 						r.Patch("/", s.updateWorkspace)
 						r.Put("/settings", s.putSettings)
 						r.Patch("/members/{userId}", s.updateMember)
@@ -244,6 +266,10 @@ func (s *Server) routes() http.Handler {
 						r.Post("/connections/{id}/sync", s.syncNow)
 						r.Delete("/connections/{id}", s.deleteConnection)
 						r.Get("/billing", s.billing)
+						r.Get("/tip-overrides", s.listTipOverrides)
+						r.Get("/tip-overrides/tip/{invoiceId}", s.tipOverrideDetails)
+						r.Post("/tip-overrides", s.createTipOverride)
+						r.Post("/tip-overrides/{id}/void", s.voidTipOverride)
 						r.Get("/billing/packs", s.billingPacks)
 						r.Post("/billing/checkout", s.billingCheckout)
 					})

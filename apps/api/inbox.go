@@ -18,6 +18,8 @@ import (
 type event struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+	By   string `json:"by,omitempty"`   // presence: who is replying (user id)
+	Data string `json:"data,omitempty"` // presence: their name; empty = stopped
 }
 
 type Hub struct {
@@ -90,25 +92,31 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 // ---- Conversations ----
 
 type Conversation struct {
-	ID               string     `json:"id"`
-	CreatorID        string     `json:"creatorId"`
-	CreatorName      string     `json:"creatorName"`
-	Platform         string     `json:"platform"`
-	FanHandle        string     `json:"fanHandle"`
-	FanName          string     `json:"fanName"`
-	FanAvatarURL     string     `json:"fanAvatarUrl"`
-	LastMessage      string     `json:"lastMessage"`
-	LastMessageAt    *time.Time `json:"lastMessageAt"`
-	LastSender       string     `json:"lastSender"`
-	Unread           int        `json:"unread"`
-	NeedsHuman       bool       `json:"needsHuman"`
-	AutomationPaused bool       `json:"automationPaused"`
-	PauseReason      string     `json:"pauseReason"`
-	PausedUntil      *time.Time `json:"pausedUntil"`
-	TotalSpendCents  int64      `json:"totalSpendCents"`
-	Tags             []string   `json:"tags"`
-	Notes            string     `json:"notes"`
-	Lawn             Lawn       `json:"lawn"`
+	ReplyingBy       string          `json:"replyingBy"` // name of a teammate typing a reply right now
+	AssignedTo       *string         `json:"assignedTo"` // split inbox: the chatter this fan belongs to
+	ID               string          `json:"id"`
+	CreatorID        string          `json:"creatorId"`
+	CreatorName      string          `json:"creatorName"`
+	Platform         string          `json:"platform"`
+	FanHandle        string          `json:"fanHandle"`
+	FanName          string          `json:"fanName"`
+	FanAvatarURL     string          `json:"fanAvatarUrl"`
+	LastMessage      string          `json:"lastMessage"`
+	LastMessageAt    *time.Time      `json:"lastMessageAt"`
+	LastSender       string          `json:"lastSender"`
+	Unread           int             `json:"unread"`
+	NeedsHuman       bool            `json:"needsHuman"`
+	AutomationPaused bool            `json:"automationPaused"`
+	PauseReason      string          `json:"pauseReason"`
+	PausedUntil      *time.Time      `json:"pausedUntil"`
+	TotalSpendCents  int64           `json:"totalSpendCents"`
+	Tags             []string        `json:"tags"`
+	Notes            string          `json:"notes"`
+	Lawn             Lawn            `json:"lawn"`
+	Insights         json.RawMessage `json:"insights"` // raw Fanvue fan insights (spending, subscription)
+	Online           bool            `json:"online"`
+	LastSeenAt       *time.Time      `json:"lastSeenAt"`
+	TopSpender       bool            `json:"topSpender"`
 }
 
 // scopeSQL limits chatters to assigned creators. $2 = see-all flag, $3 = user id.
@@ -117,12 +125,14 @@ const scopeSQL = `($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.
 func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["management"] }
 
 const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
-	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn`
+	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn,
+	v.fan_insights,v.fan_online,v.fan_last_seen_at,v.fan_top_spender,v.assigned_to`
 
 func scanConv(row pgx.CollectableRow) (Conversation, error) {
 	var x Conversation
 	return x, row.Scan(&x.ID, &x.CreatorID, &x.CreatorName, &x.Platform, &x.FanHandle, &x.FanName, &x.FanAvatarURL, &x.LastMessage,
-		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes, &x.Lawn)
+		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes, &x.Lawn,
+		&x.Insights, &x.Online, &x.LastSeenAt, &x.TopSpender, &x.AssignedTo)
 }
 
 // GET /w/{ws}/conversations?filter=all|shift|unread|human|whales|followup&q=&creator=
@@ -137,6 +147,8 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("filter") {
 	case "unread":
 		where = append(where, "v.unread > 0")
+	case "mine":
+		where = append(where, "v.assigned_to=$3")
 	case "human":
 		where = append(where, "(v.needs_human OR v.automation_paused)")
 	case "whales":
@@ -165,6 +177,9 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		serverError(w, r, err)
 		return
+	}
+	for i := range list {
+		list[i].ReplyingBy = replyingBy(list[i].ID, u.ID)
 	}
 	writeJSON(w, 200, map[string]any{"conversations": list})
 }
@@ -210,21 +225,10 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 	}
 	cancel()
 	s.db.Exec(r.Context(), `UPDATE crm_conversations SET unread=0 WHERE id=$1`, c.ID)
-	rows, _ := s.db.Query(r.Context(), `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),
-		  cardinality(m.media_uuids),m.media_type,m.gif_url,m.unlocked,m.created_at
-		FROM crm_messages m LEFT JOIN crm_users u ON u.id=m.sent_by LEFT JOIN crm_vault_assets a ON a.id=m.vault_asset_id
-		WHERE m.conversation_id=$1 ORDER BY m.created_at DESC LIMIT 200`, c.ID)
-	msgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
-		var x Message
-		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle,
-			&x.MediaCount, &x.MediaType, &x.GifURL, &x.Unlocked, &x.CreatedAt)
-	})
+	msgs, err := s.queryMessages(r.Context(), c.ID, nil, 200)
 	if err != nil {
 		serverError(w, r, err)
 		return
-	}
-	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
-		msgs[i], msgs[j] = msgs[j], msgs[i]
 	}
 	c.Unread = 0
 	if len(msgs) > 0 {
@@ -240,7 +244,8 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 			c.LastSender = last.Sender
 		}
 	}
-	out := map[string]any{"conversation": c, "messages": msgs, "ladder": s.ladder(r.Context(), currentMember(r).WorkspaceID, c.ID)}
+	c.ReplyingBy = replyingBy(c.ID, currentUser(r).ID)
+	out := map[string]any{"conversation": c, "messages": msgs, "ladder": s.ladder(r.Context(), currentMember(r).WorkspaceID, c.ID), "priorAssets": s.priorAssets(r.Context(), c.ID)}
 	if syncErr != nil {
 		out["syncWarning"] = "Could not refresh from Fanvue; showing saved messages."
 	}
@@ -260,7 +265,6 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		VaultAssetID  string   `json:"vaultAssetId"`
 		VaultAssetIDs []string `json:"vaultAssetIds"` // bundle: several items in one PPV
 		PriceCents    int64    `json:"priceCents"`    // PPV price; 0 = the vault price (sum for a bundle)
-		Force         bool     `json:"force"`         // send even if the fan already has this media
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
@@ -275,7 +279,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "message must be 1-4000 characters and at most 10 items")
 		return
 	}
-	var mediaType string
+	var mediaType, warning string
 	if len(ids) > 0 {
 		var vaultPrice, n int64
 		if err := s.db.QueryRow(r.Context(), `SELECT coalesce(sum(a.price_cents),0), count(*), coalesce(min(a.media_type),'') FROM crm_vault_assets a JOIN crm_conversations v ON v.id=$3
@@ -291,15 +295,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "price must be $3 to $500")
 			return
 		}
-		// Ryan: always check purchase history; resending what a fan owns causes refunds.
+		// Ryan (pilot): show clearly whether this was already sent or bought, but never block the send.
 		for _, id := range ids {
-			if sent, bought := s.priorSend(r.Context(), c.ID, id); sent && !in.Force {
-				msg := "You already sent this to this fan."
+			if sent, bought := s.priorSend(r.Context(), c.ID, id); sent {
+				warning = "You already sent this to this fan."
 				if bought {
-					msg = "This fan already bought this. Resending it can cause a refund."
+					warning = "This fan already bought this. Resending it can cause a refund."
 				}
-				writeJSON(w, 409, map[string]any{"error": msg, "code": "already_sent", "bought": bought})
-				return
 			}
 		}
 	} else {
@@ -344,7 +346,8 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		automation_paused = automation_paused OR $3, pause_reason = CASE WHEN $3 AND NOT automation_paused THEN 'Human replied' ELSE pause_reason END
 		WHERE id=$1`, c.ID, truncate(firstNonEmpty(in.Text, "Sent media"), 500), st.KillOnHumanReply)
 	s.hub.publish(m.WorkspaceID, event{Type: "message", ID: c.ID})
-	writeJSON(w, 201, map[string]any{"ok": true, "message": msg})
+	s.clearReplying(m.WorkspaceID, c.ID)
+	writeJSON(w, 201, map[string]any{"ok": true, "message": msg, "warning": warning})
 }
 
 // PATCH /w/{ws}/conversations/{id} {tags?, notes?, automationPaused?, pauseMinutes?}
@@ -437,4 +440,68 @@ func (s *Server) resumeLoop(ctx context.Context) {
 				AND NOT (last_sender='chatter' AND last_message_at > now() - interval '10 minutes')`)
 		}
 	}
+}
+
+// queryMessages returns up to limit stored messages (oldest first), optionally only those before a time.
+func (s *Server) queryMessages(ctx context.Context, convID string, before *time.Time, limit int) ([]Message, error) {
+	rows, _ := s.db.Query(ctx, `SELECT m.id,m.sender,coalesce(nullif(u.name,''),u.email,''),m.text,m.tip_cents,m.price_cents,coalesce(a.title,''),
+		  cardinality(m.media_uuids),m.media_type,m.gif_url,m.unlocked,m.created_at
+		FROM crm_messages m LEFT JOIN crm_users u ON u.id=m.sent_by LEFT JOIN crm_vault_assets a ON a.id=m.vault_asset_id
+		WHERE m.conversation_id=$1 AND ($2::timestamptz IS NULL OR m.created_at < $2) ORDER BY m.created_at DESC LIMIT $3`, convID, before, limit)
+	msgs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
+		var x Message
+		return x, row.Scan(&x.ID, &x.Sender, &x.SentByName, &x.Text, &x.TipCents, &x.PriceCents, &x.VaultTitle,
+			&x.MediaCount, &x.MediaType, &x.GifURL, &x.Unlocked, &x.CreatedAt)
+	})
+	for i, j := 0, len(msgs)-1; i < j; i, j = i+1, j-1 {
+		msgs[i], msgs[j] = msgs[j], msgs[i]
+	}
+	return msgs, err
+}
+
+// GET /w/{ws}/conversations/{id}/messages?before=<RFC3339> — 50 older messages for scroll-up.
+// Uses saved messages first; when they run out, pulls older Fanvue pages (50 each) and saves them.
+func (s *Server) olderMessages(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	before, err := time.Parse(time.RFC3339Nano, r.URL.Query().Get("before"))
+	if err != nil {
+		fail(w, 400, "before must be a time")
+		return
+	}
+	const want = 50
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	msgs, err := s.queryMessages(ctx, c.ID, &before, want)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	more := len(msgs) == want
+	if !more {
+		// Fanvue pages are newest first, 50 per page: start just past what we already have (overlap is harmless).
+		var stored int
+		s.db.QueryRow(ctx, `SELECT count(*) FROM crm_messages WHERE conversation_id=$1`, c.ID).Scan(&stored)
+		page := stored/50 + 1
+		for tries := 0; tries < 3 && len(msgs) < want; tries++ {
+			fvMore, err := s.fetchMessagesPage(ctx, c.ID, page)
+			if err != nil {
+				log.Printf("older messages %s page %d: %v", c.ID, page, err)
+				break
+			}
+			if msgs, err = s.queryMessages(ctx, c.ID, &before, want); err != nil {
+				serverError(w, r, err)
+				return
+			}
+			more = fvMore || len(msgs) == want
+			if !fvMore {
+				break
+			}
+			page++
+		}
+	}
+	writeJSON(w, 200, map[string]any{"messages": msgs, "hasMore": more})
 }

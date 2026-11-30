@@ -8,7 +8,8 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/crm-api .
 
-FROM gcr.io/distroless/static-debian12:nonroot
+FROM alpine:3.20
+RUN apk add --no-cache ffmpeg ca-certificates && adduser -D -u 65532 nonroot
 WORKDIR /app
 COPY --from=build /out/crm-api /app/crm-api
 ENV PORT=4001
