@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	firebase "firebase.google.com/go/v4"
@@ -267,6 +268,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	email := strings.ToLower(strings.TrimSpace(in.Email))
+	if !loginAllowed(email) {
+		fail(w, 429, "Too many attempts. Try again in 15 minutes.")
+		return
+	}
 	var userID string
 	var hash *string
 	err := s.db.QueryRow(r.Context(), `SELECT id,password_hash FROM crm_users WHERE lower(email)=$1 ORDER BY (password_hash IS NULL) LIMIT 1`, email).Scan(&userID, &hash)
@@ -281,9 +286,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ok := bcrypt.CompareHashAndPassword([]byte(h), []byte(in.Password)) == nil && hash != nil
 	if !ok {
+		loginFailed(email)
 		fail(w, 401, "Wrong email or password.")
 		return
 	}
+	loginReset(email)
 	s.db.Exec(r.Context(), `UPDATE crm_users SET last_seen_at=now() WHERE id=$1`, userID)
 	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": "password"})
 	s.issueSession(w, r, userID)
@@ -293,3 +300,54 @@ var dummyHash = func() string {
 	b, _ := bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
 	return string(b)
 }()
+
+// Per-email brute-force guard: 5 failed logins lock the email for 15 minutes (per instance).
+const (
+	maxLoginFails = 5
+	loginLockFor  = 15 * time.Minute
+)
+
+type loginState struct {
+	fails int
+	until time.Time
+	last  time.Time
+}
+
+var (
+	loginMu     sync.Mutex
+	loginStates = map[string]*loginState{}
+)
+
+func loginAllowed(email string) bool {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	for k, v := range loginStates { // opportunistic cleanup keeps the map small
+		if time.Since(v.last) > loginLockFor {
+			delete(loginStates, k)
+		}
+	}
+	st := loginStates[email]
+	return st == nil || time.Now().After(st.until)
+}
+
+func loginFailed(email string) {
+	loginMu.Lock()
+	defer loginMu.Unlock()
+	st := loginStates[email]
+	if st == nil || time.Since(st.last) > loginLockFor {
+		st = &loginState{}
+		loginStates[email] = st
+	}
+	st.fails++
+	st.last = time.Now()
+	if st.fails >= maxLoginFails {
+		st.until = time.Now().Add(loginLockFor)
+		st.fails = 0
+	}
+}
+
+func loginReset(email string) {
+	loginMu.Lock()
+	delete(loginStates, email)
+	loginMu.Unlock()
+}
