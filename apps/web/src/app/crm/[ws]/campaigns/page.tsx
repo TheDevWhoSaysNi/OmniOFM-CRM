@@ -27,7 +27,11 @@ type Script = { id: string; shortcut: string; category: string; body: string; pr
 type Creator = { id: string; displayName: string }
 
 // Whales and the "No mass" list are always left out (Ryan: whales get personal messages only).
-const segments: Record<string, string> = { all: "All fans", spenders: "Spent anything", no_spend: "Never spent", ghosts: "Ghosts (silent fans)" }
+const segments: Record<string, string> = {
+  all: "All fans", spenders: "Spent anything", no_spend: "Never spent", ghosts: "Ghosts (silent fans)",
+  spend100: "Smart list · Spent $100+", spend500: "Smart list · Spent $500+", sub3m: "Smart list · Subscribed 3+ months",
+  renewing: "Smart list · Renews in 7 days", expired: "Smart list · Expired subscribers",
+}
 const statusVariant: Record<string, "default" | "secondary" | "outline" | "destructive"> = { sent: "default", sending: "secondary", draft: "outline", scheduled: "secondary", failed: "destructive" }
 
 const demoCampaigns: Campaign[] = mockCampaigns.map((c) => ({

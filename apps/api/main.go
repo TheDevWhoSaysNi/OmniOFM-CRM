@@ -229,6 +229,9 @@ func (s *Server) routes() http.Handler {
 						r.Get("/analytics", s.analytics)
 						r.Get("/messages-dashboard", s.messagesDashboard)
 						r.Get("/spender-report", s.spenderReport)
+						r.Get("/earnings-summary", s.earningsSummary)
+						r.Get("/tracking-links", s.trackingLinks)
+						r.Post("/creators/{id}/split", s.splitInbox)
 					})
 
 					// Admin+.

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, MessagesSquare, UserSearch, Plug, Settings, Split, Users,
+  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, UserSearch, Plug, Settings, Split, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -56,6 +56,7 @@ export function AppSidebar({ ws }: { ws: string }) {
       ...(roleRank[workspace.role] >= roleRank.management ? [
         { title: "Message dashboard", url: `${base}/messages-dashboard`, icon: MessagesSquare },
         { title: "Spender report", url: `${base}/spenders`, icon: UserSearch },
+        { title: "Tracking links", url: `${base}/links`, icon: Link2 },
       ] : []),
     ]},
     { label: "Manage", items: [

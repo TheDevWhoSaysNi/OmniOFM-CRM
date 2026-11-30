@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -175,6 +176,11 @@ func (s *Server) fanvueStart(w http.ResponseWriter, r *http.Request) {
 	scopes := scopesCreator
 	if kind == "agency" {
 		scopes = scopesAgency
+	}
+	// The Tracking links page needs this extra permission. It is opt-in because the Fanvue app must allow it first,
+	// otherwise Fanvue refuses the whole connect request.
+	if os.Getenv("FANVUE_TRACKING_LINKS") == "1" {
+		scopes += " read:tracking_links"
 	}
 	q := url.Values{"client_id": {s.cfg.FanvueClientID}, "redirect_uri": {s.cfg.FanvueRedirect}, "response_type": {"code"},
 		"scope": {scopes}, "state": {state}, "code_challenge": {b64url(challenge[:])}, "code_challenge_method": {"S256"}, "prompt": {"login"}}

@@ -63,6 +63,11 @@ type Asset struct {
 	CreatedAt   time.Time `json:"createdAt"`
 	OnFanvue    bool      `json:"onFanvue"`
 	FanvueIDs   []string  `json:"fanvueIds"`
+	// Stats from chat messages: sends (single or bundle), unlocks, and revenue from single-item PPV.
+	Sends          int   `json:"sends"`
+	Unlocks        int   `json:"unlocks"`
+	RevenueCents   int64 `json:"revenueCents"`
+	SuggestedCents int64 `json:"suggestedCents"` // 0 = no suggestion yet
 }
 
 // GET /w/{ws}/vault — chatters only see assets of assigned creators (or unassigned workspace-wide assets).
@@ -70,14 +75,19 @@ func (s *Server) listVault(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	rows, _ := s.db.Query(r.Context(), `
 		SELECT a.id,a.creator_id,coalesce(c.display_name,''),a.title,a.media_type,a.size_bytes,a.price_cents,a.tags,a.r2_key,a.created_at,
-			coalesce((SELECT array_agg(f.media_uuid) FROM crm_vault_fanvue f WHERE f.asset_id=a.id), '{}')
+			coalesce((SELECT array_agg(f.media_uuid) FROM crm_vault_fanvue f WHERE f.asset_id=a.id), '{}'),
+			st.sends, st.unlocks, st.rev, st.avg_price
 		FROM crm_vault_assets a LEFT JOIN crm_creators c ON c.id=a.creator_id
+		LEFT JOIN LATERAL (SELECT count(*)::int sends, (count(*) FILTER (WHERE m.unlocked))::int unlocks,
+			coalesce(sum(m.price_cents) FILTER (WHERE m.unlocked AND m.vault_asset_id=a.id),0)::bigint rev,
+			coalesce(avg(m.price_cents) FILTER (WHERE m.unlocked AND m.vault_asset_id=a.id AND m.price_cents>0),0)::bigint avg_price
+			FROM crm_messages m WHERE m.workspace_id=a.workspace_id AND m.sender<>'fan' AND (m.vault_asset_id=a.id OR a.id = ANY(m.bundle_asset_ids))) st ON true
 		WHERE a.workspace_id=$1 AND ($2 OR a.creator_id IS NULL OR EXISTS(SELECT 1 FROM crm_creator_assignments x WHERE x.creator_id=a.creator_id AND x.user_id=$3))
 		ORDER BY a.created_at DESC LIMIT 500`, m.WorkspaceID, seeAll(m), u.ID)
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Asset, error) {
 		var a Asset
 		var key string
-		err := row.Scan(&a.ID, &a.CreatorID, &a.CreatorName, &a.Title, &a.MediaType, &a.SizeBytes, &a.PriceCents, &a.Tags, &key, &a.CreatedAt, &a.FanvueIDs)
+		err := row.Scan(&a.ID, &a.CreatorID, &a.CreatorName, &a.Title, &a.MediaType, &a.SizeBytes, &a.PriceCents, &a.Tags, &key, &a.CreatedAt, &a.FanvueIDs, &a.Sends, &a.Unlocks, &a.RevenueCents, &a.SuggestedCents)
 		a.OnFanvue = len(a.FanvueIDs) > 0
 		if s.r2 != nil {
 			a.URL = s.r2.viewURL(r.Context(), key)
@@ -87,6 +97,26 @@ func (s *Server) listVault(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		serverError(w, r, err)
 		return
+	}
+	// Suggested price: what this item has sold for, else what similar items (same media type) usually sell for. Rounded to $1.
+	typeAvg := map[string]int64{}
+	if rows, err := s.db.Query(r.Context(), `SELECT a.media_type, round(avg(m.price_cents))::bigint FROM crm_messages m JOIN crm_vault_assets a ON a.id=m.vault_asset_id
+		WHERE m.workspace_id=$1 AND m.unlocked AND m.price_cents>0 GROUP BY 1`, m.WorkspaceID); err == nil {
+		for rows.Next() {
+			var t string
+			var c int64
+			if rows.Scan(&t, &c) == nil {
+				typeAvg[t] = c
+			}
+		}
+		rows.Close()
+	}
+	for i := range list {
+		p := list[i].SuggestedCents
+		if p == 0 {
+			p = typeAvg[list[i].MediaType]
+		}
+		list[i].SuggestedCents = (p + 50) / 100 * 100
 	}
 	writeJSON(w, 200, map[string]any{"assets": list, "storageConfigured": s.r2 != nil})
 }

@@ -113,6 +113,17 @@ func segmentSQL(seg string, _ int64) string {
 		return "'Ghost' = ANY(v.tags)" + never
 	case "all":
 		return "true" + never
+	// Smart Lists (from the synced Fanvue insights).
+	case "spend100":
+		return "v.total_spend_cents >= 10000" + never
+	case "spend500":
+		return "v.total_spend_cents >= 50000" + never
+	case "sub3m":
+		return "v.fan_insights->>'status'='subscriber' AND (v.fan_insights->'subscription'->>'createdAt')::timestamptz <= now() - interval '90 days'" + never
+	case "renewing":
+		return "v.fan_insights->>'status'='subscriber' AND (v.fan_insights->'subscription'->>'renewsAt')::timestamptz <= now() + interval '7 days'" + never
+	case "expired":
+		return "v.fan_insights->>'status'='expired'" + never
 	}
 	return ""
 }
@@ -380,6 +391,10 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		AvgReplySec float64 `json:"avgReplySec"`
 		Hours       float64 `json:"hours"`
 		OnShift     bool    `json:"onShift"`
+		// Previous period of the same length, for the comparison.
+		PrevMessages    int     `json:"prevMessages"`
+		PrevAvgReplySec float64 `json:"prevAvgReplySec"`
+		PrevHours       float64 `json:"prevHours"`
 	}
 	type CreatorStat struct {
 		ID            string `json:"id"`
@@ -441,11 +456,17 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		    WHERE x.workspace_id=$1 AND x.sent_by=u.id AND x.created_at >= $2 AND f.created_at IS NOT NULL), 0),
 		  coalesce((SELECT sum(extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at))/3600 FROM crm_chatter_shifts sh
 		    WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.started_at >= $2), 0),
-		  EXISTS(SELECT 1 FROM crm_chatter_shifts sh WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.ended_at IS NULL)
-		FROM crm_workspace_members mb JOIN crm_users u ON u.id=mb.user_id WHERE mb.workspace_id=$1 ORDER BY 3 DESC`, ws, since)
+		  EXISTS(SELECT 1 FROM crm_chatter_shifts sh WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.ended_at IS NULL),
+		  (SELECT count(*) FROM crm_messages x WHERE x.workspace_id=$1 AND x.sent_by=u.id AND x.created_at >= $3 AND x.created_at < $2),
+		  coalesce((SELECT avg(extract(epoch FROM x.created_at - f.created_at)) FROM crm_messages x
+		    JOIN LATERAL (SELECT max(created_at) created_at FROM crm_messages f WHERE f.conversation_id=x.conversation_id AND f.sender='fan' AND f.created_at < x.created_at) f ON true
+		    WHERE x.workspace_id=$1 AND x.sent_by=u.id AND x.created_at >= $3 AND x.created_at < $2 AND f.created_at IS NOT NULL), 0),
+		  coalesce((SELECT sum(extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at))/3600 FROM crm_chatter_shifts sh
+		    WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.started_at >= $3 AND sh.started_at < $2), 0)
+		FROM crm_workspace_members mb JOIN crm_users u ON u.id=mb.user_id WHERE mb.workspace_id=$1 ORDER BY 3 DESC`, ws, since, prevSince)
 		chatters, cErr = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chatter, error) {
 			var x Chatter
-			return x, row.Scan(&x.UserID, &x.Name, &x.Messages, &x.AvgReplySec, &x.Hours, &x.OnShift)
+			return x, row.Scan(&x.UserID, &x.Name, &x.Messages, &x.AvgReplySec, &x.Hours, &x.OnShift, &x.PrevMessages, &x.PrevAvgReplySec, &x.PrevHours)
 		})
 	}()
 

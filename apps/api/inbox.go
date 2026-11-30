@@ -90,6 +90,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 // ---- Conversations ----
 
 type Conversation struct {
+	AssignedTo       *string         `json:"assignedTo"` // split inbox: the chatter this fan belongs to
 	ID               string          `json:"id"`
 	CreatorID        string          `json:"creatorId"`
 	CreatorName      string          `json:"creatorName"`
@@ -122,13 +123,13 @@ func seeAll(m *Member) bool { return roleRank[m.Role] >= roleRank["management"] 
 
 const convCols = `v.id,v.creator_id,c.display_name,c.platform,v.fan_handle,v.fan_name,v.fan_avatar_url,v.last_message_text,v.last_message_at,
 	v.last_sender,v.unread,v.needs_human,v.automation_paused,v.pause_reason,v.paused_until,v.total_spend_cents,v.tags,v.notes,v.lawn,
-	v.fan_insights,v.fan_online,v.fan_last_seen_at,v.fan_top_spender`
+	v.fan_insights,v.fan_online,v.fan_last_seen_at,v.fan_top_spender,v.assigned_to`
 
 func scanConv(row pgx.CollectableRow) (Conversation, error) {
 	var x Conversation
 	return x, row.Scan(&x.ID, &x.CreatorID, &x.CreatorName, &x.Platform, &x.FanHandle, &x.FanName, &x.FanAvatarURL, &x.LastMessage,
 		&x.LastMessageAt, &x.LastSender, &x.Unread, &x.NeedsHuman, &x.AutomationPaused, &x.PauseReason, &x.PausedUntil, &x.TotalSpendCents, &x.Tags, &x.Notes, &x.Lawn,
-		&x.Insights, &x.Online, &x.LastSeenAt, &x.TopSpender)
+		&x.Insights, &x.Online, &x.LastSeenAt, &x.TopSpender, &x.AssignedTo)
 }
 
 // GET /w/{ws}/conversations?filter=all|shift|unread|human|whales|followup&q=&creator=
@@ -143,6 +144,8 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 	switch q.Get("filter") {
 	case "unread":
 		where = append(where, "v.unread > 0")
+	case "mine":
+		where = append(where, "v.assigned_to=$3")
 	case "human":
 		where = append(where, "(v.needs_human OR v.automation_paused)")
 	case "whales":

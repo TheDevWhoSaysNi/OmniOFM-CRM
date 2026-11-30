@@ -20,6 +20,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useWorkspace } from "@/components/workspace-provider"
 import { useSearchParams } from "next/navigation"
 import { CreatorRail } from "@/components/inbox/creator-rail"
+import { SplitInbox } from "@/components/inbox/split-inbox"
 import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
@@ -34,6 +35,7 @@ const PRESET_TAGS = ["Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer",
 const CHIPS = [
   { value: "all", label: "All" },
   { value: "unread", label: "Unread" },
+  { value: "mine", label: "Mine" },
   { value: "subscribers", label: "Subscribers" },
   { value: "whales", label: "$$$" },
   { value: "human", label: "Needs human" },
@@ -558,6 +560,7 @@ export function LiveInbox() {
                 <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
               </Button>
             </TooltipTrigger><TooltipContent>Refresh chats</TooltipContent></Tooltip>
+            <SplitInbox base={base} creatorId={creator} onDone={() => void loadList()} />
             <ShiftNotes base={base} />
           </div>
           {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
@@ -566,7 +569,7 @@ export function LiveInbox() {
             <SelectTrigger size="sm" className="h-8 w-full border-0 bg-muted text-xs shadow-none" aria-label="Smart list">
               <SelectValue />
             </SelectTrigger>
-            <SelectContent>{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>Smart list · {l.label}</SelectItem>)}</SelectContent>
+            <SelectContent>{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>Smart list · {l.label}{l.value !== "all" ? ` (${(list ?? []).filter(l.match).length})` : ""}</SelectItem>)}</SelectContent>
           </Select>
           <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
             {CHIPS.map((v) => {
