@@ -36,6 +36,7 @@ type Creator struct {
 	Platform    string   `json:"platform"`
 	Active      bool     `json:"active"`
 	Assigned    []string `json:"assignedUserIds"`
+	Agency      string   `json:"agency"` // label of the connection (agency account) this creator came from
 }
 
 // ---- Settings (bot rules) ----
@@ -328,13 +329,14 @@ func (s *Server) listCreators(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	rows, _ := s.db.Query(r.Context(), `
 		SELECT c.id,c.handle,c.display_name,c.avatar_url,c.platform,c.active,
-		  coalesce(array_agg(a.user_id::text) FILTER (WHERE a.user_id IS NOT NULL), '{}')
+		  coalesce(array_agg(a.user_id::text) FILTER (WHERE a.user_id IS NOT NULL), '{}'), coalesce(sc.label,'')
 		FROM crm_creators c LEFT JOIN crm_creator_assignments a ON a.creator_id=c.id
+		LEFT JOIN crm_service_connections sc ON sc.id=c.connection_id
 		WHERE c.workspace_id=$1 AND ($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments x WHERE x.creator_id=c.id AND x.user_id=$3))
-		GROUP BY c.id ORDER BY c.active DESC, c.display_name`, m.WorkspaceID, roleRank[m.Role] >= roleRank["management"], u.ID)
+		GROUP BY c.id, sc.label ORDER BY sc.label, c.active DESC, c.display_name`, m.WorkspaceID, roleRank[m.Role] >= roleRank["management"], u.ID)
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Creator, error) {
 		var c Creator
-		return c, row.Scan(&c.ID, &c.Handle, &c.DisplayName, &c.AvatarURL, &c.Platform, &c.Active, &c.Assigned)
+		return c, row.Scan(&c.ID, &c.Handle, &c.DisplayName, &c.AvatarURL, &c.Platform, &c.Active, &c.Assigned, &c.Agency)
 	})
 	if err != nil {
 		serverError(w, r, err)

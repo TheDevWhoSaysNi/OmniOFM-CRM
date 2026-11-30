@@ -18,6 +18,8 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWorkspace } from "@/components/workspace-provider"
+import { useSearchParams } from "next/navigation"
+import { CreatorRail } from "@/components/inbox/creator-rail"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[] }
@@ -114,9 +116,19 @@ export function LiveInbox() {
   const [profileSheet, setProfileSheet] = useState(false)
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
+  // The left sidebar picks the creator via ?creator=<id>
+  const creatorParam = useSearchParams().get("creator") ?? "all"
+  useEffect(() => setCreator(creatorParam), [creatorParam])
   const [creators, setCreators] = useState<Creator[]>([])
   const [scripts, setScripts] = useState<Script[]>([])
   const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
+  // Unread per creator for the sidebar badges; only recounted from the unfiltered list so other creators keep their badges.
+  useEffect(() => {
+    if (creator !== "all" || q || !list) return
+    const counts: Record<string, number> = {}
+    list.forEach((c) => { counts[c.creatorId] = (counts[c.creatorId] ?? 0) + c.unread })
+    window.dispatchEvent(new CustomEvent("creator-unread", { detail: counts }))
+  }, [list, creator, q])
   const [syncingList, setSyncingList] = useState(false)
   const [listError, setListError] = useState("")
   const [activeId, setActiveId] = useState<string | null>(null)
@@ -313,6 +325,14 @@ export function LiveInbox() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [list, activeId])
 
+  // Picking a creator profile also switches the open chat to that creator's latest chat.
+  useEffect(() => {
+    if (creator === "all" || !active || active.creatorId === creator) return
+    const first = list?.find((c) => c.creatorId === creator)
+    if (first) open(first.id, false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creator, list])
+
   async function patch(body: Record<string, unknown>, ok?: string) {
     if (!active) return
     const targetId = active.id
@@ -414,6 +434,7 @@ export function LiveInbox() {
 
   return (
     <div className="flex h-svh min-w-0">
+      <CreatorRail />
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
         <div className="flex h-14 items-center gap-2 border-b px-3">
@@ -440,7 +461,7 @@ export function LiveInbox() {
             <Input placeholder="Search fans or messages" className="pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <Select value={creator} onValueChange={setCreator}>
-            <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-full md:hidden"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="all">All creators</SelectItem>
               {creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName || c.handle}</SelectItem>)}

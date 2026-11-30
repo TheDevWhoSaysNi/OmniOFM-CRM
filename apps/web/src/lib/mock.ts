@@ -15,10 +15,10 @@ export const workspace = {
 export const me = { name: "Ryan Ellenburg", email: "ryan@agency.com", role: "owner" as const }
 
 export const creators = [
-  { id: "c1", name: "Ava Monroe", handle: "@avamonroe", platform: "fanvue" as Platform, syncSource: "Fanvue Agency", subs: 4820, revenue30d: 38450, bot: true, botState: "On" as const, status: "online", chatters: ["Mia", "Jay"] },
-  { id: "c2", name: "Luna Hart", handle: "@lunahart", platform: "fanvue" as Platform, syncSource: "OmniOFM Chatbot", subs: 3105, revenue30d: 27190, bot: true, botState: "Paused (handoff)" as const, status: "online", chatters: ["Jay"] },
-  { id: "c3", name: "Sofia Reyes", handle: "@sofiareyes", platform: "stacked" as Platform, syncSource: "Stacked OAuth", subs: 1940, revenue30d: 15820, bot: false, botState: "Off" as const, status: "away", chatters: ["Kai"] },
-  { id: "c4", name: "Ivy Chen", handle: "@ivychen", platform: "onlyfans" as Platform, syncSource: "Vendor API", subs: 2670, revenue30d: 21340, bot: false, botState: "Off" as const, status: "offline", chatters: ["Mia", "Kai"] },
+  { id: "c1", name: "Ava Monroe", agency: "Glow Agency", avatar: "https://i.pravatar.cc/150?img=47", handle: "@avamonroe", platform: "fanvue" as Platform, syncSource: "Fanvue Agency", subs: 4820, revenue30d: 38450, bot: true, botState: "On" as const, status: "online", chatters: ["Mia", "Jay"] },
+  { id: "c2", name: "Luna Hart", agency: "Glow Agency", avatar: "https://i.pravatar.cc/150?img=45", handle: "@lunahart", platform: "fanvue" as Platform, syncSource: "OmniOFM Chatbot", subs: 3105, revenue30d: 27190, bot: true, botState: "Paused (handoff)" as const, status: "online", chatters: ["Jay"] },
+  { id: "c3", name: "Sofia Reyes", agency: "Luxe Agency", avatar: "https://i.pravatar.cc/150?img=44", handle: "@sofiareyes", platform: "stacked" as Platform, syncSource: "Stacked OAuth", subs: 1940, revenue30d: 15820, bot: false, botState: "Off" as const, status: "away", chatters: ["Kai"] },
+  { id: "c4", name: "Ivy Chen", agency: "Luxe Agency", avatar: "https://i.pravatar.cc/150?img=32", handle: "@ivychen", platform: "onlyfans" as Platform, syncSource: "Vendor API", subs: 2670, revenue30d: 21340, bot: false, botState: "Off" as const, status: "offline", chatters: ["Mia", "Kai"] },
 ]
 
 export const conversations = [
