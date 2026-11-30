@@ -6,6 +6,7 @@ import { useEffect, useState } from "react"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { PasswordInput } from "@/components/password-input"
 import { Label } from "@/components/ui/label"
 import { Separator } from "@/components/ui/separator"
 import { GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth"
@@ -115,7 +116,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
             <Label htmlFor="password">Password</Label>
             {!isSignup && <Link href="/forgot-password" className="text-xs text-muted-foreground underline-offset-4 hover:underline">Forgot password?</Link>}
           </div>
-          <Input id="password" type="password" placeholder={isSignup ? "At least 8 characters" : ""} minLength={isSignup ? 8 : undefined} required value={password} onChange={(e) => setPassword(e.target.value)} />
+          <PasswordInput id="password" placeholder={isSignup ? "At least 8 characters" : ""} minLength={isSignup ? 8 : undefined} required value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {info && <p className="text-sm text-muted-foreground">{info}</p>}

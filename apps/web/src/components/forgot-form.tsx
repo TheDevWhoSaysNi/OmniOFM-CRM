@@ -5,6 +5,7 @@ import { useState } from "react"
 import { Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { PasswordInput } from "@/components/password-input"
 import { Label } from "@/components/ui/label"
 import { api } from "@/lib/api"
 
@@ -52,7 +53,7 @@ export function ForgotForm({ mode }: { mode: "forgot" | "reset" }) {
           {isReset ? (
             <div className="grid gap-2">
               <Label htmlFor="password">New password</Label>
-              <Input id="password" type="password" placeholder="At least 8 characters" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
+              <PasswordInput id="password" placeholder="At least 8 characters" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
           ) : (
             <div className="grid gap-2">
