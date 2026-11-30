@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, PanelRight, Reply, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
+import { AlertTriangle, ArrowLeft, Bot, Image as ImageIcon, Loader2, Mic, PanelRight, Reply, UserRound, Search, Send, Smile, Sparkles, StickyNote, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -14,6 +14,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Separator } from "@/components/ui/separator"
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useWorkspace } from "@/components/workspace-provider"
@@ -70,7 +71,9 @@ function MessageMedia({ path, count, onOpenImage }: { path: string; count: numbe
   return (
     <div className={cn("grid gap-1", items.length > 1 && "grid-cols-2")}>
       {items.map((it) =>
-        it.type === "video" && it.main ? (
+        it.type === "audio" && it.main ? (
+          <audio key={it.id} src={it.main} controls preload="none" className="w-56 max-w-full" />
+        ) : it.type === "video" && it.main ? (
           <video key={it.id} src={it.main} poster={it.thumb || undefined} controls preload="none" className="max-h-64 rounded-xl bg-black" />
         ) : it.main || it.thumb ? (
           <button key={it.id} type="button" onClick={() => onOpenImage(it.main || it.thumb)} className="cursor-zoom-in text-left">
@@ -107,6 +110,8 @@ export function LiveInbox() {
   const [tab, setTab] = useState("all")
   const [ladder, setLadder] = useState<Ladder | null>(null)
   const [vaultOpen, setVaultOpen] = useState(false)
+  const [botSheet, setBotSheet] = useState(false)
+  const [profileSheet, setProfileSheet] = useState(false)
   const [q, setQ] = useState("")
   const [creator, setCreator] = useState("all")
   const [creators, setCreators] = useState<Creator[]>([])
@@ -281,6 +286,11 @@ export function LiveInbox() {
   }, [activeId, loadChat, streaming, webhooksLive])
 
   useEffect(() => { endRef.current?.scrollIntoView({ block: "end" }) }, [activeId, msgs.length])
+
+  // Tapping a fan's avatar opens their profile as a bottom sheet (small screens only; wide screens have the side panel).
+  function openProfile() {
+    if (window.matchMedia("(max-width: 1279px)").matches) setProfileSheet(true)
+  }
 
   function open(id: string, showOnMobile = true) {
     const cachedMsgs = readCachedMsgs<Msg>(workspace.slug, id)
@@ -461,10 +471,16 @@ export function LiveInbox() {
           {list?.map((c) => (
             <button key={c.id} onClick={() => open(c.id)}
               className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
-              <Avatar>
-                {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
-                <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
-              </Avatar>
+              <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
+                onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
+                <Avatar>
+                  {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
+                  <AvatarFallback>{initials(fanLabel(c))}</AvatarFallback>
+                </Avatar>
+                <span className={cn("rounded-full px-1.5 text-[10px] font-medium leading-4", c.totalSpendCents > 0 ? "bg-money/15 text-money" : "bg-muted text-muted-foreground")}>
+                  {money(c.totalSpendCents)}
+                </span>
+              </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center justify-between">
                   <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
@@ -473,8 +489,7 @@ export function LiveInbox() {
                 <p className="truncate text-xs text-muted-foreground">{c.lastMessage || <span className="italic">No messages yet</span>}</p>
                 <div className="mt-1 flex items-center gap-1.5">
                   <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
-                  {c.totalSpendCents > 0 && <span className="text-[11px] font-medium text-money">{money(c.totalSpendCents)}</span>}
-                  {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
+                                    {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
                   {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
                   {c.unread > 0 && <span className="ml-auto flex size-5 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>}
                 </div>
@@ -490,32 +505,42 @@ export function LiveInbox() {
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Select a conversation</div>
         ) : (
           <>
-            <div className="flex h-14 items-center gap-3 border-b px-3 md:px-4">
-              <Button variant="ghost" size="icon" className="size-8 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
-              <Avatar className="size-8">
-                {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
-                <AvatarFallback>{initials(fanLabel(active))}</AvatarFallback>
-              </Avatar>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-sm font-medium">{fanLabel(active)} <Badge variant="outline" className="capitalize">{active.platform}</Badge></div>
-                <div className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
-                  <span>Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</span>
-                  {syncingMsgs && <span className="text-[11px] opacity-75">· Syncing…</span>}
+            <div className="flex h-14 shrink-0 items-center gap-2.5 border-b px-3 md:gap-3 md:px-4">
+              <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
+              <button type="button" aria-label="Fan profile" className="shrink-0 xl:cursor-default" onClick={openProfile}>
+                <Avatar className="size-8">
+                  {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
+                  <AvatarFallback>{initials(fanLabel(active))}</AvatarFallback>
+                </Avatar>
+              </button>
+              <div className="min-w-0 flex-1 cursor-pointer xl:cursor-default" onClick={openProfile}>
+                <div className="flex items-center gap-1.5 text-sm font-medium">
+                  <span className="truncate">{fanLabel(active)}</span>
+                  <Badge variant="outline" className="shrink-0 capitalize">{active.platform}</Badge>
+                </div>
+                <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="truncate">Chatting as {active.creatorName}{active.fanHandle && ` · @${active.fanHandle}`}</span>
+                  {syncingMsgs && <span className="shrink-0 text-[11px] opacity-75">· Syncing…</span>}
                 </div>
               </div>
-              <div className="ml-auto flex items-center gap-2">
+              <div className="ml-auto flex shrink-0 items-center gap-2">
                 {active.automationPaused && (
                   <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">
                     {active.pausedUntil ? `Bot paused until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "Bot paused"}
                     {active.pauseReason && ` · ${active.pauseReason}`}
                   </Badge>
                 )}
+                <Button variant="ghost" size="icon" className={cn("relative size-8 md:hidden", active.automationPaused && "text-amber-600 dark:text-amber-300")}
+                  aria-label="Bot settings" onClick={() => setBotSheet(true)}>
+                  <Bot />
+                  <span className={cn("absolute top-1 right-1 size-2 rounded-full", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
+                </Button>
                 <Select value="" onValueChange={(v) => {
                   const o = PAUSE_OPTIONS.find((x) => x.value === v)
                   if (v === "resume") patch({ automationPaused: false }, "Bot resumed for this chat")
                   else if (o) patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
                 }}>
-                  <SelectTrigger size="sm" className="gap-1.5" aria-label="Bot control">
+                  <SelectTrigger size="sm" className="hidden gap-1.5 md:flex" aria-label="Bot control">
                     <Bot className="size-4" />
                     <SelectValue placeholder={active.automationPaused ? (active.needsHuman ? "Take over" : "Bot paused") : "Bot on"} />
                   </SelectTrigger>
@@ -524,9 +549,34 @@ export function LiveInbox() {
                     {active.automationPaused && <SelectItem value="resume">Resume bot</SelectItem>}
                   </SelectContent>
                 </Select>
+                <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound /></Button>
                 <Button variant="ghost" size="icon" className="hidden xl:inline-flex" onClick={() => setShowFan(!showFan)}><PanelRight /></Button>
               </div>
             </div>
+
+            <Sheet open={botSheet} onOpenChange={setBotSheet}>
+              <SheetContent side="bottom" className="rounded-t-2xl pb-6 md:hidden">
+                <SheetHeader>
+                  <SheetTitle>Bot settings</SheetTitle>
+                  <SheetDescription>
+                    {active.automationPaused
+                      ? `Bot paused${active.pausedUntil ? ` until ${new Date(active.pausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : ""}${active.pauseReason ? ` · ${active.pauseReason}` : ""}`
+                      : "Bot is replying in this chat."}
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="grid gap-2 px-4">
+                  {PAUSE_OPTIONS.map((o) => (
+                    <Button key={o.value} variant="outline" className="justify-start" onClick={() => {
+                      patch({ automationPaused: true, pauseMinutes: o.minutes }, `Bot paused ${o.minutes ? `for ${o.short}` : "until you resume it"}`)
+                      setBotSheet(false)
+                    }}>{o.label}</Button>
+                  ))}
+                  {active.automationPaused && (
+                    <Button onClick={() => { patch({ automationPaused: false }, "Bot resumed for this chat"); setBotSheet(false) }}>Resume bot</Button>
+                  )}
+                </div>
+              </SheetContent>
+            </Sheet>
 
             {warning && (
               <div className="flex items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
@@ -638,6 +688,7 @@ export function LiveInbox() {
           onSent={() => { setVaultOpen(false); setText(""); void loadChat(active.id, true); void loadList() }} />
       )}
       {showFan && active && <FanPanel key={active.id} conv={active} onPatch={patch} />}
+      {active && <FanPanel key={`sheet-${active.id}`} conv={active} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
 
       <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
         <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
@@ -652,7 +703,10 @@ export function LiveInbox() {
   )
 }
 
-function FanPanel({ conv, onPatch }: { conv: Conv; onPatch: (body: Record<string, unknown>, ok?: string) => void }) {
+function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
+  conv: Conv; onPatch: (body: Record<string, unknown>, ok?: string) => void
+  sheet?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void
+}) {
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState("")
   const [notes, setNotes] = useState(conv.notes)
@@ -667,9 +721,8 @@ function FanPanel({ conv, onPatch }: { conv: Conv; onPatch: (body: Record<string
     setAddingTag(false)
   }
 
-  return (
-    <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
-      <div className="flex h-14 items-center border-b px-4 font-semibold">Fan profile</div>
+  const Body = (
+    <>
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-5 p-4">
           <div className="flex flex-col items-center gap-2 text-center">
@@ -738,6 +791,23 @@ function FanPanel({ conv, onPatch }: { conv: Conv; onPatch: (body: Record<string
           </div>
         </div>
       </ScrollArea>
+    </>
+  )
+
+  if (sheet) {
+    return (
+      <Sheet open={open} onOpenChange={onOpenChange}>
+        <SheetContent side="bottom" className="h-[85dvh] gap-0 rounded-t-2xl xl:hidden" onOpenAutoFocus={(e) => e.preventDefault()}>
+          <SheetHeader className="border-b"><SheetTitle>Fan profile</SheetTitle><SheetDescription className="sr-only">Fan details, tags and notes</SheetDescription></SheetHeader>
+          {Body}
+        </SheetContent>
+      </Sheet>
+    )
+  }
+  return (
+    <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
+      <div className="flex h-14 items-center border-b px-4 font-semibold">Fan profile</div>
+      {Body}
     </aside>
   )
 }
@@ -864,6 +934,8 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
                   ladder?.nextCents === a.priceCents && a.priceCents > 0 && "border-brand")}>
                 {a.mediaType === "video"
                   ? <video src={a.url} className="aspect-square w-full object-cover" muted />
+                  : a.mediaType === "audio"
+                  ? <div className="flex aspect-square w-full items-center justify-center bg-muted"><Mic className="size-6 text-muted-foreground" /></div>
                   : /* eslint-disable-next-line @next/next/no-img-element */ <img src={a.url} alt="" className="aspect-square w-full object-cover" />}
                 <div className="truncate px-1.5 py-1 text-[11px]">{a.title}</div>
                 {a.priceCents > 0 && <Badge className="absolute right-1 top-1 h-4 px-1 text-[10px]">{money(a.priceCents)}</Badge>}

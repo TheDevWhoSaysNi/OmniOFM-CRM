@@ -1,9 +1,10 @@
 "use client"
 
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Users,
+  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, LayoutDashboard, LogOut, Megaphone, Plug, Settings, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -14,7 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { initials } from "@/lib/mock"
-import { api } from "@/lib/api"
+import { api, roleRank } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
 import { useWorkspace } from "@/components/workspace-provider"
 
@@ -22,6 +23,19 @@ export function AppSidebar({ ws }: { ws: string }) {
   const pathname = usePathname()
   const router = useRouter()
   const { user, workspace, workspaces, reload } = useWorkspace()
+  // Chatbot credit balance, shown on the Billing item (admins only). Refreshes every 20s and when billing changes.
+  const [credits, setCredits] = useState<number | null>(null)
+  useEffect(() => {
+    if (workspace.id === "demo" || roleRank[workspace.role] < roleRank.admin) return
+    const load = () =>
+      api<{ configured: boolean; balanceCredits?: number }>(`/w/${workspace.slug}/billing`)
+        .then((d) => setCredits(d.configured && d.balanceCredits !== undefined ? d.balanceCredits : null))
+        .catch(() => {})
+    load()
+    const t = setInterval(load, 20000)
+    window.addEventListener("credits-changed", load)
+    return () => { clearInterval(t); window.removeEventListener("credits-changed", load) }
+  }, [workspace.id, workspace.slug, workspace.role])
   const toggleShift = async () => {
     await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !workspace.onShift } }).catch(() => {})
     reload()
@@ -94,6 +108,13 @@ export function AppSidebar({ ws }: { ws: string }) {
         ))}
       </SidebarContent>
       <SidebarFooter>
+        {credits !== null && (
+          <Link href={`${base}/billing`} className="mx-1 rounded-lg border bg-sidebar-accent/40 p-3 hover:bg-sidebar-accent group-data-[collapsible=icon]:hidden">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><Bot className="size-3.5" /> Chatbot credits</div>
+            <div className={`font-data text-xl font-bold ${credits < 500 ? "text-destructive" : ""}`}>{credits.toLocaleString()}</div>
+            <div className="text-xs text-muted-foreground">{credits < 500 ? "Running low · top up" : "Click to top up"}</div>
+          </Link>
+        )}
         <SidebarMenu>
           <SidebarMenuItem>
             <DropdownMenu>

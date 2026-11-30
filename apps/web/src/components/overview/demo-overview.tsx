@@ -37,7 +37,7 @@ export function DemoOverview({ ws }: { ws: string }) {
           { label: "Chatters on shift", value: `${onShift.length} / ${team.filter((t) => t.role === "Chatter").length}`, hint: onShift.map((t) => t.name.split(" ")[0]).join(", ") },
         ]} />
 
-        <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>Revenue · last 14 days</CardTitle>

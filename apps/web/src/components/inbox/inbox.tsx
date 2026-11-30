@@ -167,14 +167,17 @@ function DemoInbox() {
 
       {/* Chat */}
       <div className={cn("min-w-0 flex-1 flex-col md:flex", mobileChat ? "flex" : "hidden")}>
-        <div className="flex h-14 items-center gap-3 border-b px-3 md:px-4">
-          <Button variant="ghost" size="icon" className="size-8 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
-          <Avatar className="size-8"><AvatarFallback>{initials(active.fan)}</AvatarFallback></Avatar>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-sm font-medium">{active.fan} <PlatformBadge platform={active.platform} /></div>
+        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b px-3 md:gap-3 md:px-4">
+          <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" onClick={() => setMobileChat(false)}><ArrowLeft /></Button>
+          <Avatar className="size-8 shrink-0"><AvatarFallback>{initials(active.fan)}</AvatarFallback></Avatar>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 text-sm font-medium">
+              <span className="truncate">{active.fan}</span>
+              <PlatformBadge platform={active.platform} />
+            </div>
             <div className="truncate text-xs text-muted-foreground">Chatting as {activeCreator.name} · {active.online ? "Online now" : "Offline"}</div>
           </div>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             {!bot[activeId] && activeReason && (
               <Badge variant="secondary" className="hidden bg-amber-500/10 text-[11px] text-amber-700 sm:inline-flex dark:text-amber-300">
                 Bot paused · {activeReason}

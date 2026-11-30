@@ -101,7 +101,7 @@ function LiveOverview({ ws }: { ws: string }) {
           { label: "Chatters on shift", value: String(onShift.length), hint: onShift.map((c) => c.name.split(" ")[0]).join(", ") },
         ]} />
 
-        <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle>Tips · last 30 days</CardTitle>

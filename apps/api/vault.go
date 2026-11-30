@@ -19,6 +19,7 @@ const maxUpload = 500 << 20 // 500 MB
 var allowedMedia = map[string]string{
 	"image/jpeg": "image", "image/png": "image", "image/webp": "image", "image/gif": "image",
 	"video/mp4": "video", "video/quicktime": "video", "video/webm": "video",
+	"application/pdf": "document", "audio/mpeg": "audio", "audio/mp4": "audio", "audio/x-m4a": "audio", "audio/wav": "audio", "audio/wave": "audio", "audio/x-wav": "audio", "audio/ogg": "audio", "audio/webm": "audio",
 }
 
 type R2 struct {
@@ -59,20 +60,24 @@ type Asset struct {
 	Tags        []string  `json:"tags"`
 	URL         string    `json:"url"`
 	CreatedAt   time.Time `json:"createdAt"`
+	OnFanvue    bool      `json:"onFanvue"`
+	FanvueIDs   []string  `json:"fanvueIds"`
 }
 
 // GET /w/{ws}/vault — chatters only see assets of assigned creators (or unassigned workspace-wide assets).
 func (s *Server) listVault(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	rows, _ := s.db.Query(r.Context(), `
-		SELECT a.id,a.creator_id,coalesce(c.display_name,''),a.title,a.media_type,a.size_bytes,a.price_cents,a.tags,a.r2_key,a.created_at
+		SELECT a.id,a.creator_id,coalesce(c.display_name,''),a.title,a.media_type,a.size_bytes,a.price_cents,a.tags,a.r2_key,a.created_at,
+			coalesce((SELECT array_agg(f.media_uuid) FROM crm_vault_fanvue f WHERE f.asset_id=a.id), '{}')
 		FROM crm_vault_assets a LEFT JOIN crm_creators c ON c.id=a.creator_id
 		WHERE a.workspace_id=$1 AND ($2 OR a.creator_id IS NULL OR EXISTS(SELECT 1 FROM crm_creator_assignments x WHERE x.creator_id=a.creator_id AND x.user_id=$3))
 		ORDER BY a.created_at DESC LIMIT 500`, m.WorkspaceID, seeAll(m), u.ID)
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Asset, error) {
 		var a Asset
 		var key string
-		err := row.Scan(&a.ID, &a.CreatorID, &a.CreatorName, &a.Title, &a.MediaType, &a.SizeBytes, &a.PriceCents, &a.Tags, &key, &a.CreatedAt)
+		err := row.Scan(&a.ID, &a.CreatorID, &a.CreatorName, &a.Title, &a.MediaType, &a.SizeBytes, &a.PriceCents, &a.Tags, &key, &a.CreatedAt, &a.FanvueIDs)
+		a.OnFanvue = len(a.FanvueIDs) > 0
 		if s.r2 != nil {
 			a.URL = s.r2.viewURL(r.Context(), key)
 		}
@@ -105,10 +110,17 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 	n, _ := file.Read(head)
 	sniffed := http.DetectContentType(head[:n])
 	file.Seek(0, 0)
+	if ct == "" || ct == "application/octet-stream" {
+		ct = sniffed // some browsers send no type for audio
+	}
 	kind, ok := allowedMedia[ct]
 	// Trust the declared type only if the bytes agree (videos often sniff as octet-stream).
-	if !ok || (kind == "image" && allowedMedia[sniffed] != "image") || (kind == "video" && strings.HasPrefix(sniffed, "image/")) {
-		fail(w, 400, "only JPG, PNG, WEBP, GIF, MP4, MOV or WEBM files")
+	if !ok || (kind == "image" && allowedMedia[sniffed] != "image") || ((kind == "video" || kind == "audio" || kind == "document") && strings.HasPrefix(sniffed, "image/")) {
+		fail(w, 400, "only JPG, PNG, WEBP, GIF, MP4, MOV, WEBM or audio (MP3, M4A, WAV, OGG) or PDF files")
+		return
+	}
+	if kind == "document" && (sniffed != "application/pdf" || hdr.Size > 100<<20) {
+		fail(w, 400, "PDFs only, up to 100 MB")
 		return
 	}
 	title := strings.TrimSpace(r.FormValue("title"))
@@ -121,6 +133,10 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var creatorID *string
+	if r.FormValue("creatorId") == "" {
+		fail(w, 400, "choose which creator this media is for")
+		return
+	}
 	if c := r.FormValue("creatorId"); c != "" {
 		var ok bool
 		s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_creators WHERE id::text=$1 AND workspace_id=$2)`, c, m.WorkspaceID).Scan(&ok)
@@ -149,6 +165,7 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "vault.upload", map[string]any{"id": id, "size": hdr.Size})
+	s.pushVaultAsset(*creatorID, id)
 	writeJSON(w, 201, map[string]any{"id": id})
 }
 
@@ -170,6 +187,7 @@ func (s *Server) updateVault(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "not found")
 		return
 	}
+	go s.syncVaultMeta(chiParam(r, "id"), strings.TrimSpace(in.Title), in.PriceCents, false)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -177,6 +195,7 @@ func (s *Server) updateVault(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteVault(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	var key string
+	s.syncVaultMeta(chiParam(r, "id"), "", 0, true)
 	if err := s.db.QueryRow(r.Context(), `DELETE FROM crm_vault_assets WHERE id::text=$1 AND workspace_id=$2 RETURNING r2_key`,
 		chiParam(r, "id"), m.WorkspaceID).Scan(&key); err != nil {
 		fail(w, 404, "not found")

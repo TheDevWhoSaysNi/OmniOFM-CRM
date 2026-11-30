@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
@@ -29,6 +30,69 @@ func (s *Server) fanvueTarget(ctx context.Context, convID string) (token, base, 
 		base = "/creators/" + url.PathEscape(creatorExt)
 	}
 	return
+}
+
+const vaultFolder = "OmniOFM"
+
+// creatorTarget resolves the Fanvue token and API base path for one creator.
+func (s *Server) creatorTarget(ctx context.Context, creatorID string) (token, base string, err error) {
+	var connID, creatorExt, mode string
+	if err = s.db.QueryRow(ctx, `SELECT connection_id,external_id FROM crm_creators WHERE id=$1`, creatorID).Scan(&connID, &creatorExt); err != nil {
+		return
+	}
+	token, mode, _, err = s.fanvueAccess(ctx, connID)
+	if mode == "agency" {
+		base = "/creators/" + url.PathEscape(creatorExt)
+	}
+	return
+}
+
+// pushVaultAsset uploads an asset to its creator's Fanvue vault in the background.
+func (s *Server) pushVaultAsset(creatorID, assetID string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		token, base, err := s.creatorTarget(ctx, creatorID)
+		if err == nil {
+			_, err = s.fanvueMediaFor(ctx, token, base, creatorID, assetID)
+		}
+		if err != nil {
+			log.Printf("vault push %s: %v", assetID, err)
+		}
+	}()
+}
+
+// syncVaultMeta updates (or, with del, removes) the Fanvue copies of an asset.
+func (s *Server) syncVaultMeta(assetID, title string, priceCents int64, del bool) {
+	func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		rows, _ := s.db.Query(ctx, `SELECT creator_id::text, media_uuid FROM crm_vault_fanvue WHERE asset_id=$1`, assetID)
+		type cp struct{ creator, media string }
+		var copies []cp
+		for rows.Next() {
+			var c cp
+			if rows.Scan(&c.creator, &c.media) == nil {
+				copies = append(copies, c)
+			}
+		}
+		rows.Close()
+		for _, c := range copies {
+			token, base, err := s.creatorTarget(ctx, c.creator)
+			if err != nil {
+				continue
+			}
+			path := base + "/media/" + url.PathEscape(c.media)
+			if del {
+				_, err = fanvueDo(ctx, token, "DELETE", path, nil, nil)
+			} else {
+				_, err = fanvueDo(ctx, token, "PATCH", path, nil, map[string]any{"name": title, "recommendedPrice": min(priceCents, 50000)})
+			}
+			if err != nil {
+				log.Printf("vault sync %s: %v", assetID, err)
+			}
+		}
+	}()
 }
 
 // fanvueMediaFor uploads a vault asset to the creator's Fanvue media library once and returns its media uuid.
@@ -107,6 +171,11 @@ func (s *Server) fanvueMediaFor(ctx context.Context, token, base, creatorID, ass
 		switch str(m, "status") {
 		case "ready":
 			s.db.Exec(context.Background(), `INSERT INTO crm_vault_fanvue(asset_id,creator_id,media_uuid) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, assetID, creatorID, mediaUUID)
+			// Show it in the creator's Fanvue vault too (best effort: the folder may already exist).
+			fanvueDo(ctx, token, "POST", base+"/vault/folders", nil, map[string]any{"name": vaultFolder})
+			if _, err := fanvueDo(ctx, token, "POST", base+"/vault/folders/"+url.PathEscape(vaultFolder)+"/media", nil, map[string]any{"mediaUuids": []string{mediaUUID}}); err != nil {
+				log.Printf("vault folder add: %v", err)
+			}
 			return mediaUUID, nil
 		case "error":
 			return "", errors.New("Fanvue rejected the media")
