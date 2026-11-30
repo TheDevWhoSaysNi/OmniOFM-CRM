@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,7 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const maxUpload = 500 << 20 // 500 MB
+const maxUpload = 1536 << 20 // 1.5 GiB, same as Fanvue's limit (Ryan, 2026-11-30)
 
 var allowedMedia = map[string]string{
 	"image/jpeg": "image", "image/png": "image", "image/webp": "image", "image/gif": "image",
@@ -101,7 +102,7 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxUpload+1<<20)
 	file, hdr, err := r.FormFile("file")
 	if err != nil {
-		fail(w, 400, "file is required (max 500 MB)")
+		fail(w, 400, "file is required (max 1.5 GB)")
 		return
 	}
 	defer file.Close()
@@ -153,18 +154,28 @@ func (s *Server) uploadVault(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	key := fmt.Sprintf("crm/%s/%s/%s", m.WorkspaceID, firstNonEmpty(deref(creatorID), "shared"), newToken())
-	if _, err := s.r2.client.PutObject(r.Context(), &s3.PutObjectInput{Bucket: &s.r2.bucket, Key: &key, Body: file,
-		ContentType: &ct, ContentLength: aws.Int64(hdr.Size)}); err != nil {
+	var body io.Reader = file
+	size := hdr.Size
+	if kind == "video" && hdr.Size > compressAbove {
+		if out, n, cleanup, ok := compressVideo(r.Context(), file); ok {
+			defer cleanup()
+			body, size, ct = out, n, "video/mp4"
+		} else {
+			file.Seek(0, 0) // keep the original
+		}
+	}
+	if _, err := s.r2.client.PutObject(r.Context(), &s3.PutObjectInput{Bucket: &s.r2.bucket, Key: &key, Body: body,
+		ContentType: &ct, ContentLength: aws.Int64(size)}); err != nil {
 		serverError(w, r, err)
 		return
 	}
 	var id string
 	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_vault_assets(workspace_id,creator_id,r2_key,title,media_type,content_type,size_bytes,price_cents,tags,created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, m.WorkspaceID, creatorID, key, title, kind, ct, hdr.Size, price, tags, u.ID).Scan(&id); err != nil {
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, m.WorkspaceID, creatorID, key, title, kind, ct, size, price, tags, u.ID).Scan(&id); err != nil {
 		serverError(w, r, err)
 		return
 	}
-	s.audit(r, &m.WorkspaceID, &u.ID, "vault.upload", map[string]any{"id": id, "size": hdr.Size})
+	s.audit(r, &m.WorkspaceID, &u.ID, "vault.upload", map[string]any{"id": id, "size": size, "originalSize": hdr.Size})
 	s.pushVaultAsset(*creatorID, id)
 	writeJSON(w, 201, map[string]any{"id": id})
 }

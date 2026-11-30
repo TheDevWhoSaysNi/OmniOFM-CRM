@@ -79,7 +79,7 @@ function UploadDialog({ slug, creators, onDone }: { slug: string; creators: Crea
       <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
         <DialogContent>
           <form onSubmit={submit} className="grid gap-4">
-            <DialogHeader><DialogTitle>Upload media</DialogTitle><DialogDescription>JPG, PNG, WEBP, GIF, MP4, MOV, WEBM or audio (MP3, M4A, WAV, OGG) or PDF, up to 500 MB (PDF 100 MB).</DialogDescription></DialogHeader>
+            <DialogHeader><DialogTitle>Upload media</DialogTitle><DialogDescription>JPG, PNG, WEBP, GIF, MP4, MOV, WEBM or audio (MP3, M4A, WAV, OGG) or PDF, up to 1.5 GB (PDF 100 MB). Large videos are compressed automatically.</DialogDescription></DialogHeader>
             <Input type="file" required accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,audio/mpeg,audio/mp4,audio/x-m4a,audio/wav,audio/ogg,application/pdf"
               onChange={(e) => { const f = e.target.files?.[0] ?? null; setFile(f); if (f && !title) setTitle(f.name.replace(/\.[^.]+$/, "")) }} />
             <div className="grid grid-cols-2 gap-3">

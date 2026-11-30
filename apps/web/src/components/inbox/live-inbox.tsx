@@ -750,6 +750,7 @@ function FanPanel({ conv, onPatch, sheet, open, onOpenChange }: {
             <div className="rounded-lg border p-3">
               <div className="text-xs text-muted-foreground">Lifetime spend</div>
               <div className="font-data font-medium">{money(conv.totalSpendCents)}</div>
+              <div className="text-xs text-muted-foreground">{money(Math.round(conv.totalSpendCents * 0.8))} after Fanvue&apos;s 20%</div>
             </div>
             <div className="rounded-lg border p-3">
               <div className="text-xs text-muted-foreground">Bot</div>
