@@ -18,6 +18,8 @@ import (
 type event struct {
 	Type string `json:"type"`
 	ID   string `json:"id"`
+	By   string `json:"by,omitempty"`   // presence: who is replying (user id)
+	Data string `json:"data,omitempty"` // presence: their name; empty = stopped
 }
 
 type Hub struct {
@@ -90,6 +92,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 // ---- Conversations ----
 
 type Conversation struct {
+	ReplyingBy       string          `json:"replyingBy"` // name of a teammate typing a reply right now
 	AssignedTo       *string         `json:"assignedTo"` // split inbox: the chatter this fan belongs to
 	ID               string          `json:"id"`
 	CreatorID        string          `json:"creatorId"`
@@ -175,6 +178,9 @@ func (s *Server) listConversations(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	for i := range list {
+		list[i].ReplyingBy = replyingBy(list[i].ID, u.ID)
+	}
 	writeJSON(w, 200, map[string]any{"conversations": list})
 }
 
@@ -238,7 +244,8 @@ func (s *Server) getConversation(w http.ResponseWriter, r *http.Request) {
 			c.LastSender = last.Sender
 		}
 	}
-	out := map[string]any{"conversation": c, "messages": msgs, "ladder": s.ladder(r.Context(), currentMember(r).WorkspaceID, c.ID)}
+	c.ReplyingBy = replyingBy(c.ID, currentUser(r).ID)
+	out := map[string]any{"conversation": c, "messages": msgs, "ladder": s.ladder(r.Context(), currentMember(r).WorkspaceID, c.ID), "priorAssets": s.priorAssets(r.Context(), c.ID)}
 	if syncErr != nil {
 		out["syncWarning"] = "Could not refresh from Fanvue; showing saved messages."
 	}
@@ -258,7 +265,6 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		VaultAssetID  string   `json:"vaultAssetId"`
 		VaultAssetIDs []string `json:"vaultAssetIds"` // bundle: several items in one PPV
 		PriceCents    int64    `json:"priceCents"`    // PPV price; 0 = the vault price (sum for a bundle)
-		Force         bool     `json:"force"`         // send even if the fan already has this media
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
@@ -273,7 +279,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "message must be 1-4000 characters and at most 10 items")
 		return
 	}
-	var mediaType string
+	var mediaType, warning string
 	if len(ids) > 0 {
 		var vaultPrice, n int64
 		if err := s.db.QueryRow(r.Context(), `SELECT coalesce(sum(a.price_cents),0), count(*), coalesce(min(a.media_type),'') FROM crm_vault_assets a JOIN crm_conversations v ON v.id=$3
@@ -289,15 +295,13 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 			fail(w, 400, "price must be $3 to $500")
 			return
 		}
-		// Ryan: always check purchase history; resending what a fan owns causes refunds.
+		// Ryan (pilot): show clearly whether this was already sent or bought, but never block the send.
 		for _, id := range ids {
-			if sent, bought := s.priorSend(r.Context(), c.ID, id); sent && !in.Force {
-				msg := "You already sent this to this fan."
+			if sent, bought := s.priorSend(r.Context(), c.ID, id); sent {
+				warning = "You already sent this to this fan."
 				if bought {
-					msg = "This fan already bought this. Resending it can cause a refund."
+					warning = "This fan already bought this. Resending it can cause a refund."
 				}
-				writeJSON(w, 409, map[string]any{"error": msg, "code": "already_sent", "bought": bought})
-				return
 			}
 		}
 	} else {
@@ -342,7 +346,8 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		automation_paused = automation_paused OR $3, pause_reason = CASE WHEN $3 AND NOT automation_paused THEN 'Human replied' ELSE pause_reason END
 		WHERE id=$1`, c.ID, truncate(firstNonEmpty(in.Text, "Sent media"), 500), st.KillOnHumanReply)
 	s.hub.publish(m.WorkspaceID, event{Type: "message", ID: c.ID})
-	writeJSON(w, 201, map[string]any{"ok": true, "message": msg})
+	s.clearReplying(m.WorkspaceID, c.ID)
+	writeJSON(w, 201, map[string]any{"ok": true, "message": msg, "warning": warning})
 }
 
 // PATCH /w/{ws}/conversations/{id} {tags?, notes?, automationPaused?, pauseMinutes?}

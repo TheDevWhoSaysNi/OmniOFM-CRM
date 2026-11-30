@@ -9,12 +9,14 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/mail"
 	"strings"
 	"time"
 
 	firebase "firebase.google.com/go/v4"
 	fbauth "firebase.google.com/go/v4/auth"
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/crypto/bcrypt"
 	"google.golang.org/api/option"
 )
 
@@ -104,6 +106,10 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid request")
 		return
 	}
+	if s.auth == nil {
+		fail(w, 503, "Google sign-in is not configured")
+		return
+	}
 	tok, err := s.auth.client.VerifyIDTokenAndCheckRevoked(r.Context(), in.IDToken)
 	if err != nil {
 		fail(w, 401, "invalid token")
@@ -127,16 +133,30 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	photo, _ := tok.Claims["picture"].(string)
 
+	// Link to an existing email/password account with the same email, else upsert by firebase uid.
 	var userID string
 	err = s.db.QueryRow(r.Context(), `
-		INSERT INTO crm_users(firebase_uid,email,name,photo_url,email_verified) VALUES ($1,lower($2),$3,$4,$5)
-		ON CONFLICT (firebase_uid) DO UPDATE SET email=lower($2),
-		  name=CASE WHEN $3<>'' THEN $3 ELSE crm_users.name END, photo_url=$4, email_verified=$5, last_seen_at=now()
-		RETURNING id`, tok.UID, email, name, photo, verified).Scan(&userID)
+		UPDATE crm_users SET firebase_uid=$1, name=CASE WHEN name='' THEN $3 ELSE name END,
+		  photo_url=$4, email_verified=$5, last_seen_at=now()
+		WHERE firebase_uid IS NULL AND lower(email)=lower($2) RETURNING id`,
+		tok.UID, email, name, photo, verified).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = s.db.QueryRow(r.Context(), `
+			INSERT INTO crm_users(firebase_uid,email,name,photo_url,email_verified) VALUES ($1,lower($2),$3,$4,$5)
+			ON CONFLICT (firebase_uid) DO UPDATE SET email=lower($2),
+			  name=CASE WHEN $3<>'' THEN $3 ELSE crm_users.name END, photo_url=$4, email_verified=$5, last_seen_at=now()
+			RETURNING id`, tok.UID, email, name, photo, verified).Scan(&userID)
+	}
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
+	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": provider})
+	s.issueSession(w, r, userID)
+}
+
+// issueSession creates a session row and sets the cookie.
+func (s *Server) issueSession(w http.ResponseWriter, r *http.Request, userID string) {
 	token := newToken()
 	if _, err := s.db.Exec(r.Context(), `INSERT INTO crm_sessions(user_id,token_hash,expires_at) VALUES ($1,$2,$3)`,
 		userID, hashToken(token), time.Now().Add(sessionTTL)); err != nil {
@@ -144,7 +164,6 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.db.Exec(r.Context(), `DELETE FROM crm_sessions WHERE expires_at < now()`)
-	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": provider})
 	s.setCookie(w, token, int(sessionTTL.Seconds()))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -196,3 +215,81 @@ func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
+
+func validEmail(e string) bool {
+	a, err := mail.ParseAddress(e)
+	return err == nil && a.Address == e && len(e) <= 254
+}
+
+// POST /api/crm/auth/register {name,email,password}
+func (s *Server) register(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Name, Email, Password string }
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	in.Email = strings.ToLower(strings.TrimSpace(in.Email))
+	in.Name = strings.TrimSpace(in.Name)
+	if !validEmail(in.Email) || len(in.Name) > 100 {
+		fail(w, 400, "invalid email or name")
+		return
+	}
+	if len(in.Password) < 8 || len(in.Password) > 72 {
+		fail(w, 400, "Password must be 8-72 characters.")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(in.Password), bcrypt.DefaultCost)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	var userID string
+	err = s.db.QueryRow(r.Context(), `
+		INSERT INTO crm_users(email,name,password_hash) VALUES ($1,$2,$3)
+		ON CONFLICT DO NOTHING RETURNING id`, in.Email, in.Name, string(hash)).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		fail(w, 409, "An account with this email already exists. Log in instead.")
+		return
+	}
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	s.audit(r, nil, &userID, "auth.register", map[string]any{"provider": "password"})
+	s.issueSession(w, r, userID)
+}
+
+// POST /api/crm/auth/login {email,password}
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var in struct{ Email, Password string }
+	if err := readJSON(r, &in); err != nil {
+		fail(w, 400, "invalid request")
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(in.Email))
+	var userID string
+	var hash *string
+	err := s.db.QueryRow(r.Context(), `SELECT id,password_hash FROM crm_users WHERE lower(email)=$1 ORDER BY (password_hash IS NULL) LIMIT 1`, email).Scan(&userID, &hash)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		serverError(w, r, err)
+		return
+	}
+	// Always run bcrypt so response time doesn't reveal whether the email exists.
+	h := dummyHash
+	if hash != nil {
+		h = *hash
+	}
+	ok := bcrypt.CompareHashAndPassword([]byte(h), []byte(in.Password)) == nil && hash != nil
+	if !ok {
+		fail(w, 401, "Wrong email or password.")
+		return
+	}
+	s.db.Exec(r.Context(), `UPDATE crm_users SET last_seen_at=now() WHERE id=$1`, userID)
+	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": "password"})
+	s.issueSession(w, r, userID)
+}
+
+var dummyHash = func() string {
+	b, _ := bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
+	return string(b)
+}()

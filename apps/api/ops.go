@@ -98,6 +98,10 @@ type Campaign struct {
 	AutoUnsend  bool       `json:"autoUnsend"`
 	UnsentCount int        `json:"unsentCount"`
 	CreatedAt   time.Time  `json:"createdAt"`
+	// Random lists, and when to unsend unanswered messages (8-20h, before Fanvue's 24h limit).
+	AudienceLimit    int  `json:"audienceLimit"`
+	UnsendAfterHours int  `json:"unsendAfterHours"`
+	UnsendRead       bool `json:"unsendRead"` // also unsend messages the fan read but did not answer
 }
 
 // segmentSQL picks the audience. Ryan's rule: whales get personal messages only, and the
@@ -111,7 +115,7 @@ func segmentSQL(seg string, _ int64) string {
 		return "v.total_spend_cents = 0" + never
 	case "ghosts":
 		return "'Ghost' = ANY(v.tags)" + never
-	case "all":
+	case "all", "random":
 		return "true" + never
 	// Smart Lists (from the synced Fanvue insights).
 	case "spend100":
@@ -128,10 +132,15 @@ func segmentSQL(seg string, _ int64) string {
 	return ""
 }
 
-func (s *Server) audienceIDs(ctx context.Context, wsID string, creatorID *string, seg string) []string {
+// A random list picks `limit` fans at random each time it is built.
+func (s *Server) audienceIDs(ctx context.Context, wsID string, creatorID *string, seg string, limit int) []string {
 	whale := s.settings(ctx, wsID).SpendKillDollars * 100
+	tail := ""
+	if seg == "random" && limit > 0 {
+		tail = fmt.Sprintf(" ORDER BY random() LIMIT %d", limit)
+	}
 	rows, err := s.db.Query(ctx, `SELECT v.id FROM crm_conversations v JOIN crm_creators c ON c.id=v.creator_id
-		WHERE v.workspace_id=$1 AND c.active AND ($2::uuid IS NULL OR v.creator_id=$2) AND `+segmentSQL(seg, whale), wsID, creatorID)
+		WHERE v.workspace_id=$1 AND c.active AND ($2::uuid IS NULL OR v.creator_id=$2) AND `+segmentSQL(seg, whale)+tail, wsID, creatorID)
 	if err != nil {
 		return nil
 	}
@@ -142,11 +151,11 @@ func (s *Server) audienceIDs(ctx context.Context, wsID string, creatorID *string
 func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 	m := currentMember(r)
 	rows, _ := s.db.Query(r.Context(), `SELECT k.id,k.name,k.creator_id,coalesce(c.display_name,'All creators'),k.segment,k.message,k.status,
-		k.sent_count,k.failed_count,k.sent_at,k.created_at,k.scheduled_at,k.auto_unsend,k.unsent_count FROM crm_campaigns k LEFT JOIN crm_creators c ON c.id=k.creator_id
+		k.sent_count,k.failed_count,k.sent_at,k.created_at,k.scheduled_at,k.auto_unsend,k.unsent_count,k.audience_limit,k.unsend_after_hours,k.unsend_read FROM crm_campaigns k LEFT JOIN crm_creators c ON c.id=k.creator_id
 		WHERE k.workspace_id=$1 ORDER BY k.created_at DESC`, m.WorkspaceID)
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Campaign, error) {
 		var x Campaign
-		return x, row.Scan(&x.ID, &x.Name, &x.CreatorID, &x.CreatorName, &x.Segment, &x.Message, &x.Status, &x.SentCount, &x.FailedCount, &x.SentAt, &x.CreatedAt, &x.ScheduledAt, &x.AutoUnsend, &x.UnsentCount)
+		return x, row.Scan(&x.ID, &x.Name, &x.CreatorID, &x.CreatorName, &x.Segment, &x.Message, &x.Status, &x.SentCount, &x.FailedCount, &x.SentAt, &x.CreatedAt, &x.ScheduledAt, &x.AutoUnsend, &x.UnsentCount, &x.AudienceLimit, &x.UnsendAfterHours, &x.UnsendRead)
 	})
 	if err != nil {
 		serverError(w, r, err)
@@ -154,7 +163,7 @@ func (s *Server) listCampaigns(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := range list {
 		if list[i].Status == "draft" {
-			list[i].Audience = len(s.audienceIDs(r.Context(), m.WorkspaceID, list[i].CreatorID, list[i].Segment))
+			list[i].Audience = len(s.audienceIDs(r.Context(), m.WorkspaceID, list[i].CreatorID, list[i].Segment, list[i].AudienceLimit))
 		}
 	}
 	writeJSON(w, 200, map[string]any{"campaigns": list})
@@ -169,7 +178,11 @@ func (s *Server) createCampaign(w http.ResponseWriter, r *http.Request) {
 		Segment     string  `json:"segment"`
 		Message     string  `json:"message"`
 		ScheduledAt string  `json:"scheduledAt"` // RFC3339; empty = draft to send by hand
-		AutoUnsend  *bool   `json:"autoUnsend"`  // default true: unsend if not opened in ~24h
+		AutoUnsend  *bool   `json:"autoUnsend"`  // default true: unsend unanswered messages
+		// Random list size, and when to unsend (8-20h after sending, default 12h).
+		AudienceLimit    int  `json:"audienceLimit"`
+		UnsendAfterHours int  `json:"unsendAfterHours"`
+		UnsendRead       bool `json:"unsendRead"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
@@ -178,6 +191,17 @@ func (s *Server) createCampaign(w http.ResponseWriter, r *http.Request) {
 	in.Name, in.Message = strings.TrimSpace(in.Name), strings.TrimSpace(in.Message)
 	if in.Name == "" || len(in.Name) > 80 || in.Message == "" || len(in.Message) > 2000 || segmentSQL(in.Segment, 0) == "" {
 		fail(w, 400, "name, audience and message are required (whales are never mass messaged)")
+		return
+	}
+	if in.UnsendAfterHours == 0 {
+		in.UnsendAfterHours = 12
+	}
+	if in.UnsendAfterHours < 8 || in.UnsendAfterHours > 20 {
+		fail(w, 400, "unsend time must be 8 to 20 hours after sending")
+		return
+	}
+	if in.Segment == "random" && (in.AudienceLimit < 10 || in.AudienceLimit > 5000) {
+		fail(w, 400, "a random list needs 10 to 5000 fans")
 		return
 	}
 	var when *time.Time
@@ -205,9 +229,10 @@ func (s *Server) createCampaign(w http.ResponseWriter, r *http.Request) {
 	if when != nil {
 		status = "scheduled"
 	}
-	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_campaigns(workspace_id,name,creator_id,segment,message,created_by,scheduled_at,status,auto_unsend)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-		m.WorkspaceID, in.Name, in.CreatorID, in.Segment, in.Message, u.ID, when, status, in.AutoUnsend == nil || *in.AutoUnsend).Scan(&id); err != nil {
+	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_campaigns(workspace_id,name,creator_id,segment,message,created_by,scheduled_at,status,auto_unsend,audience_limit,unsend_after_hours,unsend_read)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+		m.WorkspaceID, in.Name, in.CreatorID, in.Segment, in.Message, u.ID, when, status, in.AutoUnsend == nil || *in.AutoUnsend,
+		in.AudienceLimit, in.UnsendAfterHours, in.UnsendRead).Scan(&id); err != nil {
 		serverError(w, r, err)
 		return
 	}
@@ -219,12 +244,12 @@ func (s *Server) sendCampaign(w http.ResponseWriter, r *http.Request) {
 	m, u := currentMember(r), currentUser(r)
 	var k Campaign
 	err := s.db.QueryRow(r.Context(), `UPDATE crm_campaigns SET status='sending' WHERE id::text=$1 AND workspace_id=$2 AND status IN ('draft','scheduled')
-		RETURNING id,creator_id,segment,message`, chiParam(r, "id"), m.WorkspaceID).Scan(&k.ID, &k.CreatorID, &k.Segment, &k.Message)
+		RETURNING id,creator_id,segment,message,audience_limit`, chiParam(r, "id"), m.WorkspaceID).Scan(&k.ID, &k.CreatorID, &k.Segment, &k.Message, &k.AudienceLimit)
 	if err != nil {
 		fail(w, 409, "campaign not found or already sent")
 		return
 	}
-	ids := s.audienceIDs(r.Context(), m.WorkspaceID, k.CreatorID, k.Segment)
+	ids := s.audienceIDs(r.Context(), m.WorkspaceID, k.CreatorID, k.Segment, k.AudienceLimit)
 	s.audit(r, &m.WorkspaceID, &u.ID, "campaign.send", map[string]any{"id": k.ID, "audience": len(ids)})
 	go s.runCampaign(m.WorkspaceID, &u.ID, k, ids)
 	writeJSON(w, 202, map[string]any{"ok": true, "audience": len(ids)})
@@ -260,7 +285,7 @@ func (s *Server) campaignLoop(ctx context.Context) {
 	defer t.Stop()
 	for n := 0; ; n++ {
 		rows, err := s.db.Query(ctx, `UPDATE crm_campaigns SET status='sending' WHERE status='scheduled' AND scheduled_at <= now()
-			RETURNING id, workspace_id, creator_id, segment, message, created_by`)
+			RETURNING id, workspace_id, creator_id, segment, message, created_by, audience_limit`)
 		if err == nil {
 			type due struct {
 				k    Campaign
@@ -270,13 +295,13 @@ func (s *Server) campaignLoop(ctx context.Context) {
 			var list []due
 			for rows.Next() {
 				var d due
-				if rows.Scan(&d.k.ID, &d.ws, &d.k.CreatorID, &d.k.Segment, &d.k.Message, &d.user) == nil {
+				if rows.Scan(&d.k.ID, &d.ws, &d.k.CreatorID, &d.k.Segment, &d.k.Message, &d.user, &d.k.AudienceLimit) == nil {
 					list = append(list, d)
 				}
 			}
 			rows.Close()
 			for _, d := range list {
-				go s.runCampaign(d.ws, d.user, d.k, s.audienceIDs(ctx, d.ws, d.k.CreatorID, d.k.Segment))
+				go s.runCampaign(d.ws, d.user, d.k, s.audienceIDs(ctx, d.ws, d.k.CreatorID, d.k.Segment, d.k.AudienceLimit))
 			}
 		}
 		if n%10 == 0 {
@@ -290,25 +315,40 @@ func (s *Server) campaignLoop(ctx context.Context) {
 	}
 }
 
-// unsendUnread deletes mass messages the fan hasn't opened after 24h (Ryan's rule).
+// unsendUnread is the cleanup job (Ryan): each mass message is unsent 8-20h after sending (the campaign's own setting), before
+// Fanvue's 24h limit, so daily messages do not pile up. A fan who answered keeps their message. Unread messages are always
+// unsent; read-but-unanswered ones only when the campaign has "also unsend read" on.
 func (s *Server) unsendUnread(ctx context.Context) {
-	rows, err := s.db.Query(ctx, `SELECT m.id, m.conversation_id, m.external_id, m.campaign_id FROM crm_messages m
-		JOIN crm_campaigns k ON k.id=m.campaign_id
-		WHERE k.auto_unsend AND m.unsent_at IS NULL AND m.external_id IS NOT NULL
-		AND m.created_at < now() - interval '24 hours' AND m.created_at > now() - interval '72 hours' LIMIT 200`)
+	s.unsendMessages(ctx, false, `k.auto_unsend AND m.created_at < now() - make_interval(hours => k.unsend_after_hours)`)
+}
+
+// unsendMessages unsends unanswered mass messages that match `where`. manual = the Unsend button: read-but-unanswered go too.
+func (s *Server) unsendMessages(ctx context.Context, manual bool, where string, args ...any) int {
+	rows, err := s.db.Query(ctx, `SELECT m.id, m.conversation_id, m.external_id, m.campaign_id, k.unsend_read,
+			EXISTS(SELECT 1 FROM crm_messages f WHERE f.conversation_id=m.conversation_id AND f.sender='fan' AND f.created_at > m.created_at)
+		FROM crm_messages m JOIN crm_campaigns k ON k.id=m.campaign_id
+		WHERE m.unsent_at IS NULL AND m.external_id IS NOT NULL AND m.created_at > now() - interval '24 hours' AND `+where+` LIMIT 200`, args...)
 	if err != nil {
-		return
+		return 0
 	}
-	type row struct{ id, conv, ext, camp string }
+	type row struct {
+		id, conv, ext, camp string
+		unsendRead, replied bool
+	}
 	var list []row
 	for rows.Next() {
 		var x row
-		if rows.Scan(&x.id, &x.conv, &x.ext, &x.camp) == nil {
+		if rows.Scan(&x.id, &x.conv, &x.ext, &x.camp, &x.unsendRead, &x.replied) == nil {
 			list = append(list, x)
 		}
 	}
 	rows.Close()
+	done := 0
 	for _, x := range list {
+		if x.replied { // the fan answered: keep it, never check again
+			s.db.Exec(ctx, `UPDATE crm_messages SET unsent_at='epoch' WHERE id=$1`, x.id)
+			continue
+		}
 		token, base, _, fanExt, err := s.fanvueTarget(ctx, x.conv)
 		if err != nil {
 			continue
@@ -318,18 +358,40 @@ func (s *Server) unsendUnread(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		if read, _ := msg["isRead"].(bool); read {
-			s.db.Exec(ctx, `UPDATE crm_messages SET unsent_at='epoch' WHERE id=$1`, x.id) // read: keep, never check again
+		read, _ := msg["isRead"].(bool)
+		if read && !manual && !x.unsendRead {
+			s.db.Exec(ctx, `UPDATE crm_messages SET unsent_at='epoch' WHERE id=$1`, x.id) // read and this campaign keeps those
 			continue
 		}
 		if _, err := fanvueDo(ctx, token, "DELETE", path, nil, nil); err != nil {
 			log.Printf("unsend %s: %v", x.id, err)
 			continue
 		}
-		s.db.Exec(ctx, `UPDATE crm_messages SET unsent_at=now(), text='[unsent: not opened in 24h]' WHERE id=$1`, x.id)
+		label := "[unsent: not opened]"
+		if read {
+			label = "[unsent: read, no reply]"
+		}
+		s.db.Exec(ctx, `UPDATE crm_messages SET unsent_at=now(), text=$2 WHERE id=$1`, x.id, label)
 		s.db.Exec(ctx, `UPDATE crm_campaigns SET unsent_count=unsent_count+1 WHERE id=$1`, x.camp)
+		done++
 		time.Sleep(500 * time.Millisecond)
 	}
+	return done
+}
+
+// POST /w/{ws}/campaigns/{id}/unsend — admin+. Unsends this campaign's unanswered messages now (read or not), in the background.
+func (s *Server) unsendCampaign(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	var ok bool
+	s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_campaigns WHERE id::text=$1 AND workspace_id=$2 AND status IN ('sent','sending'))`, chiParam(r, "id"), m.WorkspaceID).Scan(&ok)
+	if !ok {
+		fail(w, 404, "campaign not found or not sent yet")
+		return
+	}
+	id := chiParam(r, "id")
+	s.audit(r, &m.WorkspaceID, &u.ID, "campaign.unsend", map[string]any{"id": id})
+	go s.unsendMessages(context.Background(), true, `m.campaign_id::text=$1`, id)
+	writeJSON(w, 202, map[string]any{"ok": true})
 }
 
 // DELETE /w/{ws}/campaigns/{id} — drafts only.

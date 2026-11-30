@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useState } from "react"
-import { Loader2, Plus, Send, Trash2 } from "lucide-react"
+import { Loader2, Plus, Send, Trash2, Undo2 } from "lucide-react"
 import { toast } from "sonner"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -15,20 +15,21 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { useWorkspace } from "@/components/workspace-provider"
-import { api, ApiError } from "@/lib/api"
+import { api, ApiError, roleRank } from "@/lib/api"
 import { campaigns as mockCampaigns, scripts as mockScripts } from "@/lib/mock"
 
 type Campaign = {
   id: string; name: string; creatorId: string | null; creatorName: string; segment: string; message: string
   status: string; sentCount: number; failedCount: number; audience: number; sentAt: string | null; createdAt: string
   scheduledAt?: string | null; autoUnsend?: boolean; unsentCount?: number
+  audienceLimit?: number; unsendAfterHours?: number; unsendRead?: boolean
 }
 type Script = { id: string; shortcut: string; category: string; body: string; priceCents: number }
 type Creator = { id: string; displayName: string }
 
 // Whales and the "No mass" list are always left out (Ryan: whales get personal messages only).
 const segments: Record<string, string> = {
-  all: "All fans", spenders: "Spent anything", no_spend: "Never spent", ghosts: "Ghosts (silent fans)",
+  all: "All fans", random: "Random list", spenders: "Spent anything", no_spend: "Never spent", ghosts: "Ghosts (silent fans)",
   spend100: "Smart list · Spent $100+", spend500: "Smart list · Spent $500+", sub3m: "Smart list · Subscribed 3+ months",
   renewing: "Smart list · Renews in 7 days", expired: "Smart list · Expired subscribers",
 }
@@ -48,6 +49,9 @@ function NewCampaign({ base, creators, onDone }: { base: string; creators: Creat
   const [message, setMessage] = useState("")
   const [when, setWhen] = useState("")
   const [autoUnsend, setAutoUnsend] = useState(true)
+  const [limit, setLimit] = useState("100") // random list size
+  const [hours, setHours] = useState("12") // unsend unanswered messages this long after sending
+  const [unsendRead, setUnsendRead] = useState(false)
   const [busy, setBusy] = useState(false)
 
   async function save() {
@@ -55,6 +59,7 @@ function NewCampaign({ base, creators, onDone }: { base: string; creators: Creat
     try {
       await api(`${base}/campaigns`, { method: "POST", body: {
         name, creatorId: creatorId === "all" ? null : creatorId, segment, message, autoUnsend,
+        unsendAfterHours: Number(hours), unsendRead, ...(segment === "random" ? { audienceLimit: Number(limit) } : {}),
         ...(when ? { scheduledAt: new Date(when).toISOString() } : {}),
       } })
       toast.success(when ? "Scheduled" : "Draft saved")
@@ -91,14 +96,34 @@ function NewCampaign({ base, creators, onDone }: { base: string; creators: Creat
               </div>
             </div>
             <div className="grid gap-2"><Label>Message</Label><Textarea maxLength={2000} placeholder="Hey babe, I've got something special for you tonight…" value={message} onChange={(e) => setMessage(e.target.value)} /></div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-2"><Label>Schedule (optional)</Label>
-                <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
-              </div>
-              <label className="flex items-end gap-2 pb-2 text-sm">
+            {segment === "random" && (
+              <div className="grid gap-2"><Label>How many fans (random pick)</Label>
+                <Input type="number" min={10} max={5000} value={limit} onChange={(e) => setLimit(e.target.value)} /></div>
+            )}
+            <div className="grid gap-2"><Label>Schedule (optional)</Label>
+              <Input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+            </div>
+            <div className="grid gap-2 rounded-lg border p-3">
+              <label className="flex items-center gap-2 text-sm">
                 <input type="checkbox" className="size-4" checked={autoUnsend} onChange={(e) => setAutoUnsend(e.target.checked)} />
-                Unsend if not opened in 24h
+                Unsend unanswered messages
               </label>
+              {autoUnsend && (
+                <>
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <span>after</span>
+                    <Select value={hours} onValueChange={setHours}><SelectTrigger size="sm" className="w-24"><SelectValue /></SelectTrigger>
+                      <SelectContent>{Array.from({ length: 13 }, (_, i) => String(8 + i)).map((h) => <SelectItem key={h} value={h}>{h} hours</SelectItem>)}</SelectContent>
+                    </Select>
+                    <span>(before Fanvue&apos;s 24h limit)</span>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" className="size-4" checked={unsendRead} onChange={(e) => setUnsendRead(e.target.checked)} />
+                    Also unsend messages the fan read but did not answer
+                  </label>
+                  <p className="text-xs text-muted-foreground">Unread messages are always unsent. Fans who answered keep their message.</p>
+                </>
+              )}
             </div>
           </div>
           <DialogFooter><Button onClick={save} disabled={busy || !name.trim() || !message.trim()}>{busy && <Loader2 className="animate-spin" />} {when ? "Schedule" : "Save draft"}</Button></DialogFooter>
@@ -155,6 +180,8 @@ export default function CampaignsPage() {
   const { workspace } = useWorkspace()
   const demo = workspace.id === "demo"
   const base = `/w/${workspace.slug}`
+  // Pilot (Ryan): only QC (owners and admins) schedules, sends and unsends mass messages. Selected chatters may get this later.
+  const canMass = roleRank[workspace.role] >= roleRank.admin
   const [campaigns, setCampaigns] = useState<Campaign[]>(demo ? demoCampaigns : [])
   const [scripts, setScripts] = useState<Script[]>(demo ? demoScripts : [])
   const [creators, setCreators] = useState<Creator[]>([])
@@ -198,7 +225,7 @@ export default function CampaignsPage() {
 
   return (
     <>
-      <PageHeader title="Campaigns" description="Mass DMs and saved scripts">{!demo && <NewCampaign base={base} creators={creators} onDone={load} />}</PageHeader>
+      <PageHeader title="Campaigns" description="Mass DMs and saved scripts">{!demo && canMass && <NewCampaign base={base} creators={creators} onDone={load} />}</PageHeader>
       <PageBody>
         <Tabs defaultValue="mass">
           <TabsList><TabsTrigger value="mass">Mass DMs</TabsTrigger><TabsTrigger value="scripts">Scripts</TabsTrigger></TabsList>
@@ -212,13 +239,13 @@ export default function CampaignsPage() {
                     <TableRow key={c.id}>
                       <TableCell>
                         <div className="font-medium">{c.name}</div>
-                        <div className="text-xs text-muted-foreground">{c.creatorName} · {c.sentAt ? new Date(c.sentAt).toLocaleString() : c.scheduledAt ? `scheduled ${new Date(c.scheduledAt).toLocaleString()}` : "not sent"}</div>
+                        <div className="text-xs text-muted-foreground">{c.creatorName}{c.autoUnsend ? ` · unsends unanswered after ${c.unsendAfterHours ?? 12}h${c.unsendRead ? " (also read)" : ""}` : ""} · {c.sentAt ? new Date(c.sentAt).toLocaleString() : c.scheduledAt ? `scheduled ${new Date(c.scheduledAt).toLocaleString()}` : "not sent"}</div>
                       </TableCell>
                       <TableCell><Badge variant="outline">{segments[c.segment] ?? c.segment}</Badge>{(c.status === "draft" || c.status === "scheduled") && <span className="ml-2 text-xs text-muted-foreground">{c.audience} fans</span>}</TableCell>
-                      <TableCell>{c.sentCount.toLocaleString()}{c.failedCount > 0 && <span className="ml-1 text-xs text-destructive">({c.failedCount} failed)</span>}{(c.unsentCount ?? 0) > 0 && <span className="ml-1 text-xs text-muted-foreground">({c.unsentCount} unsent, not opened)</span>}</TableCell>
+                      <TableCell>{c.sentCount.toLocaleString()}{c.failedCount > 0 && <span className="ml-1 text-xs text-destructive">({c.failedCount} failed)</span>}{(c.unsentCount ?? 0) > 0 && <span className="ml-1 text-xs text-muted-foreground">({c.unsentCount} unsent)</span>}</TableCell>
                       <TableCell><Badge variant={statusVariant[c.status]} className="capitalize">{c.status === "sending" && <Loader2 className="animate-spin" />}{c.status}</Badge></TableCell>
                       <TableCell className="text-right">
-                        {(c.status === "draft" || c.status === "scheduled") && !demo && (
+                        {(c.status === "draft" || c.status === "scheduled") && !demo && canMass && (
                           <div className="flex justify-end gap-1">
                             <Button size="sm" variant="outline" className="h-7" disabled={c.audience === 0}
                               onClick={() => confirm(`Send "${c.name}" to ${c.audience} fans now? This can't be undone.`) && act(() => api(`${base}/campaigns/${c.id}/send`, { method: "POST" }), "Sending started")}>
@@ -229,6 +256,12 @@ export default function CampaignsPage() {
                               <Trash2 />
                             </Button>
                           </div>
+                        )}
+                        {c.status === "sent" && !demo && canMass && (
+                          <Button size="sm" variant="outline" className="h-7"
+                            onClick={() => confirm(`Unsend the messages of "${c.name}" that fans have not answered? This includes ones that were read.`) && act(() => api(`${base}/campaigns/${c.id}/unsend`, { method: "POST" }), "Unsending started")}>
+                            <Undo2 /> Unsend unanswered
+                          </Button>
                         )}
                       </TableCell>
                     </TableRow>

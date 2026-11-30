@@ -72,7 +72,7 @@ const PAUSE_OPTIONS = [
   { value: "60", label: "Pause 1 hour", minutes: 60, short: "1 hour" },
   { value: "240", label: "Pause 4 hours", minutes: 240, short: "4 hours" },
 ]
-import { api, ApiError } from "@/lib/api"
+import { api } from "@/lib/api"
 import { readCachedChats, readCachedMsgs, saveCachedChats, saveCachedMsgs, updateCachedChatsInWorkspace } from "@/lib/inbox-cache"
 import { initials } from "@/lib/mock"
 import { cn } from "@/lib/utils"
@@ -82,7 +82,7 @@ type Conv = {
   lastMessage: string; lastMessageAt: string | null; lastSender: string; unread: number; needsHuman: boolean
   automationPaused: boolean; pauseReason: string; pausedUntil?: string | null; totalSpendCents: number; tags: string[]; notes: string
   lawn?: Lawn
-  insights?: FanInsights | null; online?: boolean; lastSeenAt?: string | null; topSpender?: boolean
+  replyingBy?: string; insights?: FanInsights | null; online?: boolean; lastSeenAt?: string | null; topSpender?: boolean
 }
 type Msg = {
   id: string; sender: string; sentByName: string; text: string; tipCents: number; priceCents: number; vaultTitle: string
@@ -151,6 +151,12 @@ export function LiveInbox() {
   }, [])
   const [find, setFind] = useState<string | null>(null) // search inside the open chat (null = closed)
   const [ladder, setLadder] = useState<Ladder | null>(null)
+  const [prior, setPrior] = useState<Record<string, string>>({}) // vault items already sent / bought in the open chat
+  // Who is typing a reply in which chat (a teammate, not me). Everyone can open every chat; this only shows who is on it.
+  const [replying, setReplying] = useState<Record<string, string>>({})
+  const typedAtRef = useRef(0)
+  const userIdRef = useRef(user.id)
+  const whoReplies = (c: { id: string; replyingBy?: string }) => (c.id in replying ? replying[c.id] : c.replyingBy) || ""
   const [vaultOpen, setVaultOpen] = useState(false)
   const [botSheet, setBotSheet] = useState(false)
   const [profileSheet, setProfileSheet] = useState(false)
@@ -243,7 +249,7 @@ export function LiveInbox() {
     const seq = ++chatSeqRef.current
     if (!quiet) setLoadingChat(true)
     setSyncingMsgs(true)
-    return api<{ conversation: Conv; messages: Msg[]; syncWarning?: string; ladder?: Ladder }>(`${base}/conversations/${id}`)
+    return api<{ conversation: Conv; messages: Msg[]; syncWarning?: string; ladder?: Ladder; priorAssets?: Record<string, string> }>(`${base}/conversations/${id}`)
       .then((d) => {
         if (activeRef.current !== id || seq !== chatSeqRef.current) return
         const conv = { ...d.conversation, unread: 0 }
@@ -253,6 +259,7 @@ export function LiveInbox() {
           ? olderRef.current.msgs.filter((m) => m.createdAt < d.messages[0].createdAt) : []
         setMsgs([...kept, ...d.messages])
         setLadder(d.ladder ?? null)
+        setPrior(d.priorAssets ?? {})
         setWarning(d.syncWarning ?? "")
         setList((prev) => prev?.map((c) => (c.id === id ? conv : c)) ?? prev)
         updateCachedChatsInWorkspace<Conv>(workspace.slug, (rows) =>
@@ -298,7 +305,14 @@ export function LiveInbox() {
     }
     es.onmessage = (e) => {
       try {
-        const ev = JSON.parse(e.data) as { type: string; id?: string }
+        const ev = JSON.parse(e.data) as { type: string; id?: string; by?: string; data?: string }
+        if (ev.type === "presence" && ev.id) {
+          // A teammate started or stopped typing: only update the label, no refetch while they type.
+          if (ev.by === userIdRef.current) return
+          if (ev.data) setReplying((p) => ({ ...p, [ev.id!]: ev.data! }))
+          else { setReplying((p) => { const n = { ...p }; delete n[ev.id!]; return n }); void loadList() }
+          return
+        }
         void loadList()
         if (activeRef.current && (!ev.id || ev.id === activeRef.current)) {
           void loadChat(activeRef.current, true)
@@ -620,7 +634,9 @@ export function LiveInbox() {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <p className={cn("flex min-w-0 flex-1 items-center gap-1 truncate text-xs", c.unread > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
-                    {c.lastMessage === "[media]" ? <><ImageIcon className="size-3.5 shrink-0" />Media</> : c.lastMessage || <span className="italic">No messages yet</span>}
+                    {whoReplies(c)
+                      ? <span className="truncate font-medium text-brand">{whoReplies(c)} is replying…</span>
+                      : c.lastMessage === "[media]" ? <><ImageIcon className="size-3.5 shrink-0" />Media</> : c.lastMessage || <span className="italic">No messages yet</span>}
                   </p>
                   <span className={cn("shrink-0 text-[11px]", c.unread > 0 ? "text-brand" : "text-muted-foreground")}>{ago(c.lastMessageAt)}</span>
                   {c.unread > 0
@@ -675,6 +691,7 @@ export function LiveInbox() {
               </div>
               <div className="mt-1.5 flex min-w-0 items-center gap-2.5 px-1 text-xs text-muted-foreground md:pl-3">
                 {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
+                {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
                 {active.online ? (
                   <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
                 ) : active.lastSeenAt ? (
@@ -867,7 +884,14 @@ export function LiveInbox() {
                 className="min-h-16 resize-none"
                 maxLength={4000}
                 value={text}
-                onChange={(e) => setText(e.target.value)}
+                onChange={(e) => {
+                  setText(e.target.value)
+                  // Tell teammates I am replying (every ~4s while typing).
+                  if (e.target.value && active && Date.now() - typedAtRef.current > 4000) {
+                    typedAtRef.current = Date.now()
+                    void api(`${base}/conversations/${active.id}/typing`, { method: "POST" }).catch(() => {})
+                  }
+                }}
                 onKeyDown={(e) => {
                   // "/" shortcut open: Enter or Tab drops in the first matching script instead of sending.
                   if (scriptMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) { e.preventDefault(); setText(scriptMatches[0].body); return }
@@ -898,7 +922,7 @@ export function LiveInbox() {
       </div>
 
       {active && vaultOpen && (
-        <VaultSendDialog base={base} conv={active} ladder={ladder} caption={text} onClose={() => setVaultOpen(false)}
+        <VaultSendDialog base={base} conv={active} ladder={ladder} prior={prior} caption={text} onClose={() => setVaultOpen(false)}
           onSent={() => { setVaultOpen(false); setText(""); void loadChat(active.id, true); void loadList() }} />
       )}
       {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} />}
@@ -1126,16 +1150,15 @@ function ShiftNotes({ base }: { base: string }) {
   )
 }
 
-// Send vault media / PPV (Ryan: price ladder, and always check purchase history before sending).
-function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
-  base: string; conv: Conv; ladder: Ladder | null; caption: string; onClose: () => void; onSent: () => void
+// Send vault media / PPV (Ryan: price ladder; show what was already sent or bought, never block).
+function VaultSendDialog({ base, conv, ladder, prior, caption, onClose, onSent }: {
+  base: string; conv: Conv; ladder: Ladder | null; prior: Record<string, string>; caption: string; onClose: () => void; onSent: () => void
 }) {
   const [assets, setAssets] = useState<VaultAsset[] | null>(null)
   const [picks, setPicks] = useState<VaultAsset[]>([]) // 2+ items = a bundle in one PPV
   const [price, setPrice] = useState("")
   const [text, setText] = useState(caption)
   const [sending, setSending] = useState(false)
-  const [warnOwned, setWarnOwned] = useState("")
   useEffect(() => {
     api<{ assets: VaultAsset[] }>(`${base}/vault`)
       .then((d) => setAssets(d.assets.filter((a) => !a.creatorId || a.creatorId === conv.creatorId).sort((a, b) => a.priceCents - b.priceCents)))
@@ -1144,22 +1167,24 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
   function choose(a: VaultAsset) {
     const next = picks.some((p) => p.id === a.id) ? picks.filter((p) => p.id !== a.id) : picks.length < 10 ? [...picks, a] : picks
     setPicks(next)
-    setWarnOwned("")
     const sum = next.reduce((t, p) => t + p.priceCents, 0)
     setPrice(sum ? String(sum / 100) : "")
   }
   const cents = price.trim() ? Math.round(Number(price) * 100) : 0
   const priceError = price.trim() && (!Number.isFinite(cents) || cents < 300 || cents > 50000) ? "Price must be $3 to $500" : ""
-  async function sendIt(force = false) {
+  // Ryan (pilot): show what was already sent or bought, but never block sending.
+  const priorNote = picks.some((p) => prior[p.id] === "bought")
+    ? "This fan already bought this. Resending it can cause a refund."
+    : picks.some((p) => prior[p.id]) ? "You already sent this to this fan." : ""
+  async function sendIt() {
     if (!picks.length || priceError || sending) return
     setSending(true)
     try {
-      await api(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetIds: picks.map((p) => p.id), priceCents: cents, force } })
-      toast(cents ? `PPV sent for ${money(cents)}` : "Media sent")
+      const r = await api<{ warning?: string }>(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetIds: picks.map((p) => p.id), priceCents: cents } })
+      toast(cents ? `PPV sent for ${money(cents)}` : "Media sent", r.warning ? { description: r.warning } : undefined)
       onSent()
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setWarnOwned(e.message)
-      else toast.error(e instanceof Error ? e.message : "Not sent")
+      toast.error(e instanceof Error ? e.message : "Not sent")
     } finally {
       setSending(false)
     }
@@ -1190,6 +1215,11 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
                   : /* eslint-disable-next-line @next/next/no-img-element */ <img src={a.url} alt="" className="aspect-square w-full object-cover" />}
                 <div className="truncate px-1.5 py-1 text-[11px]">{a.title}</div>
                 {a.priceCents > 0 && <Badge className="absolute right-1 top-1 h-4 px-1 text-[10px]">{money(a.priceCents)}</Badge>}
+                {prior[a.id] && (
+                  <Badge className={cn("absolute bottom-6 left-1 h-4 px-1 text-[10px]", prior[a.id] === "bought" ? "bg-emerald-600 text-white" : "bg-amber-500 text-white")}>
+                    {prior[a.id] === "bought" ? "Bought" : "Sent"}
+                  </Badge>
+                )}
               </button>
             ))}
           </div>
@@ -1200,13 +1230,12 @@ function VaultSendDialog({ base, conv, ladder, caption, onClose, onSent }: {
             <Input placeholder="Caption (optional): a short tease works best" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
             <div className="flex items-center gap-2">
               <span className="text-sm text-muted-foreground">PPV price $</span>
-              <Input className="w-24" inputMode="decimal" placeholder="free" value={price} onChange={(e) => { setPrice(e.target.value); setWarnOwned("") }} />
+              <Input className="w-24" inputMode="decimal" placeholder="free" value={price} onChange={(e) => setPrice(e.target.value)} />
               {priceError && <span className="text-xs text-destructive">{priceError}</span>}
             </div>
-            {warnOwned && (
+            {priorNote && (
               <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="size-4 shrink-0" /> <span className="flex-1">{warnOwned}</span>
-                <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => sendIt(true)} disabled={sending}>Send anyway</Button>
+                <AlertTriangle className="size-4 shrink-0" /> <span className="flex-1">{priorNote} You can still send it.</span>
               </div>
             )}
             <Button className="w-full bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => sendIt()} disabled={sending || !!priceError}>
