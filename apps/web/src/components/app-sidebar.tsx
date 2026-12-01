@@ -13,7 +13,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { initials } from "@/lib/mock"
+import { initials } from "@/lib/utils"
 import { api, roleLabel, roleRank } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
 import { useWorkspace } from "@/components/workspace-provider"
@@ -175,9 +175,7 @@ export function AppSidebar({ ws }: { ws: string }) {
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-56">
                 <DropdownMenuLabel>My account</DropdownMenuLabel>
-                {workspace.id !== "demo" && (
-                  <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
-                )}
+                <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
                 <DropdownMenuSeparator />

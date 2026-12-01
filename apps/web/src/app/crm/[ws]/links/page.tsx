@@ -22,7 +22,6 @@ export default function TrackingLinksPage() {
   const [forbidden, setForbidden] = useState(false)
 
   useEffect(() => {
-    if (workspace.id === "demo") { setLinks([]); return }
     api<{ links: Link[]; failed: string[] }>(`/w/${workspace.slug}/tracking-links`)
       .then((d) => { setLinks((d.links ?? []).sort((a, b) => b.earningsCents - a.earningsCents)); setFailed(d.failed ?? []) })
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))

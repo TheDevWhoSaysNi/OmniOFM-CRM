@@ -29,7 +29,6 @@ export default function SpendersPage() {
   const [forbidden, setForbidden] = useState(false)
 
   useEffect(() => {
-    if (workspace.id === "demo") { setFans([]); return }
     api<{ fans: Fan[] }>(`/w/${workspace.slug}/spender-report`)
       .then((d) => setFans(d.fans))
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))

@@ -119,7 +119,7 @@ const PAUSE_OPTIONS = [
 ]
 import { api } from "@/lib/api"
 import { readCachedChats, readCachedMsgs, saveCachedChats, saveCachedMsgs, updateCachedChatsInWorkspace } from "@/lib/inbox-cache"
-import { initials } from "@/lib/mock"
+import { initials } from "@/lib/utils"
 import { cn } from "@/lib/utils"
 
 type Conv = {

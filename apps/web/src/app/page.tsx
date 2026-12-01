@@ -103,17 +103,11 @@ const perms: [string, boolean[]][] = [
   ["See billing and full earnings", [true, true, false, false]],
 ]
 
-const plans = [
-  { name: "Starter", price: 49, who: "1 creator, 2 seats", items: ["Unified inbox", "Vault and scripts", "Fan spend panel"] },
-  { name: "Pro", price: 149, who: "10 creators, 15 seats", items: ["Everything in Starter", "Mass DMs and segments", "Chatter analytics", "Chatbot bridge"], pick: true },
-  { name: "Agency", price: 399, who: "Unlimited creators and seats", items: ["Everything in Pro", "Shift and QC sync", "Priority support"] },
-]
-
 const faqs = [
   ["Which platforms work today?", "Fanvue and Stacked. Telegram is next. OnlyFans will come through an approved vendor once one is confirmed."],
   ["Do I need OmniOFM Chatbot?", "No. The CRM works on its own. If you run the Chatbot, you can pause it per chat and its handoffs land in your inbox."],
   ["Can a chatter save my content?", "Not from the CRM. Chatters preview and attach media; raw files are only downloadable by Owners and Admins."],
-  ["How is billing handled?", "One monthly plan per workspace. Chatbot credits are billed separately by OmniOFM and shown read-only here."],
+  ["How is billing handled?", "Pricing is not public yet. Chatbot credits are billed separately by OmniOFM and shown read-only here."],
 ]
 
 export default function Landing() {
@@ -126,12 +120,10 @@ export default function Landing() {
           <nav className="hidden gap-6 text-sm text-[var(--l-muted)] md:flex">
             <a href="#product" className="hover:text-[var(--l-ink)]">Product</a>
             <a href="#roles" className="hover:text-[var(--l-ink)]">Roles</a>
-            <a href="#pricing" className="hover:text-[var(--l-ink)]">Pricing</a>
             <a href="#faq" className="hover:text-[var(--l-ink)]">FAQ</a>
           </nav>
           <div className="ml-auto flex items-center gap-5 text-sm">
-            <Link href="/login" className="hover:underline">Log in</Link>
-            <Link href="/signup" className="bg-[var(--l-ink)] px-4 py-2 font-medium text-white hover:bg-black">Start free trial</Link>
+            <Link href="/login" className="bg-[var(--l-ink)] px-4 py-2 font-medium text-white hover:bg-black">Log in</Link>
           </div>
         </div>
       </header>
@@ -147,12 +139,8 @@ export default function Landing() {
             Your chatters work Fanvue and Stacked from one screen, with each fan&apos;s spend beside the chat, a vault they can&apos;t download from, and revenue tracked per shift.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-6">
-            <Link href="/signup" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-white hover:brightness-95">Start 14-day trial</Link>
-            <Link href="/crm/demo" className="group flex items-center gap-1 font-medium">
-              Open the demo workspace <ArrowUpRight className="size-4 transition group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
-            </Link>
+            <Link href="/login" className="bg-[var(--l-ink)] px-6 py-3.5 font-medium text-white hover:bg-black">Log in</Link>
           </div>
-          <p className="mt-5 text-sm text-[var(--l-muted)]">No card needed. Connect your first creator in about two minutes.</p>
         </div>
         <div className="flex flex-col justify-end">
           <LiveFeed />
@@ -248,34 +236,6 @@ export default function Landing() {
         </ol>
       </section>
 
-      {/* Pricing */}
-      <section id="pricing" className="border-t border-[var(--l-line)]">
-        <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <h2 className="font-display text-4xl font-bold tracking-tight">Pricing</h2>
-            <p className="text-sm text-[var(--l-muted)]">Monthly, per workspace. 14-day free trial. Chatbot credits billed separately.</p>
-          </div>
-          <div className="mt-10 grid gap-6 md:grid-cols-3">
-            {plans.map((p) => (
-              <div key={p.name} className={`flex flex-col border bg-[var(--l-surface)] p-7 ${p.pick ? "border-2 border-[var(--l-accent)]" : "border-[var(--l-line)]"}`}>
-                <div className="flex items-baseline justify-between">
-                  <h3 className="font-display text-xl font-bold">{p.name}</h3>
-                  {p.pick && <span className="font-data text-[11px] uppercase tracking-wider text-[var(--l-accent)]">Most agencies</span>}
-                </div>
-                <p className="mt-1 text-sm text-[var(--l-muted)]">{p.who}</p>
-                <p className="mt-6"><span className="font-data text-4xl">${p.price}</span><span className="text-sm text-[var(--l-muted)]"> /month</span></p>
-                <ul className="mt-6 flex-1 space-y-2.5 text-sm">
-                  {p.items.map((it) => <li key={it} className="flex gap-2"><Check className="mt-0.5 size-4 shrink-0" />{it}</li>)}
-                </ul>
-                <Link href="/signup" className={`mt-8 py-3 text-center font-medium ${p.pick ? "bg-[var(--l-accent)] text-white hover:brightness-95" : "border border-[var(--l-ink)] hover:bg-[var(--l-bg)]"}`}>
-                  Start trial
-                </Link>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
       {/* FAQ */}
       <section id="faq" className="border-t border-[var(--l-line)]">
         <div className="mx-auto grid max-w-6xl gap-10 px-4 py-20 sm:px-6 lg:grid-cols-[1fr_2fr]">
@@ -298,8 +258,7 @@ export default function Landing() {
         <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-20 sm:px-6 md:flex-row md:items-end md:justify-between">
           <h2 className="font-display max-w-xl text-4xl leading-tight font-bold tracking-tight sm:text-5xl">Move your chatters in this afternoon.</h2>
           <div className="flex flex-wrap items-center gap-6">
-            <Link href="/signup" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-white hover:brightness-95">Start 14-day trial</Link>
-            <Link href="/crm/demo" className="font-medium text-white/80 underline-offset-4 hover:underline">See the demo</Link>
+            <Link href="/login" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-white hover:brightness-95">Log in</Link>
           </div>
         </div>
       </section>

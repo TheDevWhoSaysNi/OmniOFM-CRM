@@ -21,8 +21,7 @@ const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h
 
 export default function SchedulePage() {
   const { workspace, user } = useWorkspace()
-  const demo = workspace.id === "demo"
-  const canEdit = roleRank[workspace.role] >= roleRank.management && !demo
+  const canEdit = roleRank[workspace.role] >= roleRank.management
   const base = `/w/${workspace.slug}`
   const [slots, setSlots] = useState<Slot[]>([])
   const [members, setMembers] = useState<Member[]>([])
@@ -30,9 +29,8 @@ export default function SchedulePage() {
   const [form, setForm] = useState({ userId: "", creatorId: "any", weekday: "1", start: "09:00", end: "17:00" })
 
   const load = useCallback(() => {
-    if (demo) return
     api<{ slots: Slot[] }>(`${base}/schedule`).then((d) => setSlots(d.slots)).catch(() => {})
-  }, [base, demo])
+  }, [base])
   useEffect(() => {
     load()
     if (!canEdit) return

@@ -94,7 +94,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <div className="space-y-1">
         <h1 className="font-display text-3xl font-bold tracking-tight">{isSignup ? "Create your account" : "Welcome back"}</h1>
         <p className="text-sm text-muted-foreground">
-          {isSignup ? "Start your 14-day free trial. No card required." : "Log in to your OmniOFM CRM workspace"}
+          {isSignup ? "Join your team on OmniOFM CRM." : "Log in to your OmniOFM CRM workspace"}
         </p>
       </div>
 

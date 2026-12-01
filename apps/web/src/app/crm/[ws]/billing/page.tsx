@@ -7,7 +7,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PageBody, PageHeader } from "@/components/page-header"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
-import { workspace as mockWs } from "@/lib/mock"
 
 type Billing = {
   configured: boolean
@@ -22,20 +21,17 @@ type Billing = {
 
 export default function BillingPage() {
   const { workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
-  const [data, setData] = useState<Billing | null>(
-    demo ? { configured: true, balanceCredits: mockWs.chatbotCredits, used7d: 9700, daysLeft: 9, ledger: [] } : null,
-  )
+  const [data, setData] = useState<Billing | null>(null)
   const [error, setError] = useState("")
   const [packs, setPacks] = useState<{ enabled: boolean; packs: { id: string; credits: number; priceCents: number }[] } | null>(null)
   const [buying, setBuying] = useState("")
   const [invoice, setInvoice] = useState<{ wallet: string; amount: string | number; crypto: string; usd: number } | null>(null)
 
   useEffect(() => {
-    if (demo || !isAdmin) return
+    if (!isAdmin) return
     api<NonNullable<typeof packs>>(`/w/${workspace.slug}/billing/packs`).then(setPacks).catch(() => {})
-  }, [demo, isAdmin, workspace.slug])
+  }, [isAdmin, workspace.slug])
 
   // After an invoice is shown, check every 5s so the balance updates by itself once the payment is confirmed.
   useEffect(() => {
@@ -63,9 +59,9 @@ export default function BillingPage() {
   }
 
   useEffect(() => {
-    if (demo || !isAdmin) return
+    if (!isAdmin) return
     api<Billing>(`/w/${workspace.slug}/billing`).then(setData).catch((e) => setError(e.message))
-  }, [demo, isAdmin, workspace.slug])
+  }, [isAdmin, workspace.slug])
 
   let credits: React.ReactNode
   if (!isAdmin) credits = <p className="text-sm text-muted-foreground">Only admins can see billing.</p>

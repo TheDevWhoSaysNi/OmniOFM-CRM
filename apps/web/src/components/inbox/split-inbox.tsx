@@ -31,7 +31,7 @@ export function SplitInbox({ base, creatorId, onDone }: { base: string; creatorI
   }, [open, base, creators.length])
   useEffect(() => { if (open) setCreator(creatorId !== "all" ? creatorId : creators[0]?.id ?? "") }, [open, creatorId, creators])
 
-  if (roleRank[workspace.role] < roleRank.management || workspace.id === "demo") return null
+  if (roleRank[workspace.role] < roleRank.management) return null
 
   async function apply(userIds: string[]) {
     setBusy(true)

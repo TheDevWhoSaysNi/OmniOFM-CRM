@@ -10,7 +10,7 @@ export function useChatbotCredits() {
   const [credits, setCredits] = useState<number | null>(null)
 
   useEffect(() => {
-    if (workspace.id === "demo" || roleRank[workspace.role] < roleRank.admin) {
+    if (roleRank[workspace.role] < roleRank.admin) {
       setCredits(null)
       return
     }

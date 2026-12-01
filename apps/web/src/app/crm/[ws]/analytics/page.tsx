@@ -13,7 +13,7 @@ import { PageBody, PageHeader } from "@/components/page-header"
 import { KpiStrip } from "@/components/kpi-strip"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, ApiError } from "@/lib/api"
-import { chatterStats, creators as mockCreators, revenueSeries, usd } from "@/lib/mock"
+import { usd } from "@/lib/utils"
 
 type Data = {
   kpi: { tipCents: number; conversations: number; needsHuman: number; unread: number; creators: number; fanSpendCents: number }
@@ -21,14 +21,6 @@ type Data = {
   chatters: { userId: string; name: string; messages: number; avgReplySec: number; hours: number; onShift: boolean; prevMessages: number; prevAvgReplySec: number; prevHours: number; salesCents: number }[]
   creators: { id: string; name: string; conversations: number; tipCents: number }[]
   earnings: { TipCents: number; PpvCents: number; PrevTipCents: number; PrevPpvCents: number }
-}
-
-const demoData: Data = {
-  kpi: { tipCents: 1281000, conversations: 6, needsHuman: 2, unread: 6, creators: mockCreators.length, fanSpendCents: 530500 },
-  series: revenueSeries.map((d) => ({ day: d.day, tipCents: d.tips * 100, fanMsgs: Math.round(d.ppv / 20), replies: Math.round(d.ppv / 22) })),
-  chatters: chatterStats.map((c, i) => ({ userId: String(i), name: c.name, messages: c.msgs, avgReplySec: 60 + i * 30, hours: c.hours, onShift: i < 2, prevMessages: Math.round(c.msgs * 0.9), prevAvgReplySec: 80 + i * 30, prevHours: c.hours * 1.1, salesCents: c.msgs * 900 })),
-  creators: mockCreators.map((c) => ({ id: c.id, name: c.name, conversations: Math.round(c.subs / 10), tipCents: c.revenue30d * 10 })),
-  earnings: { TipCents: 1281000, PpvCents: 2150000, PrevTipCents: 1100000, PrevPpvCents: 2000000 },
 }
 
 const chartConfig = {
@@ -52,29 +44,25 @@ const duration = (sec: number) =>
 
 export default function AnalyticsPage() {
   const { user, workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const [days, setDays] = useState("30")
-  const [data, setData] = useState<Data | null>(demo ? demoData : null)
+  const [data, setData] = useState<Data | null>(null)
   const [forbidden, setForbidden] = useState(false)
   const [earn, setEarn] = useState<Earnings | null>(null)
 
   const load = useCallback(() => {
-    if (demo) return
     api<Data>(`/w/${workspace.slug}/analytics?days=${days}`)
       .then(setData)
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))
-  }, [demo, workspace.slug, days])
+  }, [workspace.slug, days])
   useEffect(load, [load])
   // Real earnings by source straight from Fanvue; the cards below fall back to our own message data if this fails.
   useEffect(() => {
-    if (demo) return
     setEarn(null)
     api<Earnings>(`/w/${workspace.slug}/earnings-summary?days=${days}`).then(setEarn).catch(() => {})
-  }, [demo, workspace.slug, days])
+  }, [workspace.slug, days])
 
   const me = data?.chatters.find((c) => c.userId === user.id)
   async function toggleShift() {
-    if (demo) return
     try {
       await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !me?.onShift } })
       toast.success(me?.onShift ? "Clocked out" : "Clocked in")

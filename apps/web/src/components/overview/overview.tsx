@@ -10,7 +10,6 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PageBody, PageHeader } from "@/components/page-header"
 import { KpiStrip } from "@/components/kpi-strip"
 import { RevenueChart } from "@/components/revenue-chart"
-import { DemoOverview } from "@/components/overview/demo-overview"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, ApiError } from "@/lib/api"
 
@@ -25,8 +24,6 @@ type Conv = { id: string; fanName: string; fanHandle: string; creatorName: strin
 const money = (cents: number) => "$" + Math.round(cents / 100).toLocaleString("en-US")
 
 export function Overview({ ws }: { ws: string }) {
-  const { workspace } = useWorkspace()
-  if (workspace.id === "demo") return <DemoOverview ws={ws} />
   return <LiveOverview ws={ws} />
 }
 

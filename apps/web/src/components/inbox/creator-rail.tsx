@@ -7,7 +7,7 @@ import { Plus, Users } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api } from "@/lib/api"
-import { creators as demoCreators, initials } from "@/lib/mock"
+import { initials } from "@/lib/utils"
 import { cn } from "@/lib/utils"
 
 type RailCreator = { id: string; name: string; avatar: string; agency: string }
@@ -24,7 +24,6 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
   const [unread, setUnread] = useState<Record<string, number>>({})
 
   useEffect(() => {
-    if (workspace.id === "demo") { setList(demoCreators.map((c) => ({ id: c.id, name: c.name, avatar: c.avatar, agency: c.agency }))); return }
     api<{ creators: { id: string; displayName: string; handle: string; avatarUrl: string; agency: string }[] }>(`/w/${workspace.slug}/creators`)
       .then((d) => setList(d.creators.map((c) => ({ id: c.id, name: c.displayName || c.handle, avatar: c.avatarUrl, agency: c.agency || "Other" }))))
       .catch(() => {})

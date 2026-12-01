@@ -16,7 +16,6 @@ import { Textarea } from "@/components/ui/textarea"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, ApiError, roleRank } from "@/lib/api"
-import { campaigns as mockCampaigns, scripts as mockScripts } from "@/lib/mock"
 
 type Campaign = {
   id: string; name: string; creatorId: string | null; creatorName: string; segment: string; message: string
@@ -35,11 +34,6 @@ const segments: Record<string, string> = {
 }
 const statusVariant: Record<string, "default" | "secondary" | "outline" | "destructive"> = { sent: "default", sending: "secondary", draft: "outline", scheduled: "secondary", failed: "destructive" }
 
-const demoCampaigns: Campaign[] = mockCampaigns.map((c) => ({
-  id: c.id, name: c.name, creatorId: null, creatorName: c.creator, segment: "all", message: "", status: c.status === "Sent" ? "sent" : "draft",
-  sentCount: c.sent, failedCount: 0, audience: 120, sentAt: null, createdAt: new Date().toISOString(),
-}))
-const demoScripts: Script[] = mockScripts.map((s) => ({ ...s, priceCents: (s.price ?? 0) * 100 }))
 
 function NewCampaign({ base, creators, onDone }: { base: string; creators: Creator[]; onDone: () => void }) {
   const [open, setOpen] = useState(false)
@@ -178,32 +172,30 @@ function NewScript({ base, onDone }: { base: string; onDone: () => void }) {
 
 export default function CampaignsPage() {
   const { workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const base = `/w/${workspace.slug}`
   // Pilot (Ryan): only QC (owners and admins) schedules, sends and unsends mass messages. Selected chatters may get this later.
   const canMass = roleRank[workspace.role] >= roleRank.admin
-  const [campaigns, setCampaigns] = useState<Campaign[]>(demo ? demoCampaigns : [])
-  const [scripts, setScripts] = useState<Script[]>(demo ? demoScripts : [])
+  const [campaigns, setCampaigns] = useState<Campaign[]>([])
+  const [scripts, setScripts] = useState<Script[]>([])
   const [creators, setCreators] = useState<Creator[]>([])
   const [forbidden, setForbidden] = useState(false)
 
   const load = useCallback(() => {
-    if (demo) return
     api<{ campaigns: Campaign[] }>(`${base}/campaigns`)
       .then((d) => setCampaigns(d.campaigns))
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))
     api<{ scripts: Script[] }>(`${base}/scripts`).then((d) => setScripts(d.scripts)).catch(() => {})
     api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
-  }, [demo, base])
+  }, [base])
   useEffect(load, [load])
 
   // Poll while a campaign is sending.
   const sending = campaigns.some((c) => c.status === "sending")
   useEffect(() => {
-    if (!sending || demo) return
+    if (!sending) return
     const t = setInterval(() => api<{ campaigns: Campaign[] }>(`${base}/campaigns`).then((d) => setCampaigns(d.campaigns)).catch(() => {}), 3000)
     return () => clearInterval(t)
-  }, [sending, demo, base])
+  }, [sending, base])
 
   async function act(fn: () => Promise<unknown>, ok: string) {
     try {
@@ -225,7 +217,7 @@ export default function CampaignsPage() {
 
   return (
     <>
-      <PageHeader title="Campaigns" description="Mass DMs and saved scripts">{!demo && canMass && <NewCampaign base={base} creators={creators} onDone={load} />}</PageHeader>
+      <PageHeader title="Campaigns" description="Mass DMs and saved scripts">{canMass && <NewCampaign base={base} creators={creators} onDone={load} />}</PageHeader>
       <PageBody>
         <Tabs defaultValue="mass">
           <TabsList><TabsTrigger value="mass">Mass DMs</TabsTrigger><TabsTrigger value="scripts">Scripts</TabsTrigger></TabsList>
@@ -245,7 +237,7 @@ export default function CampaignsPage() {
                       <TableCell>{c.sentCount.toLocaleString()}{c.failedCount > 0 && <span className="ml-1 text-xs text-destructive">({c.failedCount} failed)</span>}{(c.unsentCount ?? 0) > 0 && <span className="ml-1 text-xs text-muted-foreground">({c.unsentCount} unsent)</span>}</TableCell>
                       <TableCell><Badge variant={statusVariant[c.status]} className="capitalize">{c.status === "sending" && <Loader2 className="animate-spin" />}{c.status}</Badge></TableCell>
                       <TableCell className="text-right">
-                        {(c.status === "draft" || c.status === "scheduled") && !demo && canMass && (
+                        {(c.status === "draft" || c.status === "scheduled") && canMass && (
                           <div className="flex justify-end gap-1">
                             <Button size="sm" variant="outline" className="h-7" disabled={c.audience === 0}
                               onClick={() => confirm(`Send "${c.name}" to ${c.audience} fans now? This can't be undone.`) && act(() => api(`${base}/campaigns/${c.id}/send`, { method: "POST" }), "Sending started")}>
@@ -257,7 +249,7 @@ export default function CampaignsPage() {
                             </Button>
                           </div>
                         )}
-                        {c.status === "sent" && !demo && canMass && (
+                        {c.status === "sent" && canMass && (
                           <Button size="sm" variant="outline" className="h-7"
                             onClick={() => confirm(`Unsend the messages of "${c.name}" that fans have not answered? This includes ones that were read.`) && act(() => api(`${base}/campaigns/${c.id}/unsend`, { method: "POST" }), "Unsending started")}>
                             <Undo2 /> Unsend unanswered
@@ -278,7 +270,7 @@ export default function CampaignsPage() {
                     <CardTitle><code>{s.shortcut}</code></CardTitle>
                     <div className="flex items-center gap-1">
                       {s.category && <Badge variant="secondary">{s.category}</Badge>}
-                      {!demo && (
+                      {(
                         <Button size="icon" variant="ghost" className="size-7"
                           onClick={() => confirm(`Delete ${s.shortcut}?`) && act(() => api(`${base}/scripts/${s.id}`, { method: "DELETE" }), "Script deleted")}>
                           <Trash2 />
@@ -291,7 +283,7 @@ export default function CampaignsPage() {
                 <CardContent className="text-sm whitespace-pre-wrap">{s.body}</CardContent>
               </Card>
             ))}
-            {!demo && <NewScript base={base} onDone={load} />}
+            {<NewScript base={base} onDone={load} />}
           </TabsContent>
         </Tabs>
       </PageBody>
