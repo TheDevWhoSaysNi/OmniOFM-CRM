@@ -31,3 +31,16 @@ Built, only type-checked and partly tested in the browser. Click through before 
 - Priority sort
 - `{name}` nickname in scripts
 - Chat tabs
+
+## Next work (added Dec 2)
+
+1. **Review production, then move to the VPS.** Click through every page on https://omniofm-crm-web.vercel.app with the pilot workspace. If everything works, deploy the API and web app to the VPS.
+2. **Pilot settings** (code is built; each needs a value in `apps/api/.env`, then a live test):
+   - `DISCORD_HANDOFF_WEBHOOK_URL`: Discord alert when the bot hands a chat to a human
+   - `QC_BRIDGE_URL` and `CRM_BRIDGE_SERVICE_TOKEN`: tip credit page
+   - `SMTP_*` with `SMTP_FROM=no-reply@...`: password reset email
+   - `LIBRETRANSLATE_URL`: translator (see above)
+3. **New connections: Stacked and Telegram.** The inbox only has Fanvue today. Blocked until Ryan sends:
+   - Stacked: a test account and API access
+   - Telegram: a bot token from @BotFather and a test account
+4. **AI / LLM in the CRM** (suggested replies, Smart Messages). Needs Ryan's and Mark's OK first, because `PRODUCT_BOUNDARIES.md` says the bot's AI lives in the Chatbot. Open questions: should it suggest replies or send them, and which model? It must be a model that accepts 18+ chat.
