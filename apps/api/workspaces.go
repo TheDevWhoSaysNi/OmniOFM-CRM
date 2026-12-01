@@ -59,7 +59,9 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"user": u, "workspaces": list})
+	var twoFA bool
+	s.db.QueryRow(r.Context(), `SELECT totp_enabled FROM crm_users WHERE id=$1`, u.ID).Scan(&twoFA)
+	writeJSON(w, 200, map[string]any{"user": u, "workspaces": list, "twoFactor": twoFA})
 }
 
 // slugProblem returns a user-facing reason the slug can't be used, or "".

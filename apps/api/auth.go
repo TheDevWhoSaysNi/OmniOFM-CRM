@@ -102,6 +102,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		IDToken string `json:"idToken"`
 		Name    string `json:"name"`
+		Code    string `json:"code"`
 	}
 	if err := readJSON(r, &in); err != nil || in.IDToken == "" || len(in.Name) > 100 {
 		fail(w, 400, "invalid request")
@@ -152,8 +153,27 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	if !s.secondFactorOK(w, r, userID, in.Code) {
+		return
+	}
 	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": provider})
 	s.issueSession(w, r, userID)
+}
+
+// secondFactorOK stops sign-in when the user has 2FA on and the code is missing or wrong.
+func (s *Server) secondFactorOK(w http.ResponseWriter, r *http.Request, userID, code string) bool {
+	required, err := s.checkSecondFactor(r, userID, code)
+	switch {
+	case err != nil && required:
+		writeJSON(w, 401, map[string]any{"error": err.Error(), "twoFactor": true})
+	case err != nil:
+		serverError(w, r, err)
+	case required:
+		writeJSON(w, 401, map[string]any{"error": "Enter the 6-digit code from your authenticator app.", "twoFactor": true})
+	default:
+		return true
+	}
+	return false
 }
 
 // issueSession creates a session row and sets the cookie.
@@ -262,7 +282,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 
 // POST /api/crm/auth/login {email,password}
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	var in struct{ Email, Password string }
+	var in struct{ Email, Password, Code string }
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
 		return
@@ -288,6 +308,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		loginFailed(email)
 		fail(w, 401, "Wrong email or password.")
+		return
+	}
+	if !s.secondFactorOK(w, r, userID, in.Code) {
 		return
 	}
 	loginReset(email)

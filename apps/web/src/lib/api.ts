@@ -1,6 +1,6 @@
 // Same-origin calls; Next rewrites /api/* to the Go API. Session lives in an httpOnly cookie.
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data: Record<string, unknown> = {}) {
     super(message)
   }
 }
@@ -14,7 +14,7 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
     signal: init?.signal,
   })
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new ApiError(res.status, data.error ?? "Request failed")
+  if (!res.ok) throw new ApiError(res.status, data.error ?? "Request failed", data)
   return data as T
 }
 

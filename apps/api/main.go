@@ -189,6 +189,9 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
+			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/setup", s.twoFASetup)
+			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/enable", s.twoFAEnable)
+			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/disable", s.twoFADisable)
 			r.With(limitBody(1<<20)).Post("/workspaces", s.createWorkspace)
 			r.With(rateLimit(120, 30)).Get("/workspaces/check", s.checkSlug)
 			r.With(limitBody(1<<20), rateLimit(10, 20)).Post("/invites/{token}/accept", s.acceptInvite)
@@ -216,6 +219,8 @@ func (s *Server) routes() http.Handler {
 					r.Get("/conversations/{id}/messages/{mid}/media", s.messageMedia)
 					r.Post("/conversations/{id}/messages", s.sendMessage)
 					r.Get("/conversations/{id}/fanvue-media", s.convFanvueMedia)
+					r.Get("/conversations/{id}/fanvue-notes", s.fanvueNotes)
+					r.Put("/conversations/{id}/fanvue-notes", s.saveFanvueNotes)
 					r.Post("/conversations/{id}/upload", s.uploadChatMedia)
 					r.Post("/conversations/{id}/typing", s.typing)
 					r.Patch("/conversations/{id}", s.updateConversation)
@@ -224,6 +229,7 @@ func (s *Server) routes() http.Handler {
 					r.Get("/gifs", s.listGifs)
 					r.Post("/translate", s.translate)
 					r.Post("/shift", s.setShift)
+					r.Get("/schedule", s.listSchedule)
 					r.Get("/shift-notes", s.listShiftNotes)
 					r.Post("/shift-notes", s.addShiftNote)
 
@@ -246,6 +252,8 @@ func (s *Server) routes() http.Handler {
 						r.Get("/earnings-summary", s.earningsSummary)
 						r.Get("/tracking-links", s.trackingLinks)
 						r.Post("/creators/{id}/split", s.splitInbox)
+						r.Post("/schedule", s.addScheduleSlot)
+						r.Delete("/schedule/{id}", s.deleteScheduleSlot)
 					})
 
 					// Admin+.

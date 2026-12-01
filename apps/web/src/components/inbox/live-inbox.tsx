@@ -867,8 +867,9 @@ export function LiveInbox() {
             <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 md:px-4">
               <div className="flex min-w-0 items-center gap-2.5">
                 <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" aria-label="Back" onClick={() => setMobileChat(false)}><X className="size-4" /></Button>
-                <button type="button" onClick={openProfile} title={`Chatting as ${active.creatorName}`}
-                  className="flex min-w-0 items-center gap-2.5 text-left xl:cursor-default">
+                {/* A div, not a button: it contains the Find button, and buttons can't nest. */}
+                <div role="button" tabIndex={0} onClick={openProfile} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openProfile() }} title={`Chatting as ${active.creatorName}`}
+                  className="flex min-w-0 cursor-pointer items-center gap-2.5 text-left xl:cursor-default">
                   <Avatar className="size-9 shrink-0">
                     {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
                     <AvatarFallback className="text-xs font-semibold">{initials(fanLabel(active))}</AvatarFallback>
@@ -899,7 +900,7 @@ export function LiveInbox() {
                       </button>
                     </div>
                   </div>
-                </button>
+                </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
                 <Tooltip><TooltipTrigger asChild>
@@ -1291,9 +1292,32 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
   const [panelTab, setPanelTab] = useState<"insights" | "sales" | "notes">("insights")
   // Sales tab: PPV and tips found in this chat's history, newest first.
   const sales = msgs.filter((m) => m.priceCents > 0 || m.tipCents > 0).slice().reverse()
+  // Everything we sent with media (free or paid), newest first, so a chatter doesn't repeat content.
+  const sentMedia = msgs.filter((m) => m.sender !== "fan" && m.mediaCount > 0).slice().reverse().slice(0, 30)
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState("")
   const [notes, setNotes] = useState(conv.notes)
+  // The creator's note about this fan lives on Fanvue: load it when the Notes tab opens, save it back on request.
+  const { workspace: fvWs } = useWorkspace()
+  const [fvNotes, setFvNotes] = useState<string | null>(null)
+  const [fvSaved, setFvSaved] = useState("")
+  const [fvError, setFvError] = useState("")
+  useEffect(() => {
+    if (panelTab !== "notes") return
+    setFvNotes(null); setFvError("")
+    api<{ notes: string }>(`/w/${fvWs.slug}/conversations/${conv.id}/fanvue-notes`)
+      .then((d) => { setFvNotes(d.notes); setFvSaved(d.notes) })
+      .catch((e) => setFvError(e instanceof Error ? e.message : "Could not load the Fanvue note"))
+  }, [panelTab, conv.id, fvWs.slug])
+  async function saveFvNotes() {
+    try {
+      await api(`/w/${fvWs.slug}/conversations/${conv.id}/fanvue-notes`, { method: "PUT", body: { notes: fvNotes ?? "" } })
+      setFvSaved(fvNotes ?? "")
+      toast.success("Note saved to Fanvue")
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Could not save the note")
+    }
+  }
   const emptyLawn: Lawn = { location: "", age: "", work: "", name: "", birthday: "", country: "", tz: "" }
   const [lawn, setLawn] = useState<Lawn>({ ...emptyLawn, ...conv.lawn })
   const lawnChanged = JSON.stringify(lawn) !== JSON.stringify({ ...emptyLawn, ...conv.lawn })
@@ -1384,6 +1408,16 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
                   </div>
                 </div>
               ))}
+              {sentMedia.length > 0 && <>
+                <div className="pt-2 text-xs font-medium text-muted-foreground">Media sent to this fan</div>
+                {sentMedia.map((m) => (
+                  <div key={m.id} className="flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm">
+                    <ImageIcon className="size-4 text-muted-foreground" />
+                    <span className="min-w-0 flex-1 truncate">{m.vaultTitle || `${m.mediaCount} ${m.mediaType || "file"}${m.mediaCount > 1 ? "s" : ""}`}</span>
+                    <span className="text-xs text-muted-foreground">{m.priceCents > 0 ? money(m.priceCents) : "Free"} · {new Date(m.createdAt).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>
+                  </div>
+                ))}
+              </>}
               <p className="text-[11px] text-muted-foreground">From this chat&apos;s history. Total spend above includes all Fanvue purchases.</p>
             </div>
           )}
@@ -1416,6 +1450,19 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
             {lawnChanged && (
               <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={() => onPatch({ lawn }, "Profile saved")}>Save profile</Button>
             )}
+          </div>
+          <Separator />
+          <div>
+            <div className="mb-2 flex items-center gap-1.5 text-sm font-medium"><StickyNote className="size-4" /> Fanvue notes</div>
+            {fvNotes === null
+              ? <p className="text-xs text-muted-foreground">{fvError || "Loading from Fanvue…"}</p>
+              : <>
+                <Textarea placeholder="No Fanvue note for this fan yet…" className="min-h-28" maxLength={5000}
+                  value={fvNotes} onChange={(e) => setFvNotes(e.target.value)} />
+                {fvNotes !== fvSaved && (
+                  <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={saveFvNotes}>Save to Fanvue</Button>
+                )}
+              </>}
           </div>
           <Separator />
           <div>

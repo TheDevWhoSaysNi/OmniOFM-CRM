@@ -74,8 +74,14 @@ func (s *Server) listGifs(w http.ResponseWriter, r *http.Request) {
 					Title string `json:"title"`
 					File  struct {
 						MD struct {
-							Webp *struct{ URL string; Width, Height int } `json:"webp"`
-							Gif  *struct{ URL string; Width, Height int } `json:"gif"`
+							Webp *struct {
+								URL           string
+								Width, Height int
+							} `json:"webp"`
+							Gif *struct {
+								URL           string
+								Width, Height int
+							} `json:"gif"`
 						} `json:"md"`
 					} `json:"file"`
 				} `json:"data"`
@@ -152,9 +158,18 @@ func (s *Server) listGifs(w http.ResponseWriter, r *http.Request) {
 				ID          string `json:"id"`
 				Description string `json:"content_description"`
 				Media       struct {
-					Gif     *struct { URL string; Dims []int } `json:"gif"`
-					TinyGif *struct { URL string; Dims []int } `json:"tinygif"`
-					Webp    *struct { URL string; Dims []int } `json:"webp"`
+					Gif *struct {
+						URL  string
+						Dims []int
+					} `json:"gif"`
+					TinyGif *struct {
+						URL  string
+						Dims []int
+					} `json:"tinygif"`
+					Webp *struct {
+						URL  string
+						Dims []int
+					} `json:"webp"`
 				} `json:"media_formats"`
 			} `json:"results"`
 		}

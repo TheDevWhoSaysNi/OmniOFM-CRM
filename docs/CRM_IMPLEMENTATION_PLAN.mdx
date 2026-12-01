@@ -72,10 +72,12 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Whales and top spenders on top** | ✅ in the shift view |
 | **Follow-up list:** fans who went quiet, or got a PPV and didn't buy | ✅ "Follow up" view (skips Time Wasters) |
 | Fan panel: spend, tags, notes | ✅ |
+| **Fanvue notes** in the Notes tab: loaded from Fanvue, editable, saved back to Fanvue (Dec 1, tested live) | ✅ |
 | **LAWN profile fields:** Location, Age, Work, Name | ✅ fan panel |
 | **Preset fan types:** Whale, Time Waster, GFE | ✅ quick tags |
 | **Behavior tags:** Lonely One, Quick Buyer, Content-Only, Ghost | ✅ quick tags |
 | **Auto-tag Whale:** $500+ within a few hours, or $2,000+ total | ✅ every 2 min (4-hour window) |
+| **Auto-tag Content-Only** (spent $20+, 3 or fewer fan messages) and **Quick Buyer** (2+ PPV bought, little chat) | ✅ default rules, every 2 min, never removed automatically (Dec 1) |
 | **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
 | **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
 | Emoji, quoted replies, `/` script shortcuts in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
@@ -98,6 +100,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 |---|---|
 | Vault upload, tags, prices (R2) | ✅ |
 | **Send vault media and PPV from the inbox** | ✅ uploaded to Fanvue once per creator (not yet tested live) |
+| **Media sent to this fan** (Sales tab, free and paid) | ✅ Dec 1 |
 | **Purchase history check:** warn before resending something the fan owns | ✅ blocks with "Send anyway" |
 | **Price ladder:** start cheap, step up as the fan buys | ✅ hint with the next vault price |
 | Bundles | ✅ pick up to 10 vault items, one PPV (price starts at their total) |
@@ -113,6 +116,9 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | Feature | Status |
 |---|---|
 | Clock in / out | ✅ |
+| **Shift schedule:** weekly roster, who covers which creator and hours (`/schedule`) | ✅ Dec 1, tested live: add, overlap refused, delete. Management edits, everyone sees |
+| **Leaderboard** (chatters ranked by sales) on Analytics | ✅ Dec 1, from CRM inbox data; swap to Owais's HQ numbers when available |
+| **Two-factor sign-in (TOTP)** for password and Google login, set up in Settings | ✅ Dec 1, optional per user, tested live (enter key manually, no QR yet) |
 | Analytics page | 🟡 built; numbers must come from **Owais's HQ** |
 | Credits: one shared Chatbot pool, usage per creator | ✅ billing page: bot replies × `CREDITS_PER_MESSAGE`, 7 and 30 days |
 | CRM plan / seat pricing and checkout | ⏸ |

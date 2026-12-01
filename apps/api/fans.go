@@ -47,9 +47,10 @@ func (l Lawn) clean() Lawn {
 var presetTags = []string{"Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer", "Content-Only", "Ghost", "No mass"}
 
 const (
-	whaleSessionCents = 50000  // $500 in one sitting
-	whaleTotalCents   = 200000 // $2,000 total
-	ghostDaysDefault  = 7
+	whaleSessionCents     = 50000  // $500 in one sitting
+	whaleTotalCents       = 200000 // $2,000 total
+	ghostDaysDefault      = 7
+	behaviorMinSpendCents = 2000 // $20 spent before Content-Only applies
 )
 
 // autoTagLoop keeps last_fan_at fresh and adds Whale / Ghost tags. Whale is never removed automatically;
@@ -89,7 +90,22 @@ func (s *Server) autoTag(ctx context.Context) {
 			WHERE w.id = v.workspace_id AND 'Ghost' = ANY(v.tags)
 			AND coalesce(v.last_fan_at, v.last_message_at) >= now() - make_interval(days => coalesce((w.settings->>'ghostDays')::int, $3))`,
 	}
-	args := [][]any{nil, {whaleSessionCents, whaleTotalCents}, {ghostDaysDefault}, {ghostDaysDefault}}
+	// Behavior tags (default rules, Ryan's list): Content-Only buys but barely talks; Quick Buyer buys repeatedly with little chat.
+	// Never removed automatically: a chatter can remove them by hand.
+	stmts = append(stmts,
+		`UPDATE crm_conversations v SET tags = array_append(v.tags, 'Content-Only') FROM (
+			SELECT conversation_id, count(*) FILTER (WHERE sender='fan') AS fan_msgs,
+				sum(tip_cents + CASE WHEN unlocked AND sender<>'fan' THEN price_cents ELSE 0 END) AS spent
+			FROM crm_messages GROUP BY 1
+		) b WHERE b.conversation_id = v.id AND NOT ('Content-Only' = ANY(v.tags)) AND NOT ('Time Waster' = ANY(v.tags))
+			AND b.spent >= $1 AND b.fan_msgs <= 3`,
+		`UPDATE crm_conversations v SET tags = array_append(v.tags, 'Quick Buyer') FROM (
+			SELECT conversation_id, count(*) FILTER (WHERE sender='fan') AS fan_msgs,
+				count(*) FILTER (WHERE unlocked AND sender<>'fan' AND price_cents > 0) AS buys
+			FROM crm_messages GROUP BY 1
+		) b WHERE b.conversation_id = v.id AND NOT ('Quick Buyer' = ANY(v.tags)) AND NOT ('Time Waster' = ANY(v.tags))
+			AND b.buys >= 2 AND b.fan_msgs BETWEEN 4 AND 3 * b.buys`)
+	args := [][]any{nil, {whaleSessionCents, whaleTotalCents}, {ghostDaysDefault}, {ghostDaysDefault}, {behaviorMinSpendCents}, nil}
 	for i, q := range stmts {
 		if _, err := s.db.Exec(c, strings.ReplaceAll(q, "$3", "$1"), args[i]...); err != nil {
 			log.Printf("auto-tag: %v", err)

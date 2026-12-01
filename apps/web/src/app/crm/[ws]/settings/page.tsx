@@ -10,6 +10,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { PageBody, PageHeader } from "@/components/page-header"
+import { TwoFactorCard } from "@/components/two-factor-card"
 import { workspace as mockWs } from "@/lib/mock"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
@@ -181,6 +182,8 @@ export default function SettingsPage() {
             </CardContent>
             {isAdmin && !demo && <CardFooter><Button onClick={saveRules} disabled={savingRules}>Save automation rules</Button></CardFooter>}
           </Card>
+
+          {!demo && <TwoFactorCard />}
 
           {isOwner && !demo && <Card className="border-red-500/40">
             <CardHeader><CardTitle className="text-red-600">Danger zone</CardTitle><CardDescription>These actions can&apos;t be undone.</CardDescription></CardHeader>

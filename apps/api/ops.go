@@ -457,6 +457,7 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		PrevMessages    int     `json:"prevMessages"`
 		PrevAvgReplySec float64 `json:"prevAvgReplySec"`
 		PrevHours       float64 `json:"prevHours"`
+		SalesCents      int64   `json:"salesCents"` // unlocked PPV + tips on messages this person sent
 	}
 	type CreatorStat struct {
 		ID            string `json:"id"`
@@ -524,11 +525,13 @@ func (s *Server) analytics(w http.ResponseWriter, r *http.Request) {
 		    JOIN LATERAL (SELECT max(created_at) created_at FROM crm_messages f WHERE f.conversation_id=x.conversation_id AND f.sender='fan' AND f.created_at < x.created_at) f ON true
 		    WHERE x.workspace_id=$1 AND x.sent_by=u.id AND x.created_at >= $3 AND x.created_at < $2 AND f.created_at IS NOT NULL), 0),
 		  coalesce((SELECT sum(extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at))/3600 FROM crm_chatter_shifts sh
-		    WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.started_at >= $3 AND sh.started_at < $2), 0)
+		    WHERE sh.workspace_id=$1 AND sh.user_id=u.id AND sh.started_at >= $3 AND sh.started_at < $2), 0),
+		  coalesce((SELECT sum(CASE WHEN x.unlocked THEN x.price_cents ELSE 0 END + x.tip_cents) FROM crm_messages x
+		    WHERE x.workspace_id=$1 AND x.sent_by=u.id AND x.created_at >= $2), 0)
 		FROM crm_workspace_members mb JOIN crm_users u ON u.id=mb.user_id WHERE mb.workspace_id=$1 ORDER BY 3 DESC`, ws, since, prevSince)
 		chatters, cErr = pgx.CollectRows(rows, func(row pgx.CollectableRow) (Chatter, error) {
 			var x Chatter
-			return x, row.Scan(&x.UserID, &x.Name, &x.Messages, &x.AvgReplySec, &x.Hours, &x.OnShift, &x.PrevMessages, &x.PrevAvgReplySec, &x.PrevHours)
+			return x, row.Scan(&x.UserID, &x.Name, &x.Messages, &x.AvgReplySec, &x.Hours, &x.OnShift, &x.PrevMessages, &x.PrevAvgReplySec, &x.PrevHours, &x.SalesCents)
 		})
 	}()
 

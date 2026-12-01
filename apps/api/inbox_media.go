@@ -109,3 +109,51 @@ func (s *Server) uploadChatMedia(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"id": id, "mediaType": mediaType, "name": name})
 }
+
+// GET /w/{ws}/conversations/{id}/fanvue-notes — the creator's note about this fan, kept on Fanvue.
+func (s *Server) fanvueNotes(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	token, base, _, fanExt, err := s.fanvueTarget(r.Context(), c.ID)
+	if err != nil {
+		fail(w, 400, "Fanvue connection needs attention (reconnect it on the Connections page)")
+		return
+	}
+	res, err := fanvueDo(r.Context(), token, "GET", base+"/chats/"+url.PathEscape(fanExt)+"/notes", nil, nil)
+	if err != nil {
+		log.Printf("fanvue notes %s: %v", c.ID, err)
+		fail(w, 502, "Could not load the Fanvue note")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"notes": str(res, "notes")})
+}
+
+// PUT /w/{ws}/conversations/{id}/fanvue-notes {notes} — saves the note back to Fanvue.
+func (s *Server) saveFanvueNotes(w http.ResponseWriter, r *http.Request) {
+	c, err := s.loadConv(r)
+	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	var in struct {
+		Notes string `json:"notes"`
+	}
+	if readJSON(r, &in) != nil || len(in.Notes) > 5000 {
+		fail(w, 400, "notes must be 5000 characters or less")
+		return
+	}
+	token, base, _, fanExt, err := s.fanvueTarget(r.Context(), c.ID)
+	if err != nil {
+		fail(w, 400, "Fanvue connection needs attention (reconnect it on the Connections page)")
+		return
+	}
+	if _, err := fanvueDo(r.Context(), token, "PUT", base+"/chats/"+url.PathEscape(fanExt)+"/notes", nil, map[string]any{"notes": in.Notes}); err != nil {
+		log.Printf("fanvue notes save %s: %v", c.ID, err)
+		fail(w, 502, "Fanvue did not accept the note")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
