@@ -7,13 +7,22 @@ import { Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { api, ApiError, type User, type Workspace } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
-import { me as mockMe, workspace as mockWs } from "@/lib/mock"
+import { creators as mockCreators, me as mockMe, team as mockTeam, workspace as mockWs } from "@/lib/mock"
 
 type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; reload: () => void }
 
 const demo: Ctx = {
   user: { id: "demo", email: mockMe.email, name: mockMe.name, photoUrl: "", emailVerified: true },
-  workspace: { id: "demo", slug: "demo", name: mockWs.name, kind: mockWs.mode, timezone: "UTC", role: "owner" },
+  workspace: {
+    id: "demo",
+    slug: "demo",
+    name: mockWs.name,
+    kind: mockWs.mode,
+    timezone: "UTC",
+    role: "owner",
+    creatorCount: mockCreators.length,
+    memberCount: mockTeam.length,
+  },
   workspaces: [],
   reload: () => {},
 }

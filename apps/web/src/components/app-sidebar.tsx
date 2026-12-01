@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, UserSearch, Plug, Settings, Split, Users,
+  BarChart3, Bot, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, UserSearch, Plug, Settings, Split, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { initials } from "@/lib/mock"
-import { api, roleRank } from "@/lib/api"
+import { api, roleLabel, roleRank } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
 import { useWorkspace } from "@/components/workspace-provider"
 
@@ -84,13 +84,39 @@ export function AppSidebar({ ws }: { ws: string }) {
                   <ChevronsUpDown className="ml-auto" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-56" align="start">
+              <DropdownMenuContent className="w-72" align="start">
                 <DropdownMenuLabel className="text-xs text-muted-foreground">Workspaces</DropdownMenuLabel>
-                {(workspaces.length ? workspaces : [workspace]).map((w) => (
-                  <DropdownMenuItem key={w.id} asChild><Link href={`/crm/${w.slug}`}>{w.name}</Link></DropdownMenuItem>
-                ))}
+                {(workspaces.length ? workspaces : [workspace]).map((w) => {
+                  const active = w.id === workspace.id
+                  const creatorsCount = w.creatorCount ?? 0
+                  const membersCount = w.memberCount ?? 0
+                  return (
+                    <DropdownMenuItem key={w.id} asChild className="items-start gap-2.5 py-2">
+                      <Link href={`/crm/${w.slug}`}>
+                        <div className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md font-display text-xs font-bold ${active ? "bg-brand text-brand-foreground" : "bg-muted text-muted-foreground"}`}>
+                          {w.name[0]?.toUpperCase()}
+                        </div>
+                        <div className="grid flex-1 gap-0.5 text-left leading-tight">
+                          <span className="truncate font-medium">{w.name}</span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {w.kind === "agency" ? "Agency" : "Solo creator"} · {roleLabel[w.role] ?? w.role}
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {creatorsCount} {creatorsCount === 1 ? "creator" : "creators"} · {membersCount} {membersCount === 1 ? "member" : "members"}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-muted-foreground/80">
+                            /{w.slug}{w.timezone ? ` · ${w.timezone}` : ""}
+                          </span>
+                        </div>
+                        {active && <Check className="mt-1 size-4 shrink-0 text-brand" />}
+                      </Link>
+                    </DropdownMenuItem>
+                  )
+                })}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild><Link href="/crm/new">+ New workspace</Link></DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/crm/new"><Plus className="size-4" /> New workspace</Link>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuItem>

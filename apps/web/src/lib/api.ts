@@ -19,7 +19,17 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
 }
 
 export type User = { id: string; email: string; name: string; photoUrl: string; emailVerified: boolean }
-export type Workspace = { id: string; slug: string; name: string; kind: "agency" | "creator"; timezone: string; role: string; onShift?: boolean }
+export type Workspace = {
+  id: string
+  slug: string
+  name: string
+  kind: "agency" | "creator"
+  timezone: string
+  role: string
+  onShift?: boolean
+  creatorCount?: number
+  memberCount?: number
+}
 export type Role = "owner" | "admin" | "management" | "member"
 export const roleRank: Record<string, number> = { member: 1, management: 2, admin: 3, owner: 4 }
 export const roleLabel: Record<string, string> = { owner: "Owner", admin: "Admin", management: "Management", member: "Member" }

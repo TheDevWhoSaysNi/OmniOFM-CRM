@@ -19,13 +19,15 @@ var reservedSlugs = map[string]bool{"new": true, "demo": true, "api": true, "adm
 var roleRank = map[string]int{"member": 1, "management": 2, "admin": 3, "owner": 4}
 
 type Workspace struct {
-	ID       string `json:"id"`
-	Slug     string `json:"slug"`
-	Name     string `json:"name"`
-	Kind     string `json:"kind"`
-	Timezone string `json:"timezone"`
-	Role     string `json:"role"`
-	OnShift  bool   `json:"onShift"`
+	ID           string `json:"id"`
+	Slug         string `json:"slug"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	Timezone     string `json:"timezone"`
+	Role         string `json:"role"`
+	OnShift      bool   `json:"onShift"`
+	CreatorCount int    `json:"creatorCount"`
+	MemberCount  int    `json:"memberCount"`
 }
 
 type Member struct {
@@ -37,7 +39,13 @@ type Member struct {
 func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
 	rows, err := s.db.Query(r.Context(), `
-		SELECT w.id,w.slug,w.name,w.kind,w.timezone,m.role FROM crm_workspace_members m
+		SELECT w.id,w.slug,w.name,w.kind,w.timezone,m.role,
+		  CASE WHEN m.role IN ('owner','admin','management')
+		    THEN (SELECT count(*) FROM crm_creators c WHERE c.workspace_id=w.id)
+		    ELSE (SELECT count(*) FROM crm_creator_assignments ca WHERE ca.workspace_id=w.id AND ca.user_id=$1)
+		  END,
+		  (SELECT count(*) FROM crm_workspace_members wm WHERE wm.workspace_id=w.id)
+		FROM crm_workspace_members m
 		JOIN crm_workspaces w ON w.id=m.workspace_id WHERE m.user_id=$1 ORDER BY w.created_at`, u.ID)
 	if err != nil {
 		serverError(w, r, err)
@@ -45,7 +53,7 @@ func (s *Server) getMe(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Workspace, error) {
 		var x Workspace
-		return x, row.Scan(&x.ID, &x.Slug, &x.Name, &x.Kind, &x.Timezone, &x.Role)
+		return x, row.Scan(&x.ID, &x.Slug, &x.Name, &x.Kind, &x.Timezone, &x.Role, &x.CreatorCount, &x.MemberCount)
 	})
 	if err != nil {
 		serverError(w, r, err)
@@ -201,9 +209,14 @@ func (s *Server) getWorkspace(w http.ResponseWriter, r *http.Request) {
 	m := currentMember(r)
 	ws := Workspace{Role: m.Role}
 	err := s.db.QueryRow(r.Context(), `SELECT id,slug,name,kind,timezone,
-		EXISTS(SELECT 1 FROM crm_chatter_shifts WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL)
-		FROM crm_workspaces WHERE id=$1`, m.WorkspaceID, currentUser(r).ID).
-		Scan(&ws.ID, &ws.Slug, &ws.Name, &ws.Kind, &ws.Timezone, &ws.OnShift)
+		EXISTS(SELECT 1 FROM crm_chatter_shifts WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL),
+		CASE WHEN $3
+		  THEN (SELECT count(*) FROM crm_creators c WHERE c.workspace_id=$1)
+		  ELSE (SELECT count(*) FROM crm_creator_assignments ca WHERE ca.workspace_id=$1 AND ca.user_id=$2)
+		END,
+		(SELECT count(*) FROM crm_workspace_members wm WHERE wm.workspace_id=$1)
+		FROM crm_workspaces WHERE id=$1`, m.WorkspaceID, currentUser(r).ID, roleRank[m.Role] >= roleRank["management"]).
+		Scan(&ws.ID, &ws.Slug, &ws.Name, &ws.Kind, &ws.Timezone, &ws.OnShift, &ws.CreatorCount, &ws.MemberCount)
 	if err != nil {
 		serverError(w, r, err)
 		return
