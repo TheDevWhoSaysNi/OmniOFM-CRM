@@ -1,7 +1,7 @@
 import Image from "next/image"
 import Link from "next/link"
 import {
-  ArrowDown, BarChart3, CalendarClock, Film, Check, Image as ImageIcon, Inbox, Link2, Megaphone, MessagesSquare, Minus, Plug, ShieldCheck, Split, UserSearch, Users,
+  ArrowDown, ArrowUpRight, BarChart3, CalendarClock, Film, Check, Image as ImageIcon, Inbox, Link2, Megaphone, MessagesSquare, Minus, Plug, ShieldCheck, Split, UserSearch, Users,
 } from "lucide-react"
 import { LiveFeed } from "@/components/live-feed"
 import { Logo } from "@/components/logo"
@@ -167,6 +167,12 @@ const pages = [
   { icon: ShieldCheck, title: "Security", body: "Two-factor sign-in with any authenticator app, encrypted keys and no downloads for chatters." },
 ]
 
+const pillars = [
+  { tag: "Chat", title: "One inbox", body: "Every creator's fans in one place, with spend, history and notes beside each chat.", href: "#product", dark: true },
+  { tag: "Sell", title: "Vault and PPV", body: "Attach media, follow the price ladder and never resend what a fan already owns.", href: "#product" },
+  { tag: "Run", title: "Team and reports", body: "Roles, shift schedule, leaderboard and reports, so you know who sells and when.", href: "#dashboard" },
+]
+
 const roles = ["Owner", "Admin", "Manager", "Chatter"]
 const perms: [string, boolean[]][] = [
   ["Reply to fans and send PPVs", [true, true, true, true]],
@@ -206,7 +212,8 @@ export default function Landing() {
             <a href="#faq" className="hover:text-[var(--l-ink)]">FAQ</a>
           </nav>
           <div className="ml-auto flex items-center gap-5 text-sm">
-            <Link href="/login" className="bg-[var(--l-ink)] px-4 py-2 font-medium text-white hover:bg-black">Log in</Link>
+            <Link href="/login" className="hover:underline">Log in</Link>
+            <Link href="/signup" className="bg-[var(--l-ink)] px-4 py-2 font-medium text-white hover:bg-black">Sign up</Link>
           </div>
         </div>
       </header>
@@ -222,7 +229,8 @@ export default function Landing() {
             Your chatters work every Fanvue creator from one screen, with each fan&apos;s spend beside the chat, a vault they can&apos;t download from, and revenue tracked per shift.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-6">
-            <Link href="/login" className="bg-[var(--l-ink)] px-6 py-3.5 font-medium text-white hover:bg-black">Log in</Link>
+            <Link href="/signup" className="bg-[var(--l-ink)] px-6 py-3.5 font-medium text-white hover:bg-black">Sign up</Link>
+            <Link href="/login" className="border border-[var(--l-ink)] px-6 py-3.5 font-medium hover:bg-[var(--l-surface)]">Log in</Link>
             <a href="#dashboard" className="group flex items-center gap-1 font-medium">
               See what&apos;s inside <ArrowDown className="size-4 transition group-hover:translate-y-0.5" />
             </a>
@@ -243,6 +251,38 @@ export default function Landing() {
           </div>
           <div className="-mr-4 sm:-mr-40">
             <Image src="/screens/inbox.jpg" alt="OmniOFM CRM inbox with fan list, chat thread and bot toggle" width={1536} height={659} priority className="block w-full border border-b-0 border-white/20" />
+          </div>
+        </div>
+      </section>
+
+      {/* Statement */}
+      <section className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+        <div className="grid gap-8 lg:grid-cols-[1fr_1.2fr] lg:items-end">
+          <h2 className="font-display text-4xl font-bold tracking-tight sm:text-5xl">Every agency is a chatting business.</h2>
+          <p className="text-lg leading-relaxed text-[var(--l-muted)]">
+            Fans pay for attention, and reply speed drives sales. Growing means more creators, more chatters and more chats every hour. OmniOFM CRM puts your creators, your team and your content in one place, so nothing slips between shifts.
+          </p>
+        </div>
+      </section>
+
+      {/* Pillars */}
+      <section className="border-t border-[var(--l-line)]">
+        <div className="mx-auto max-w-6xl px-4 py-20 sm:px-6">
+          <h2 className="font-display text-4xl leading-[1.05] font-bold tracking-tight sm:text-6xl">Run your chatters.<br />Keep your content.</h2>
+          <p className="mt-5 max-w-xl text-lg leading-relaxed text-[var(--l-muted)]">Connect your Fanvue agency once, invite your team and give each chatter the creators they work. The CRM handles the rest.</p>
+          <div className="mt-12 grid gap-4 md:grid-cols-3">
+            {pillars.map((p) => (
+              <a key={p.tag} href={p.href} className={`group flex flex-col border p-6 transition hover:border-[var(--l-ink)] ${p.dark ? "border-[var(--l-ink)]" : "border-[var(--l-line)]"} bg-[var(--l-surface)]`}>
+                <div className="flex items-start justify-between">
+                  <span className="rounded-full bg-[var(--l-bg)] px-2.5 py-0.5 text-xs">{p.tag}</span>
+                  <span className={`flex size-9 items-center justify-center rounded-full border ${p.dark ? "border-[var(--l-ink)] bg-[var(--l-ink)] text-white" : "border-[var(--l-line)] group-hover:border-[var(--l-ink)]"}`}>
+                    <ArrowUpRight className="size-4" />
+                  </span>
+                </div>
+                <div className="font-display mt-6 text-2xl font-bold">{p.title}</div>
+                <p className="mt-2 text-sm leading-relaxed text-[var(--l-muted)]">{p.body}</p>
+              </a>
+            ))}
           </div>
         </div>
       </section>
@@ -362,7 +402,8 @@ export default function Landing() {
         <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-20 sm:px-6 md:flex-row md:items-end md:justify-between">
           <h2 className="font-display max-w-xl text-4xl leading-tight font-bold tracking-tight sm:text-5xl">Move your chatters in this afternoon.</h2>
           <div className="flex flex-wrap items-center gap-6">
-            <Link href="/login" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-white hover:brightness-95">Log in</Link>
+            <Link href="/signup" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-white hover:brightness-95">Sign up</Link>
+            <Link href="/login" className="font-medium text-white/80 underline-offset-4 hover:underline">Log in</Link>
           </div>
         </div>
       </section>
