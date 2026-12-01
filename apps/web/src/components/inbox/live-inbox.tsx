@@ -1368,14 +1368,24 @@ function VaultPickDialog({ base, conv, ladder, prior, onClose, onPick }: {
 }) {
   const [assets, setAssets] = useState<VaultAsset[] | null>(null)
   const [picks, setPicks] = useState<VaultAsset[]>([]) // 2+ items = a bundle in one PPV
+  const [fvState, setFvState] = useState<"loading" | "done" | "failed">("loading")
   useEffect(() => {
-    const crm = api<{ assets: VaultAsset[] }>(`${base}/vault`)
+    // Show CRM uploads right away; the creator's Fanvue vault is slower, so it is added when it arrives.
+    let alive = true
+    setFvState("loading")
+    api<{ assets: VaultAsset[] }>(`${base}/vault`)
       .then((d) => d.assets.filter((a) => !a.creatorId || a.creatorId === conv.creatorId).sort((a, b) => a.priceCents - b.priceCents))
       .catch(() => [] as VaultAsset[])
-    const fan = api<{ items: { id: string; mediaType: string; name: string; priceCents: number; thumb: string; main: string }[] }>(`${base}/conversations/${conv.id}/fanvue-media`)
-      .then((d) => d.items.map((m): VaultAsset => ({ id: m.id, creatorId: conv.creatorId, title: m.name, mediaType: m.mediaType, priceCents: m.priceCents, url: m.thumb || m.main, tags: [], fv: true })))
-      .catch(() => [] as VaultAsset[])
-    void Promise.all([crm, fan]).then(([a, b]) => setAssets([...a, ...b.filter((x) => !a.some((y) => y.id === x.id))]))
+      .then((a) => { if (alive) setAssets((prev) => [...a, ...(prev ?? []).filter((x) => x.fv)]) })
+    api<{ items: { id: string; mediaType: string; name: string; priceCents: number; thumb: string; main: string }[] }>(`${base}/conversations/${conv.id}/fanvue-media`)
+      .then((d) => {
+        if (!alive) return
+        const fan = d.items.map((m): VaultAsset => ({ id: m.id, creatorId: conv.creatorId, title: m.name, mediaType: m.mediaType, priceCents: m.priceCents, url: m.thumb || m.main, tags: [], fv: true }))
+        setAssets((prev) => [...(prev ?? []).filter((x) => !x.fv), ...fan.filter((x) => !(prev ?? []).some((y) => y.id === x.id))])
+        setFvState("done")
+      })
+      .catch(() => { if (alive) { setFvState("failed"); setAssets((prev) => prev ?? []) } })
+    return () => { alive = false }
   }, [base, conv.creatorId, conv.id])
   function choose(a: VaultAsset) {
     setPicks((p) => p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : p.length < 10 ? [...p, a] : p)
@@ -1397,7 +1407,9 @@ function VaultPickDialog({ base, conv, ladder, prior, onClose, onPick }: {
         )}
         <ScrollArea className="max-h-80">
           {assets === null && <Loader2 className="mx-auto my-6 size-5 animate-spin text-muted-foreground" />}
-          {assets?.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No vault items for {conv.creatorName}. Upload some on the Vault page.</p>}
+          {assets?.length === 0 && fvState === "done" && <p className="py-6 text-center text-sm text-muted-foreground">No vault items for {conv.creatorName}. Upload some on the Vault page.</p>}
+          {fvState === "failed" && <p className="py-2 text-center text-xs text-destructive">Could not load the Fanvue vault. Close and try again.</p>}
+          {fvState === "loading" && assets !== null && <p className="flex items-center justify-center gap-2 py-2 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" /> Loading Fanvue vault…</p>}
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
             {assets?.map((a) => (
               <button key={a.id} onClick={() => choose(a)}
