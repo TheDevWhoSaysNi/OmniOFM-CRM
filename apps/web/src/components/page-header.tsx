@@ -3,6 +3,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { CreditsPill } from "@/components/credits-pill"
 
 export function PageHeader({ title, description, children }: { title: string; description?: string; children?: React.ReactNode }) {
   return (
@@ -12,6 +13,7 @@ export function PageHeader({ title, description, children }: { title: string; de
       <h1 className="font-display text-base font-bold tracking-tight">{title}</h1>
       {description && <span className="hidden truncate text-sm text-muted-foreground md:inline">· {description}</span>}
       <div className="ml-auto flex items-center gap-1.5">
+        <CreditsPill />
         {children}
         <div className="relative hidden xl:block">
           <Search className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
