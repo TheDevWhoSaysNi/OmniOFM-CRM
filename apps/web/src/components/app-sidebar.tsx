@@ -46,6 +46,18 @@ export function AppSidebar({ ws }: { ws: string }) {
     router.push("/login")
   }
   const base = `/crm/${ws}`
+  const subRoute = pathname.startsWith(base) ? pathname.slice(base.length) : ""
+  const workspaceHref = (target: typeof workspace) => {
+    const rank = roleRank[target.role] ?? 0
+    if (subRoute.startsWith("/tip-credit") && rank < roleRank.admin) return `/crm/${target.slug}`
+    if (
+      (subRoute.startsWith("/messages-dashboard") || subRoute.startsWith("/spenders") || subRoute.startsWith("/links")) &&
+      rank < roleRank.management
+    ) {
+      return `/crm/${target.slug}`
+    }
+    return `/crm/${target.slug}${subRoute}`
+  }
   const groups = [
     { label: "Workspace", items: [
       { title: "Overview", url: base, icon: LayoutDashboard },
@@ -92,7 +104,7 @@ export function AppSidebar({ ws }: { ws: string }) {
                   const membersCount = w.memberCount ?? 0
                   return (
                     <DropdownMenuItem key={w.id} asChild className="items-start gap-2.5 py-2">
-                      <Link href={`/crm/${w.slug}`}>
+                      <Link href={workspaceHref(w)}>
                         <div className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md font-display text-xs font-bold ${active ? "bg-brand text-brand-foreground" : "bg-muted text-muted-foreground"}`}>
                           {w.name[0]?.toUpperCase()}
                         </div>
