@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, Copy, DollarSign, FileText, Image as ImageIcon, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -27,7 +27,7 @@ import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/con
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[]; fv?: boolean }
 type GifItem = { id: string; format: "GIF" | "WEBP"; title?: string; url: string; width: number; height: number }
-type Lawn = { location: string; age: string; work: string; name: string; birthday?: string }
+type Lawn = { location: string; age: string; work: string; name: string; birthday?: string; country?: string; tz?: string }
 // Ryan's fan types and behavior tags (2026-11-28). Whale and Ghost are also added automatically.
 // Grouped + searchable (same idea as the Chatbot). [emoji, search words]
 const EMOJI_GROUPS: { label: string; items: [string, string][] }[] = [
@@ -52,8 +52,45 @@ const CHIPS = [
 ]
 const SORTS = [
   { value: "newest", label: "Newest" },
+  { value: "priority", label: "Priority" },
   { value: "spend", label: "Top spenders" },
   { value: "unread", label: "Most unread" },
+]
+
+// Priority: who to answer first. Waiting fans, hot buyers and big spenders float up; time wasters sink.
+function priorityScore(c: Conv) {
+  const fanWaiting = c.lastSender === "fan"
+  const hours = c.lastMessageAt ? (Date.now() - new Date(c.lastMessageAt).getTime()) / 3_600_000 : 0
+  const bought = c.insights?.spending?.lastPurchaseAt
+  let n = Math.min(c.totalSpendCents / 10_000, 20)
+  if (c.needsHuman) n += 50
+  if (fanWaiting || c.unread > 0) n += 40 + Math.min(hours, 24)
+  if (c.tags.includes("Whale") || c.topSpender) n += 30
+  if (bought && Date.now() - new Date(bought).getTime() < 2 * DAY) n += 25
+  if (c.tags.includes("Time Waster")) n -= 40
+  if (c.tags.includes("Muted")) n -= 30
+  if (c.tags.includes("Ghost")) n -= 10
+  return n
+}
+
+// Fan countries with their main timezone, so chatters see the fan's local time.
+const COUNTRIES: [string, string][] = [
+  ["United States (Eastern)", "America/New_York"], ["United States (Central)", "America/Chicago"], ["United States (Mountain)", "America/Denver"], ["United States (Pacific)", "America/Los_Angeles"],
+  ["Canada", "America/Toronto"], ["Mexico", "America/Mexico_City"], ["Brazil", "America/Sao_Paulo"], ["Argentina", "America/Argentina/Buenos_Aires"],
+  ["United Kingdom", "Europe/London"], ["Ireland", "Europe/Dublin"], ["France", "Europe/Paris"], ["Germany", "Europe/Berlin"], ["Spain", "Europe/Madrid"], ["Italy", "Europe/Rome"],
+  ["Netherlands", "Europe/Amsterdam"], ["Poland", "Europe/Warsaw"], ["Turkey", "Europe/Istanbul"], ["Russia (Moscow)", "Europe/Moscow"],
+  ["UAE", "Asia/Dubai"], ["Saudi Arabia", "Asia/Riyadh"], ["India", "Asia/Kolkata"], ["Pakistan", "Asia/Karachi"], ["Philippines", "Asia/Manila"],
+  ["Japan", "Asia/Tokyo"], ["South Korea", "Asia/Seoul"], ["China", "Asia/Shanghai"], ["Australia (Sydney)", "Australia/Sydney"], ["New Zealand", "Pacific/Auckland"], ["South Africa", "Africa/Johannesburg"],
+]
+const localTime = (tz?: string) => {
+  if (!tz) return ""
+  try { return new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZone: tz }) } catch { return "" }
+}
+
+// Translator languages (Google codes).
+const LANGS: [string, string][] = [
+  ["Spanish", "es"], ["Portuguese", "pt"], ["French", "fr"], ["German", "de"], ["Italian", "it"], ["Dutch", "nl"], ["Polish", "pl"], ["Russian", "ru"],
+  ["Turkish", "tr"], ["Arabic", "ar"], ["Hindi", "hi"], ["Japanese", "ja"], ["Korean", "ko"], ["Chinese", "zh-CN"], ["English", "en"],
 ]
 
 // Smart Lists (Infloww-style): fans grouped by total spend or subscription length. Filtered in the browser from Fanvue insights.
@@ -201,6 +238,9 @@ export function LiveInbox() {
   const chatParam = searchParams.get("c") // deep link from the Message dashboard
   useEffect(() => setCreator(creatorParam), [creatorParam])
   const [scripts, setScripts] = useState<Script[]>([])
+  const [openTabs, setOpenTabs] = useState<string[]>([]) // chats kept open as tabs
+  const [translated, setTranslated] = useState<Record<string, string>>({}) // message id -> English text
+  const [translating, setTranslating] = useState(false)
   const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
   // Unread per creator for the sidebar badges; only recounted from the unfiltered list so other creators keep their badges.
   useEffect(() => {
@@ -432,6 +472,7 @@ export function LiveInbox() {
   function open(id: string, showOnMobile = true) {
     if (olderRef.current.convId !== id) { olderRef.current = { convId: id, msgs: [] }; setHasOlder(true) }
     const cachedMsgs = readCachedMsgs<Msg>(workspace.slug, id)
+    setOpenTabs((t) => (t.includes(id) ? t : [...t, id].slice(-8)))
     setActiveId(id)
     setActive(list?.find((c) => c.id === id) ?? null)
     setMsgs(cachedMsgs ?? [])
@@ -608,6 +649,26 @@ export function LiveInbox() {
     }
   })
 
+  // {name} in a script becomes the fan's nickname (LAWN name, else first name).
+  const fillScript = (body: string) =>
+    body.replace(/\{(name|nickname)\}/gi, active?.lawn?.name?.trim() || (active ? fanLabel(active).split(" ")[0] : "") || "there")
+  async function translateText(txt: string, to: string) {
+    const r = await api<{ text: string }>(`${base}/translate`, { method: "POST", body: { text: txt, to } })
+    return r.text
+  }
+  async function translateMsg(m: Msg) {
+    if (translated[m.id]) { setTranslated(({ [m.id]: _, ...rest }) => rest); return }
+    try { const t = await translateText(m.text, "en"); setTranslated((x) => ({ ...x, [m.id]: t })) }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Could not translate") }
+  }
+  async function translateDraft(to: string) {
+    if (!text.trim()) return
+    setTranslating(true)
+    try { setText(await translateText(text, to)) }
+    catch (e) { toast.error(e instanceof Error ? e.message : "Could not translate") }
+    finally { setTranslating(false) }
+  }
+
   const scriptMatches = text.startsWith("/") ? scripts.filter((s) => s.shortcut.startsWith(text.split(" ")[0])) : []
   const totalUnread = (list ?? []).reduce((s, c) => s + c.unread, 0)
   const maxSpend = Math.max(0, ...(list ?? []).map((c) => c.totalSpendCents))
@@ -615,7 +676,8 @@ export function LiveInbox() {
   const shown = (list ?? [])
     .filter((c) => tab !== "subscribers" || c.insights?.status === "subscriber")
     .filter((c) => (SMART_LISTS.find((l) => l.value === smartList) ?? SMART_LISTS[0]).match(c))
-    .sort((a, b) => sort === "spend" ? b.totalSpendCents - a.totalSpendCents
+    .sort((a, b) => sort === "priority" ? priorityScore(b) - priorityScore(a)
+      : sort === "spend" ? b.totalSpendCents - a.totalSpendCents
       : sort === "unread" ? b.unread - a.unread
       : new Date(b.lastMessageAt ?? 0).getTime() - new Date(a.lastMessageAt ?? 0).getTime())
   const subsCount = (list ?? []).filter((c) => c.insights?.status === "subscriber").length
@@ -779,6 +841,28 @@ export function LiveInbox() {
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Select a conversation</div>
         ) : (
           <>
+            {/* Open chats as tabs */}
+            {openTabs.length > 1 && (
+              <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-muted/30 px-2 py-1 [scrollbar-width:none]">
+                {openTabs.map((id) => {
+                  const c = list?.find((x) => x.id === id)
+                  if (!c) return null
+                  return (
+                    <div key={id} className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs", id === activeId ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:bg-background/60")}>
+                      <button type="button" className="flex items-center gap-1.5" onClick={() => open(id, false)}>
+                        <span className="max-w-24 truncate">{fanLabel(c)}</span>
+                        {c.unread > 0 && <span className="size-1.5 rounded-full bg-brand" />}
+                      </button>
+                      <button type="button" aria-label="Close tab" onClick={() => {
+                        const rest = openTabs.filter((t) => t !== id)
+                        setOpenTabs(rest)
+                        if (id === activeId && rest.length) open(rest[rest.length - 1], false)
+                      }}><X className="size-3" /></button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
             {/* Chat header */}
             <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 md:px-4">
               <div className="flex min-w-0 items-center gap-2.5">
@@ -801,6 +885,9 @@ export function LiveInbox() {
                     <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                       {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
                       {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
+                      {active.lawn?.tz && localTime(active.lawn.tz) && (
+                        <span className="shrink-0">{active.lawn.country ? `${active.lawn.country.replace(/ \(.*\)/, "")} · ` : ""}{localTime(active.lawn.tz)} local</span>
+                      )}
                       {active.online ? (
                         <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
                       ) : active.lastSeenAt ? (
@@ -944,6 +1031,9 @@ export function LiveInbox() {
                           {m.sender === "fan" && (
                             <button type="button" onClick={() => setQuote(m.text)}><Reply className="inline size-3" /> Reply</button>
                           )}
+                          <button type="button" onClick={() => void translateMsg(m)}>
+                            <Languages className="inline size-3" /> {translated[m.id] ? "Hide translation" : "Translate"}
+                          </button>
                           <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text).then(() => toast("Copied"), () => toast.error("Could not copy")) }}>
                             <Copy className="inline size-3" /> Copy
                           </button>
@@ -954,6 +1044,7 @@ export function LiveInbox() {
                           mine ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm border bg-background",
                           m.sender === "bot" && "border border-brand/30 bg-brand/10 text-foreground")}>
                           {m.text}
+                          {translated[m.id] && <div className="mt-1.5 border-t border-current/20 pt-1.5 text-xs italic opacity-80">{translated[m.id]}</div>}
                         </div>
                       )}
                       {m.priceCents > 0 && (
@@ -981,7 +1072,7 @@ export function LiveInbox() {
               {scriptMatches.length > 0 && (
                 <div className="absolute right-3 bottom-full left-3 mb-2 overflow-hidden rounded-lg border bg-popover shadow-lg">
                   {scriptMatches.map((s) => (
-                    <button key={s.id} className="flex w-full items-start gap-3 px-3 py-2 text-left text-sm hover:bg-muted" onClick={() => setText(s.body)}>
+                    <button key={s.id} className="flex w-full items-start gap-3 px-3 py-2 text-left text-sm hover:bg-muted" onClick={() => setText(fillScript(s.body))}>
                       <code className="text-xs font-semibold">{s.shortcut}</code>
                       <span className="flex-1 truncate text-muted-foreground">{s.body}</span>
                       {s.category && <Badge variant="outline">{s.category}</Badge>}
@@ -1008,7 +1099,7 @@ export function LiveInbox() {
                     {scripts.length === 0 && <p className="p-3 text-center text-xs text-muted-foreground">No scripts yet. Add them in Settings.</p>}
                     <div className="max-h-72 overflow-y-auto">
                       {scripts.map((sc) => (
-                        <button key={sc.id} type="button" className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted" onClick={() => setText(sc.body)}>
+                        <button key={sc.id} type="button" className="flex w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-left hover:bg-muted" onClick={() => setText(fillScript(sc.body))}>
                           <span className="flex w-full items-center gap-2 text-xs"><code className="font-semibold">{sc.shortcut}</code>
                             {sc.category && <Badge variant="outline" className="h-4 px-1 text-[10px]">{sc.category}</Badge>}
                             {sc.priceCents > 0 && <span className="ml-auto font-data text-money">{money(sc.priceCents)}</span>}</span>
@@ -1065,7 +1156,7 @@ export function LiveInbox() {
                 }}
                 onKeyDown={(e) => {
                   // "/" shortcut open: Enter or Tab drops in the first matching script instead of sending.
-                  if (scriptMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) { e.preventDefault(); setText(scriptMatches[0].body); return }
+                  if (scriptMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) { e.preventDefault(); setText(fillScript(scriptMatches[0].body)); return }
                   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
                 }}
               />
@@ -1142,6 +1233,21 @@ export function LiveInbox() {
                   </PopoverContent>
                 </Popover>
                 <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" onClick={() => setText("/")}><Sparkles /></Button></TooltipTrigger><TooltipContent>Scripts</TooltipContent></Tooltip>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="Translate draft" disabled={!text.trim() || translating}>
+                      {translating ? <Loader2 className="animate-spin" /> : <Languages />}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-56 p-2">
+                    <p className="mb-1.5 text-xs text-muted-foreground">Translate your draft into:</p>
+                    <div className="grid grid-cols-2 gap-1">
+                      {LANGS.map(([n, code]) => (
+                        <button key={code} type="button" className="rounded-md px-2 py-1 text-left text-xs hover:bg-muted" onClick={() => void translateDraft(code)}>{n}</button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 <span className="ml-2 hidden text-xs text-muted-foreground md:inline">Enter to send · Shift+Enter for new line</span>
                 <Button className="ml-auto bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => send()} disabled={sending || (!text.trim() && !pend && !pendGif)}>
                   {sending ? <Loader2 className="animate-spin" /> : <Send />} {sending && pend?.kind === "file" ? "Uploading…" : "Send"}
@@ -1188,7 +1294,7 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState("")
   const [notes, setNotes] = useState(conv.notes)
-  const emptyLawn: Lawn = { location: "", age: "", work: "", name: "", birthday: "" }
+  const emptyLawn: Lawn = { location: "", age: "", work: "", name: "", birthday: "", country: "", tz: "" }
   const [lawn, setLawn] = useState<Lawn>({ ...emptyLawn, ...conv.lawn })
   const lawnChanged = JSON.stringify(lawn) !== JSON.stringify({ ...emptyLawn, ...conv.lawn })
 
@@ -1242,6 +1348,7 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
                   }}
                 />
               </div>
+              {lawn.tz && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">{lawn.country || "Local time"}</span><span className="font-data font-medium">{localTime(lawn.tz)}</span></div>}
               {lawn.location && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Location</span><span className="truncate font-medium">{lawn.location}</span></div>}
               {lawn.work && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Work</span><span className="truncate font-medium">{lawn.work}</span></div>}
               {lawn.age && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Age</span><span className="font-data font-medium">{lawn.age}</span></div>}
@@ -1298,6 +1405,14 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
                   value={lawn[k]} onChange={(e) => setLawn({ ...lawn, [k]: e.target.value })} />
               ))}
             </div>
+            <Select value={lawn.country || ""} onValueChange={(c) => {
+              const next = { ...lawn, country: c, tz: COUNTRIES.find(([n]) => n === c)?.[1] ?? "" }
+              setLawn(next)
+              onPatch({ lawn: next }, "Country saved")
+            }}>
+              <SelectTrigger size="sm" className="mt-2 h-8 w-full text-xs"><SelectValue placeholder="Country (shows local time)" /></SelectTrigger>
+              <SelectContent>{COUNTRIES.map(([n]) => <SelectItem key={n} value={n}>{n}</SelectItem>)}</SelectContent>
+            </Select>
             {lawnChanged && (
               <Button size="sm" variant="secondary" className="mt-2 h-7 text-xs" onClick={() => onPatch({ lawn }, "Profile saved")}>Save profile</Button>
             )}

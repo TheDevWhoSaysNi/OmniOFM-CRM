@@ -222,6 +222,7 @@ func (s *Server) routes() http.Handler {
 					r.Get("/vault", s.listVault)
 					r.Get("/scripts", s.listScripts)
 					r.Get("/gifs", s.listGifs)
+					r.Post("/translate", s.translate)
 					r.Post("/shift", s.setShift)
 					r.Get("/shift-notes", s.listShiftNotes)
 					r.Post("/shift-notes", s.addShiftNote)

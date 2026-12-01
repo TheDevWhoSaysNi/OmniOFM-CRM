@@ -1,0 +1,33 @@
+# TODO
+
+Things to fix or finish, mostly when we deploy.
+
+## Inbox translator (added Dec 1)
+
+The inbox translator (per-message **Translate** button and the composer language button) is built but **does not work until a translation server exists**. Fix it when we deploy.
+
+**Why it doesn't work yet**
+- Chats are adult content, so we must **not** use Google, DeepL, MyMemory or an LLM API: they can filter or refuse the text, and they see the messages.
+- Fanvue's API has **no translation endpoint** (checked `api.fanvue.com/docs`; `CHAT_TEXT_REWRITE` is only a label for Fanvue's own AI writing tool).
+- The free Google endpoint we tried first blocks our server (429 "Sorry…" page), and the MyMemory fallback refuses short or same-language text (403). Both were removed.
+
+**What to do**
+1. Run **LibreTranslate** on the VPS (about 2 CPU and 4 GB RAM):
+   `docker run -d --restart unless-stopped -p 5000:5000 -e LT_LOAD_ONLY=en,es,pt,fr,de,it,nl,pl,ru,tr,ar,hi,ja,ko,zh libretranslate/libretranslate`
+   The first start downloads the language models.
+2. Set `LIBRETRANSLATE_URL` (and `LIBRETRANSLATE_API_KEY` if the server uses one) in `apps/api/.env`. Keep the server private, not open to the internet.
+3. Restart the API and test: translate a Spanish message to English, and an English draft to Spanish.
+4. Check quality on real chats. If LibreTranslate is too weak, try a self-hosted open model instead. Do not switch to a hosted API without checking its adult-content policy.
+
+**Code**
+- `apps/api/translate.go`: `POST /w/{ws}/translate`, calls LibreTranslate only. Without `LIBRETRANSLATE_URL` it answers 502 "translator is not available".
+- `apps/web/src/components/inbox/live-inbox.tsx`: Translate buttons, `LANGS` list, `translateText()`.
+- Not tested against a real LibreTranslate server yet.
+
+## Other inbox extras added Dec 1
+
+Built, only type-checked and partly tested in the browser. Click through before release:
+- Fan local time and country (fan panel dropdown, time in the chat header)
+- Priority sort
+- `{name}` nickname in scripts
+- Chat tabs

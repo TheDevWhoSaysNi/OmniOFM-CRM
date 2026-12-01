@@ -18,10 +18,12 @@ type Lawn struct {
 	Work     string `json:"work"`
 	Name     string `json:"name"`
 	Birthday string `json:"birthday"`
+	Country  string `json:"country"`
+	Tz       string `json:"tz"` // IANA timezone, for the fan's local time
 }
 
 func (l Lawn) valid() bool {
-	for _, v := range []string{l.Location, l.Age, l.Work, l.Name, l.Birthday} {
+	for _, v := range []string{l.Location, l.Age, l.Work, l.Name, l.Birthday, l.Country, l.Tz} {
 		if utf8.RuneCountInString(v) > 80 {
 			return false
 		}
@@ -36,6 +38,8 @@ func (l Lawn) clean() Lawn {
 		Work:     strings.TrimSpace(l.Work),
 		Name:     strings.TrimSpace(l.Name),
 		Birthday: strings.TrimSpace(l.Birthday),
+		Country:  strings.TrimSpace(l.Country),
+		Tz:       strings.TrimSpace(l.Tz),
 	}
 }
 
