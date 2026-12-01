@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, RotateCw, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -569,11 +569,6 @@ export function LiveInbox() {
               </SelectTrigger>
               <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
             </Select>
-            <Tooltip><TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh chats" onClick={() => void loadList()}>
-                <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
-              </Button>
-            </TooltipTrigger><TooltipContent>Refresh chats</TooltipContent></Tooltip>
             <SplitInbox base={base} creatorId={creator} onDone={() => void loadList()} />
             <ShiftNotes base={base} />
           </div>
@@ -708,11 +703,6 @@ export function LiveInbox() {
                     <Star className={cn("size-4", active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
-                <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-8" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
-                    <RotateCw className={cn("size-4", syncingMsgs && "animate-spin")} />
-                  </Button>
-                </TooltipTrigger><TooltipContent>Refresh chat</TooltipContent></Tooltip>
                 <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-4" /></Button>
                 <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-8 xl:inline-flex" aria-label="Toggle fan panel"
                   onClick={() => setShowFan(!showFan)}><PanelRight className="size-4" /></Button>
