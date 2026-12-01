@@ -550,27 +550,27 @@ export function LiveInbox() {
       <CreatorRail />
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
-        {/* List header (Infloww-style): search · Inbox + sort/refresh · filter chips. Top row lines up with the chat name row. */}
-        <div className="space-y-2.5 px-3 pt-2.5 pb-2">
+        {/* List header: search · Inbox + actions · filter chips + smart list */}
+        <div className="space-y-2 border-b px-3 pt-2.5 pb-2">
           <div className="flex items-center gap-1.5">
-            <SidebarTrigger className="size-9 shrink-0" />
+            <SidebarTrigger className="size-8 shrink-0" />
             <div className="relative min-w-0 flex-1">
-              <Search className="absolute top-3 left-3 size-4 text-muted-foreground" />
-              <Input placeholder="Search" className="h-10 rounded-xl border-0 bg-muted pl-9 shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+              <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+              <Input placeholder="Search fans…" className="h-8 rounded-lg border-0 bg-muted pl-8 text-xs shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
             </div>
           </div>
-          <div className="flex items-center gap-1.5 px-1">
-            <h1 className="font-display text-xl font-bold tracking-tight">Inbox</h1>
+          <div className="flex items-center gap-1 px-0.5">
+            <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
             <span title={streaming ? "Live updates connected" : "Background sync active"}
               className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
             <Select value={sort} onValueChange={setSort}>
-              <SelectTrigger size="sm" className="ml-auto h-8 gap-1 border-0 bg-muted text-xs shadow-none" aria-label="Sort chats">
-                <ArrowDownUp className="size-3.5" /><SelectValue />
+              <SelectTrigger size="sm" className="ml-auto h-7 gap-1 border-0 bg-muted px-2 text-xs shadow-none" aria-label="Sort chats">
+                <ArrowDownUp className="size-3" /><SelectValue />
               </SelectTrigger>
               <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
             </Select>
             <Tooltip><TooltipTrigger asChild>
-              <Button variant="secondary" size="icon" className="size-8" aria-label="Refresh chats" onClick={() => void loadList()}>
+              <Button variant="ghost" size="icon" className="size-7" aria-label="Refresh chats" onClick={() => void loadList()}>
                 <RotateCw className={cn("size-3.5", syncingList && "animate-spin")} />
               </Button>
             </TooltipTrigger><TooltipContent>Refresh chats</TooltipContent></Tooltip>
@@ -579,24 +579,24 @@ export function LiveInbox() {
           </div>
           {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
           <CreatorRail variant="row" />
-          <Select value={smartList} onValueChange={setSmartList}>
-            <SelectTrigger size="sm" className="h-8 w-full border-0 bg-muted text-xs shadow-none" aria-label="Smart list">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>Smart list · {l.label}{l.value !== "all" ? ` (${(list ?? []).filter(l.match).length})` : ""}</SelectItem>)}</SelectContent>
-          </Select>
-          <div className="flex gap-1 overflow-x-auto [scrollbar-width:none]">
+          <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
             {CHIPS.map((v) => {
               const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
               return (
                 <button key={v.value} onClick={() => setTab(v.value)}
-                  className={cn("flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1 text-[13px] font-medium transition-colors",
+                  className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
                     tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
                   {v.label}
                   {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
                 </button>
               )
             })}
+            <Select value={smartList} onValueChange={setSmartList}>
+              <SelectTrigger size="sm" className="ml-auto h-7 w-auto shrink-0 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground" aria-label="Smart list">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>{l.label}{l.value !== "all" ? ` (${(list ?? []).filter(l.match).length})` : ""}</SelectItem>)}</SelectContent>
+            </Select>
           </div>
         </div>
         {listError && (
@@ -660,47 +660,62 @@ export function LiveInbox() {
           <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Select a conversation</div>
         ) : (
           <>
-            {/* Chat header (Infloww-style): name box + icon actions, then @handle · online · Find */}
-            <div className="shrink-0 border-b px-3 pt-2.5 pb-2 md:px-4">
-              <div className="flex items-center gap-1.5">
-                <Button variant="ghost" size="icon" className="size-9 shrink-0 md:hidden" aria-label="Back" onClick={() => setMobileChat(false)}><X /></Button>
+            {/* Chat header */}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 md:px-4">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" aria-label="Back" onClick={() => setMobileChat(false)}><X className="size-4" /></Button>
                 <button type="button" onClick={openProfile} title={`Chatting as ${active.creatorName}`}
-                  className="flex h-10 min-w-0 flex-1 items-center rounded-xl bg-muted px-3 text-left text-lg font-semibold xl:cursor-default">
-                  <span className="truncate">{fanLabel(active)}</span>
+                  className="flex min-w-0 items-center gap-2.5 text-left xl:cursor-default">
+                  <Avatar className="size-9 shrink-0">
+                    {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
+                    <AvatarFallback className="text-xs font-semibold">{initials(fanLabel(active))}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-semibold tracking-tight">{fanLabel(active)}</span>
+                      {active.creatorName && (
+                        <span className="hidden rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-block">
+                          {active.creatorName}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                      {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
+                      {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
+                      {active.online ? (
+                        <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
+                      ) : active.lastSeenAt ? (
+                        <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
+                      ) : null}
+                      <button type="button" className={cn("flex shrink-0 items-center gap-1 border-l pl-2 hover:text-foreground", find !== null && "text-foreground")}
+                        onClick={(e) => { e.stopPropagation(); setFind(find === null ? "" : null) }}>
+                        <Search className="size-3" />Find
+                      </button>
+                    </div>
+                  </div>
                 </button>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="relative size-9" aria-label="Bot settings" onClick={() => setBotSheet(true)}>
-                    <Bot className={cn("size-5", active.automationPaused && "text-amber-600 dark:text-amber-300")} />
-                    <span className={cn("absolute top-1.5 right-1.5 size-2 rounded-full ring-2 ring-background", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
+                  <Button variant="ghost" size="icon" className="relative size-8" aria-label="Bot settings" onClick={() => setBotSheet(true)}>
+                    <Bot className={cn("size-4", active.automationPaused && "text-amber-600 dark:text-amber-300")} />
+                    <span className={cn("absolute top-1.5 right-1.5 size-1.5 rounded-full ring-2 ring-background", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.automationPaused ? "Bot paused" : "Bot on"}</TooltipContent></Tooltip>
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-9" aria-label="Favorite"
+                  <Button variant="ghost" size="icon" className="size-8" aria-label="Favorite"
                     onClick={() => patch({ tags: active.tags.includes("Favorite") ? active.tags.filter((t) => t !== "Favorite") : [...active.tags, "Favorite"] })}>
-                    <Star className={cn("size-5", active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
+                    <Star className={cn("size-4", active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="size-9" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
-                    <RotateCw className={cn("size-5", syncingMsgs && "animate-spin")} />
+                  <Button variant="ghost" size="icon" className="size-8" aria-label="Refresh chat" onClick={() => void loadChat(active.id)}>
+                    <RotateCw className={cn("size-4", syncingMsgs && "animate-spin")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>Refresh chat</TooltipContent></Tooltip>
-                <Button variant="ghost" size="icon" className="size-9 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-5" /></Button>
-                <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-9 xl:inline-flex" aria-label="Toggle fan panel"
-                  onClick={() => setShowFan(!showFan)}><PanelRight className="size-5" /></Button>
-              </div>
-              <div className="mt-1.5 flex min-w-0 items-center gap-2.5 px-1 text-xs text-muted-foreground md:pl-3">
-                {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
-                {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
-                {active.online ? (
-                  <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
-                ) : active.lastSeenAt ? (
-                  <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
-                ) : null}
-                <button type="button" className={cn("flex shrink-0 items-center gap-1 border-l pl-2.5 hover:text-foreground", find !== null && "text-foreground")}
-                  onClick={() => setFind(find === null ? "" : null)}>
-                  <Search className="size-3" />Find
-                </button>
+                <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-4" /></Button>
+                <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-8 xl:inline-flex" aria-label="Toggle fan panel"
+                  onClick={() => setShowFan(!showFan)}><PanelRight className="size-4" /></Button>
               </div>
             </div>
 
@@ -1081,7 +1096,7 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
   }
   return (
     <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
-      <div className="mt-2.5 flex h-10 shrink-0 items-center px-4 text-base font-semibold">Spender insights</div>
+      <div className="flex h-[57px] shrink-0 items-center border-b px-4 text-sm font-semibold">Spender insights</div>
       {Body}
     </aside>
   )
