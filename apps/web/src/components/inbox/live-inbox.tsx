@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, Copy, DollarSign, FileText, Image as ImageIcon, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -29,7 +29,14 @@ type VaultAsset = { id: string; creatorId: string | null; title: string; mediaTy
 type GifItem = { id: string; format: "GIF" | "WEBP"; title?: string; url: string; width: number; height: number }
 type Lawn = { location: string; age: string; work: string; name: string; birthday?: string }
 // Ryan's fan types and behavior tags (2026-11-28). Whale and Ghost are also added automatically.
-const EMOJI = ["😘", "😍", "🥰", "😉", "😏", "😈", "🔥", "💦", "🍑", "💋", "❤️", "💕", "😂", "🤭", "🙈", "😇", "🥺", "😜", "👀", "✨", "🎁", "💸", "👅", "🫶"]
+// Grouped + searchable (same idea as the Chatbot). [emoji, search words]
+const EMOJI_GROUPS: { label: string; items: [string, string][] }[] = [
+  { label: "Popular", items: [["😍","heart eyes love"],["😘","kiss blow"],["🥰","hearts smiling"],["🔥","fire hot"],["❤️","red heart love"],["💕","two hearts"],["😉","wink"],["😏","smirk"],["😈","devil naughty"],["💋","lips kiss"],["🥵","hot sweating"],["🤤","drooling"],["😂","laughing tears"],["✨","sparkles"],["🙈","see no evil"],["👀","eyes looking"],["💦","sweat drops"],["🍑","peach"],["🍒","cherries"],["🫶","heart hands"]] },
+  { label: "Faces", items: [["😊","blush smile"],["😁","grin"],["🤣","rofl"],["😇","angel"],["🤩","star struck"],["🥳","party"],["😋","yum"],["😜","wink tongue"],["🤭","giggle"],["🤫","shush"],["🥺","pleading"],["😳","flushed"],["🫠","melting"],["😅","sweat smile"]] },
+  { label: "Love", items: [["💘","heart arrow"],["💝","heart ribbon"],["💓","beating heart"],["💗","growing heart"],["💞","revolving hearts"],["❤️‍🔥","heart on fire"],["🤍","white heart"],["🖤","black heart"],["💜","purple heart"],["🌹","rose"],["💐","bouquet"],["💌","love letter"]] },
+  { label: "Vibes", items: [["👍","thumbs up"],["👏","clap"],["🙏","please pray"],["👌","ok"],["💃","dance"],["🎉","party confetti"],["💯","100"],["⚡","lightning"],["💎","gem diamond"],["👑","crown"],["🎁","gift"],["💸","money"]] },
+]
+const GIF_TAGS = ["love", "kiss", "excited", "cat", "party", "lol", "wow", "yes"]
 const PRESET_TAGS = ["Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer", "Content-Only", "Ghost", "No mass"]
 
 // Infloww-style filter chips. "subscribers" is filtered in the browser from Fanvue insights; the rest are server views.
@@ -157,6 +164,9 @@ export function LiveInbox() {
   // Who is typing a reply in which chat (a teammate, not me). Everyone can open every chat; this only shows who is on it.
   const [replying, setReplying] = useState<Record<string, string>>({})
   const typedAtRef = useRef(0)
+  const inRef = useRef<HTMLTextAreaElement>(null)
+  const [emojiQ, setEmojiQ] = useState("")
+  const [emojiGroup, setEmojiGroup] = useState(0)
   const userIdRef = useRef(user.id)
   const whoReplies = (c: { id: string; replyingBy?: string }) => (c.id in replying ? replying[c.id] : c.replyingBy) || ""
   const [vaultOpen, setVaultOpen] = useState(false)
@@ -486,6 +496,16 @@ export function LiveInbox() {
       void loadChat(targetId, true)
       void loadList()
     }
+  }
+
+  // Put an emoji where the cursor is (not always at the end).
+  function insertEmoji(em: string) {
+    const el = inRef.current
+    if (!el) return setText((t) => t + em)
+    const start = el.selectionStart ?? text.length
+    const end = el.selectionEnd ?? start
+    setText(text.slice(0, start) + em + text.slice(end))
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(start + em.length, start + em.length) })
   }
 
   function clearPending() {
@@ -919,10 +939,15 @@ export function LiveInbox() {
                           <img src={m.gifUrl} alt="GIF" loading="lazy" className="max-h-48 rounded-xl" />
                         </button>
                       )}
-                      {m.text && m.sender === "fan" && (
-                        <button type="button" className="text-[11px] text-muted-foreground opacity-60 hover:opacity-100" onClick={() => setQuote(m.text)}>
-                          <Reply className="inline size-3" /> Reply
-                        </button>
+                      {m.text && (
+                        <div className="flex gap-2 text-[11px] text-muted-foreground opacity-60 hover:opacity-100">
+                          {m.sender === "fan" && (
+                            <button type="button" onClick={() => setQuote(m.text)}><Reply className="inline size-3" /> Reply</button>
+                          )}
+                          <button type="button" onClick={() => { navigator.clipboard?.writeText(m.text).then(() => toast("Copied"), () => toast.error("Could not copy")) }}>
+                            <Copy className="inline size-3" /> Copy
+                          </button>
+                        </div>
                       )}
                       {m.text && (
                         <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm",
@@ -972,8 +997,8 @@ export function LiveInbox() {
               )}
               {/* Quick emoji row + Scripts (Infloww-style) */}
               <div className="mb-2 flex items-center gap-0.5">
-                {EMOJI.slice(0, 7).map((em) => (
-                  <button key={em} type="button" className="rounded-md p-1 text-base hover:bg-muted" onClick={() => setText((t) => t + em)}>{em}</button>
+                {EMOJI_GROUPS[0].items.slice(0, 7).map(([em]) => (
+                  <button key={em} type="button" className="rounded-md p-1 text-base hover:bg-muted" onClick={() => insertEmoji(em)}>{em}</button>
                 ))}
                 <Popover>
                   <PopoverTrigger asChild>
@@ -1025,6 +1050,7 @@ export function LiveInbox() {
                 </div>
               )}
               <Textarea
+                ref={inRef}
                 placeholder="Type a message… use / for scripts"
                 className="min-h-16 resize-none"
                 maxLength={4000}
@@ -1046,10 +1072,24 @@ export function LiveInbox() {
               <div className="mt-2 flex items-center gap-1">
                 <Popover>
                   <PopoverTrigger asChild><Button variant="ghost" size="icon" aria-label="Emoji"><Smile /></Button></PopoverTrigger>
-                  <PopoverContent align="start" className="grid w-64 grid-cols-8 gap-1 p-2">
-                    {EMOJI.map((em) => (
-                      <button key={em} type="button" className="rounded p-1 text-lg hover:bg-muted" onClick={() => setText((t) => t + em)}>{em}</button>
-                    ))}
+                  <PopoverContent align="start" className="w-72 p-2">
+                    <Input placeholder="Search emoji…" className="mb-2 h-8 text-xs" value={emojiQ} onChange={(e) => setEmojiQ(e.target.value)} />
+                    {!emojiQ.trim() && (
+                      <div className="mb-2 flex gap-1">
+                        {EMOJI_GROUPS.map((g, i) => (
+                          <button key={g.label} type="button" onClick={() => setEmojiGroup(i)}
+                            className={cn("rounded-md px-2 py-0.5 text-[11px]", i === emojiGroup ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground")}>{g.label}</button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="grid max-h-48 grid-cols-8 gap-1 overflow-y-auto">
+                      {(emojiQ.trim()
+                        ? EMOJI_GROUPS.flatMap((g) => g.items).filter(([ch, k]) => k.includes(emojiQ.trim().toLowerCase()) || ch.includes(emojiQ.trim()))
+                        : EMOJI_GROUPS[emojiGroup].items
+                      ).map(([em]) => (
+                        <button key={em} type="button" className="rounded p-1 text-lg hover:bg-muted" onClick={() => insertEmoji(em)}>{em}</button>
+                      ))}
+                    </div>
                   </PopoverContent>
                 </Popover>
                 <Tooltip><TooltipTrigger asChild>
@@ -1074,6 +1114,12 @@ export function LiveInbox() {
                       value={gifQuery}
                       onChange={(e) => setGifQuery(e.target.value)}
                     />
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {GIF_TAGS.map((t) => (
+                        <button key={t} type="button" onClick={() => setGifQuery(t)}
+                          className={cn("rounded-full border px-2 py-0.5 text-[11px]", gifQuery === t ? "bg-muted font-medium" : "text-muted-foreground hover:text-foreground")}>{t}</button>
+                      ))}
+                    </div>
                     <div className="grid max-h-60 grid-cols-2 gap-1.5 overflow-y-auto">
                       {gifLoading && <Loader2 className="col-span-2 mx-auto my-6 size-4 animate-spin text-muted-foreground" />}
                       {!gifLoading && gifs.length === 0 && (
