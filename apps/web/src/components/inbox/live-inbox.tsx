@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -241,6 +241,10 @@ export function LiveInbox() {
   const [openTabs, setOpenTabs] = useState<string[]>([]) // chats kept open as tabs
   const [translated, setTranslated] = useState<Record<string, string>>({}) // message id -> English text
   const [translating, setTranslating] = useState(false)
+  // AI reply ideas (OpenRouter). The chatter picks one; it only fills the text box.
+  const [ideas, setIdeas] = useState<string[]>([])
+  const [ideasOpen, setIdeasOpen] = useState(false)
+  const [ideasLoading, setIdeasLoading] = useState(false)
   const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
   // Unread per creator for the sidebar badges; only recounted from the unfiltered list so other creators keep their badges.
   useEffect(() => {
@@ -660,6 +664,15 @@ export function LiveInbox() {
     if (translated[m.id]) { setTranslated(({ [m.id]: _, ...rest }) => rest); return }
     try { const t = await translateText(m.text, "en"); setTranslated((x) => ({ ...x, [m.id]: t })) }
     catch (e) { toast.error(e instanceof Error ? e.message : "Could not translate") }
+  }
+  async function loadIdeas() {
+    if (!active) return
+    setIdeasOpen(true); setIdeasLoading(true); setIdeas([])
+    try {
+      const r = await api<{ suggestions: string[] }>(`${base}/conversations/${active.id}/suggest`, { method: "POST" })
+      setIdeas(r.suggestions ?? [])
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Could not get suggestions"); setIdeasOpen(false) }
+    finally { setIdeasLoading(false) }
   }
   async function translateDraft(to: string) {
     if (!text.trim()) return
@@ -1234,6 +1247,28 @@ export function LiveInbox() {
                   </PopoverContent>
                 </Popover>
                 <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" onClick={() => setText("/")}><Sparkles /></Button></TooltipTrigger><TooltipContent>Scripts</TooltipContent></Tooltip>
+                <Popover open={ideasOpen} onOpenChange={setIdeasOpen}>
+                  <PopoverTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="Suggest a reply" onClick={(e) => { e.preventDefault(); void loadIdeas() }} disabled={ideasLoading}>
+                      {ideasLoading ? <Loader2 className="animate-spin" /> : <Lightbulb />}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" side="top" className="w-80 p-2">
+                    <div className="mb-1.5 flex items-center justify-between">
+                      <p className="text-xs text-muted-foreground">AI reply ideas · pick one to edit, then Send</p>
+                      <button type="button" className="text-xs text-brand hover:underline disabled:opacity-50" disabled={ideasLoading} onClick={() => void loadIdeas()}>Again</button>
+                    </div>
+                    {ideasLoading ? (
+                      <p className="flex items-center gap-2 p-2 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Thinking…</p>
+                    ) : (
+                      <div className="flex flex-col gap-1">
+                        {ideas.map((t, i) => (
+                          <button key={i} type="button" className="rounded-md border px-2 py-1.5 text-left text-sm hover:bg-muted" onClick={() => { setText(t); setIdeasOpen(false) }}>{t}</button>
+                        ))}
+                      </div>
+                    )}
+                  </PopoverContent>
+                </Popover>
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label="Translate draft" disabled={!text.trim() || translating}>
