@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { QRCodeSVG } from "qrcode.react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -57,7 +58,9 @@ export function TwoFactorCard() {
         {on === false && !setup && <div><Button onClick={start} disabled={busy}>Set up two-factor</Button></div>}
         {on === false && setup && (
           <div className="grid max-w-md gap-3 text-sm">
-            <p>1. In your authenticator app, add an account and enter this key (or <a className="underline" href={setup.uri}>open it in your app</a>):</p>
+            <p>1. In your authenticator app (Google Authenticator, 1Password, Authy), scan this QR code:</p>
+            <div className="w-fit rounded-lg border bg-white p-3"><QRCodeSVG value={setup.uri} size={168} /></div>
+            <p className="text-muted-foreground">Can&apos;t scan? Enter this key instead:</p>
             <code className="select-all break-all rounded-md bg-muted px-3 py-2 font-data">{setup.secret}</code>
             <p>2. Enter the 6-digit code the app shows:</p>
             <div className="flex gap-2">
