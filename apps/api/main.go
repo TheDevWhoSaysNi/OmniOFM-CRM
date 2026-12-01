@@ -135,6 +135,7 @@ func main() {
 	go s.syncLoop(ctx)
 	go s.resumeLoop(ctx)
 	go s.autoTagLoop(ctx)
+	go s.memoryLoop(ctx)
 	go s.campaignLoop(ctx)
 
 	srv := &http.Server{
@@ -232,6 +233,9 @@ func (s *Server) routes() http.Handler {
 					r.Get("/gifs", s.listGifs)
 					r.Post("/translate", s.translate)
 					r.Post("/conversations/{id}/suggest", s.suggestReplies)
+					r.Get("/conversations/{id}/memory", s.getMemory)
+					r.Put("/conversations/{id}/memory", s.putMemory)
+					r.Post("/conversations/{id}/memory/rebuild", s.rebuildMemory)
 					r.Post("/shift", s.setShift)
 					r.Get("/schedule", s.listSchedule)
 					r.Get("/shift-notes", s.listShiftNotes)

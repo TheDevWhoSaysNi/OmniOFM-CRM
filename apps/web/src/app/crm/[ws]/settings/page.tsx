@@ -16,13 +16,13 @@ import { api, roleRank } from "@/lib/api"
 
 type Rules = {
   botEnabled: boolean; autoSyncCreators: boolean; killOnHumanReply: boolean; warnOwnedMedia: boolean; emailHandoffs: boolean
-  spendKillEnabled: boolean; spendKillDollars: number; afterPause: "manual" | "24h"
+  aiEnabled: boolean; spendKillEnabled: boolean; spendKillDollars: number; afterPause: "manual" | "24h"
 }
 const defaultRules: Rules = {
   botEnabled: true, autoSyncCreators: true, killOnHumanReply: true, warnOwnedMedia: true, emailHandoffs: false,
-  spendKillEnabled: true, spendKillDollars: 500, afterPause: "manual",
+  aiEnabled: false, spendKillEnabled: true, spendKillDollars: 500, afterPause: "manual",
 }
-type ToggleKey = "botEnabled" | "autoSyncCreators" | "killOnHumanReply" | "warnOwnedMedia" | "emailHandoffs"
+type ToggleKey = "botEnabled" | "autoSyncCreators" | "killOnHumanReply" | "warnOwnedMedia" | "emailHandoffs" | "aiEnabled"
 
 const timezones = [
   ["America/New_York", "Eastern (New York)"], ["America/Chicago", "Central (Chicago)"], ["America/Denver", "Mountain (Denver)"],
@@ -148,6 +148,7 @@ export default function SettingsPage() {
                 ["killOnHumanReply", "Kill bot when a human replies", "Immediately pause the bot when a chatter sends a message"],
                 ["warnOwnedMedia", "Warn before re-pitching owned media", "Flag vault items a fan already bought"],
                 ["emailHandoffs", "Email me on bot handoffs (email not set up yet)", "Get notified when the bot needs a human"],
+                ["aiEnabled", "AI features (reply ideas and fan memory)", "Sends fan chats to OpenRouter to suggest replies and keep a memory profile of each fan"],
               ] as [ToggleKey, string, string][]).map(([k, t, d]) => (
                 <div key={k} className="flex items-center justify-between gap-4">
                   <div><div className="text-sm font-medium">{t}</div><div className="text-sm text-muted-foreground">{d}</div></div>

@@ -276,6 +276,12 @@ export function LiveInbox() {
   const [loadingOlder, setLoadingOlder] = useState(false)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
+  // AI fan memory (built in the background by the API) for the open chat.
+  const [memory, setMemory] = useState<FanMemory | null>(null)
+  const loadMemory = useCallback((id: string) => {
+    api<FanMemory>(`${base}/conversations/${id}/memory`).then((m) => { if (activeRef.current === id) setMemory(m) }).catch(() => {})
+  }, [base])
+  useEffect(() => { setMemory(null); if (activeId) loadMemory(activeId) }, [activeId, loadMemory])
   const listSeqRef = useRef(0)
   const chatSeqRef = useRef(0)
   const needsResyncRef = useRef(false)
@@ -380,6 +386,10 @@ export function LiveInbox() {
     es.onmessage = (e) => {
       try {
         const ev = JSON.parse(e.data) as { type: string; id?: string; by?: string; data?: string }
+        if (ev.type === "memory" && ev.id) {
+          if (ev.id === activeRef.current) loadMemory(ev.id)
+          return
+        }
         if (ev.type === "presence" && ev.id) {
           // A teammate started or stopped typing: only update the label, no refetch while they type.
           if (ev.by === userIdRef.current) return
@@ -998,6 +1008,19 @@ export function LiveInbox() {
               </div>
             )}
 
+            {memory?.aiEnabled && (memory.summary || memory.status === "building") && (
+              // AI summary of the fan, always visible above the messages.
+              <div className="flex items-start gap-2 border-b bg-brand/5 px-4 py-2 text-xs">
+                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-brand" />
+                <div className="min-w-0 flex-1">
+                  {memory.summary
+                    ? <span>{memory.summary}</span>
+                    : <span className="text-muted-foreground">AI is reading this chat…</span>}
+                  {memory.activeHours && <span className="text-muted-foreground"> · Usually active {memory.activeHours}</span>}
+                  {memory.facts.warnings && <div className="mt-0.5 text-amber-700 dark:text-amber-300">⚠ {memory.facts.warnings}</div>}
+                </div>
+              </div>
+            )}
             {warning && (
               <div className="flex items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
                 <AlertTriangle className="size-3.5" /> {warning}
@@ -1247,7 +1270,7 @@ export function LiveInbox() {
                   </PopoverContent>
                 </Popover>
                 <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" onClick={() => setText("/")}><Sparkles /></Button></TooltipTrigger><TooltipContent>Scripts</TooltipContent></Tooltip>
-                <Popover open={ideasOpen} onOpenChange={setIdeasOpen}>
+                {memory?.aiEnabled && <Popover open={ideasOpen} onOpenChange={setIdeasOpen}>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label="Suggest a reply" onClick={(e) => { e.preventDefault(); void loadIdeas() }} disabled={ideasLoading}>
                       {ideasLoading ? <Loader2 className="animate-spin" /> : <Lightbulb />}
@@ -1268,7 +1291,7 @@ export function LiveInbox() {
                       </div>
                     )}
                   </PopoverContent>
-                </Popover>
+                </Popover>}
                 <Popover>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label="Translate draft" disabled={!text.trim() || translating}>
@@ -1304,8 +1327,8 @@ export function LiveInbox() {
             setVaultOpen(false)
           }} />
       )}
-      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} />}
-      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
+      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} />}
+      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
 
       <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
         <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
@@ -1320,8 +1343,9 @@ export function LiveInbox() {
   )
 }
 
-function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
+function FanPanel({ conv, msgs, onPatch, memory, onMemory, sheet, open, onOpenChange }: {
   conv: Conv; msgs: Msg[]; onPatch: (body: Record<string, unknown>, ok?: string) => void
+  memory: FanMemory | null; onMemory: (m: FanMemory) => void
   sheet?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void
 }) {
   const [panelTab, setPanelTab] = useState<"insights" | "sales" | "notes">("insights")
@@ -1390,6 +1414,7 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
             </div>
           </div>
           {panelTab === "insights" && <>
+          {memory?.aiEnabled && <MemoryCard base={`/w/${fvWs.slug}`} convId={conv.id} memory={memory} onMemory={onMemory} />}
           <SpenderInsights key={conv.id} convId={conv.id} insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
           <div className="rounded-xl border bg-card p-3 text-sm">
             <div className="mb-2.5 font-semibold">Profile</div>
@@ -1539,6 +1564,74 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
       <div className="flex h-[57px] shrink-0 items-center border-b px-4 text-sm font-semibold">Spender insights</div>
       {Body}
     </aside>
+  )
+}
+
+type FanMemory = {
+  summary: string; facts: Record<string, string>; locked: string[]; status: "none" | "building" | "ready" | "failed"
+  readCount: number; totalCount: number; updatedAt: string | null; activeHours: string; aiEnabled: boolean
+}
+const MEMORY_FIELDS: [string, string][] = [
+  ["name", "Name"], ["location", "Location"], ["age", "Age"], ["work", "Work"], ["family", "Family"],
+  ["likes", "Likes"], ["buying", "Buying"], ["warnings", "Warnings"], ["other", "Other"],
+]
+
+// AI memory of everything the fan said, kept up to date in the background. A chatter can fix a fact (it is then locked).
+function MemoryCard({ base, convId, memory, onMemory }: { base: string; convId: string; memory: FanMemory; onMemory: (m: FanMemory) => void }) {
+  const [editing, setEditing] = useState<string | null>(null)
+  const [value, setValue] = useState("")
+  async function save(key: string) {
+    try {
+      onMemory(await api<FanMemory>(`${base}/conversations/${convId}/memory`, { method: "PUT", body: { key, value } }))
+      setEditing(null)
+      // The API rewrites the summary in the background; fetch it again in case the live update is missed.
+      setTimeout(() => { api<FanMemory>(`${base}/conversations/${convId}/memory`).then(onMemory).catch(() => {}) }, 10000)
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Could not save") }
+  }
+  async function rebuild() {
+    try {
+      onMemory(await api<FanMemory>(`${base}/conversations/${convId}/memory/rebuild`, { method: "POST" }))
+      toast("Memory will be rebuilt from the first message")
+    } catch (e) { toast.error(e instanceof Error ? e.message : "Could not rebuild") }
+  }
+  const pct = memory.totalCount ? Math.min(100, Math.round((memory.readCount / memory.totalCount) * 100)) : 0
+  const filled = MEMORY_FIELDS.filter(([k]) => memory.facts[k])
+  return (
+    <div className="rounded-xl border bg-card p-3 text-sm">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="font-semibold">AI memory</span>
+        <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => void rebuild()} title="Read the whole chat again">↻ Rebuild</button>
+      </div>
+      {memory.status === "none" ? (
+        <p className="text-xs text-muted-foreground">Not read yet. The AI reads new chats in the background within a few minutes.</p>
+      ) : memory.status === "building" ? (
+        <p className="mb-2 text-xs text-muted-foreground">Reading old messages… {pct}%</p>
+      ) : null}
+      {memory.summary && <p className="mb-2 text-xs italic">{memory.summary}</p>}
+      {memory.activeHours && <p className="mb-2 text-xs text-muted-foreground">Usually active: {memory.activeHours}</p>}
+      <div className="space-y-1.5">
+        {(editing ? MEMORY_FIELDS : filled.length ? filled : []).map(([k, label]) => (
+          <div key={k} className="flex items-start gap-2">
+            <span className="w-16 shrink-0 text-xs text-muted-foreground">{label}</span>
+            {editing === k ? (
+              <Input autoFocus className="h-6 text-xs" value={value} maxLength={300} onChange={(e) => setValue(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") void save(k); if (e.key === "Escape") setEditing(null) }} onBlur={() => void save(k)} />
+            ) : (
+              <button type="button" className="min-w-0 flex-1 text-left text-xs hover:underline" title="Click to edit (the AI will keep your version)"
+                onClick={() => { setEditing(k); setValue(memory.facts[k] ?? "") }}>
+                {memory.facts[k] || <span className="text-muted-foreground">—</span>}
+                {memory.locked.includes(k) && <span className="ml-1 text-[10px] text-muted-foreground">(set by team)</span>}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      {!editing && (
+        <button type="button" className="mt-2 text-xs text-brand hover:underline" onClick={() => { setEditing("other"); setValue(memory.facts.other ?? "") }}>
+          + Add or fix a fact
+        </button>
+      )}
+    </div>
   )
 }
 

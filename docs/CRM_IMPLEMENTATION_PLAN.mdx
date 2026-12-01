@@ -11,7 +11,7 @@ Sources: Ryan's messages (2026-11-26), pilot decisions (2026-11-27), chatter wor
 
 ## What the CRM is
 
-Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run an AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later.
+Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run the bot's auto-reply AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later. Since Dec 2 it has optional **AI assist for chatters** (reply ideas, fan memory; see Phase 3b), off by default and waiting on Ryan's OK.
 
 ---
 
@@ -81,6 +81,26 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
 | **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
 | Emoji, quoted replies, `/` script shortcuts in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
+| Translate a message or the draft (self-hosted LibreTranslate, no Google because chats are 18+) | 🟡 built; needs the LibreTranslate server (`docs/TODO.md`) |
+
+## Phase 3b: AI assist for chatters (Dec 2)
+
+Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace Settings. When on, that workspace's fan chats are sent to OpenRouter. **Waiting on Ryan's OK** before it is turned on in production.
+
+| Feature | Status |
+|---|---|
+| **AI features toggle** in Settings (admins), off by default; the 💡 button is hidden and the API returns 403 when off | ✅ tested live |
+| **💡 Reply ideas:** 3 suggestions in the creator's style; the chatter picks one to edit, nothing is sent automatically | ✅ tested live |
+| Prompt gets: the last 30 messages, the full fan profile (spend, tags, LAWN, notes, Fanvue note, PPV ladder, insights), the AI memory, and up to 3 real chats that made money (15 messages before each sale) | ✅ |
+| **AI memory per fan:** a background loop reads each chat once in groups of 200 and keeps facts (name, location, age, work, family, likes, buying, warnings, other) | ✅ tested live on 11 chats |
+| Never reads a message twice (cursor moves only after a save); updates after 5 new fan messages; 3 chats per minute, top spenders first | ✅ tested: ready memories unchanged on later runs |
+| Facts only from what the fan said (no CRM data, no handles as names, no guessed warnings) | ✅ prompt fixed after a test showed invented warnings |
+| Chatter can edit a fact; it is locked ("set by team") and the AI never changes it; the summary is rewritten from the facts | ✅ tested live |
+| **1-line summary + warnings** in a strip at the top of the chat, and an AI memory card in the fan panel with ↻ Rebuild | ✅ |
+| **Online/offline history** (DB trigger on `fan_online`) and **usual active hours** from sessions and message times | ✅ |
+| Free models (Gemma 4 31B, Nemotron 3.5 Lightning) are often rate-limited and sometimes miss facts; a paid model needs Ryan's OK | ⬜ waiting on Ryan |
+| Replace the OpenRouter key (it was shared in chat) before production | ⬜ |
+| Quiet fans with 1–4 new messages are not re-read until they send more (option: also update after 1 hour) | ⬜ open |
 
 ## Phase 4: Bot control (with the Chatbot)
 
@@ -91,6 +111,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | Timer doesn't restart the bot while a chatter is still in the chat (10 min) | ✅ |
 | Take over a chat; synced both ways with the Chatbot | ✅ (needs a test with a linked agency) |
 | Handoffs shown in the CRM, Discord alert from the Chatbot | ✅ (same) |
+| **Discord alert from the CRM** when the bot hands a chat to a human (creator, fan, reason, link to the chat) | 🟡 built Dec 2; needs `DISCORD_HANDOFF_WEBHOOK_URL` |
 | Kill rules: human replies, turned off, fan pays over a set amount | ✅ |
 | Agency default kill rules + per-creator overrides | ⬜ (lives in the Chatbot) |
 
@@ -120,6 +141,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Leaderboard** (chatters ranked by sales) on Analytics | ✅ Dec 1, from CRM inbox data; swap to Owais's HQ numbers when available |
 | **Two-factor sign-in (TOTP)** for password and Google login, set up in Settings | ✅ Dec 1, optional per user, QR code or typed key; code login tested live, QR not yet scanned with a phone |
 | Analytics page | 🟡 built; numbers must come from **Owais's HQ** |
+| **Net earnings after Fanvue's 20%** next to gross on Analytics | ✅ Dec 2, checked in the browser |
 | Credits: one shared Chatbot pool, usage per creator | ✅ billing page: bot replies × `CREDITS_PER_MESSAGE`, 7 and 30 days |
 | CRM plan / seat pricing and checkout | ⏸ parked. Dec 1: landing page pricing, trial text and "Start trial" buttons removed (Log in only); /signup still works for invites; billing shows "Payments are not set up yet" until a payment provider is configured |
 

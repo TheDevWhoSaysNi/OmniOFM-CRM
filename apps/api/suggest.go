@@ -135,8 +135,8 @@ func (s *Server) fanProfile(ctx context.Context, wsID string, c *Conversation) s
 
 // POST /w/{ws}/conversations/{id}/suggest -> {suggestions: [...]}
 func (s *Server) suggestReplies(w http.ResponseWriter, r *http.Request) {
-	if os.Getenv("OPENROUTER_API_KEY") == "" {
-		fail(w, 503, "AI suggestions are not set up (OPENROUTER_API_KEY)")
+	if !s.aiOn(r.Context(), currentMember(r).WorkspaceID) {
+		fail(w, 403, "AI features are off for this workspace (Settings)")
 		return
 	}
 	c, err := s.loadConv(r)
@@ -217,36 +217,49 @@ Never promise to meet in person or do calls. Do not invent prices or links. Do n
 Reply in the fan's language.
 Return ONLY a JSON array of 3 different reply options (strings), nothing else.`
 	user := "What we know about this fan (use it; never mention that you have this data):\n" + s.fanProfile(ctx, currentMember(r).WorkspaceID, c) + "\n"
+	if mem := s.memoryPrompt(ctx, currentMember(r).WorkspaceID, c); mem != "" {
+		user += "Memory from his whole chat history:\n" + mem + "\n"
+	}
 	if examples.Len() > 0 {
 		user += "Real chats that made money (copy this style and how the sale was set up):\n" + examples.String() + "\n"
 	}
 	user += "--- current chat with " + fan + " (oldest first) ---\n" + formatChat(chat) + "\nWrite 3 options for the creator's next message."
 
+	var sugg []string
+	model, err := aiComplete(ctx, system, user, 0.9, func(out string) bool { sugg = parseSuggestions(out); return len(sugg) > 0 })
+	if err != nil {
+		log.Printf("suggest: %v", err)
+		fail(w, 502, "AI is busy right now, try again in a moment")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"suggestions": sugg, "model": model})
+}
+
+// aiComplete tries each model in turn (OPENROUTER_MODEL first, then the free defaults) until ok() accepts the answer.
+func aiComplete(ctx context.Context, system, user string, temp float64, ok func(string) bool) (string, error) {
 	models := defaultSuggestModels
 	if m := strings.TrimSpace(os.Getenv("OPENROUTER_MODEL")); m != "" {
 		models = append([]string{m}, models...)
 	}
 	var errs []string
 	for _, m := range models {
-		out, err := openRouterChat(ctx, m, system, user)
+		out, err := openRouterChat(ctx, m, system, user, temp)
 		if err != nil {
 			errs = append(errs, err.Error())
 			continue
 		}
-		if sugg := parseSuggestions(out); len(sugg) > 0 {
-			writeJSON(w, 200, map[string]any{"suggestions": sugg, "model": m})
-			return
+		if ok(out) {
+			return m, nil
 		}
 		errs = append(errs, fmt.Sprintf("%s: unreadable answer %.200q", m, out))
 	}
-	log.Printf("suggest: %s", strings.Join(errs, " | "))
-	fail(w, 502, "AI is busy right now, try again in a moment")
+	return "", fmt.Errorf("%s", strings.Join(errs, " | "))
 }
 
-func openRouterChat(ctx context.Context, model, system, user string) (string, error) {
+func openRouterChat(ctx context.Context, model, system, user string, temp float64) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":       model,
-		"temperature": 0.9,
+		"temperature": temp,
 		"max_tokens":  2000,                              // some free models think first; a small limit cuts the answer off
 		"reasoning":   map[string]bool{"enabled": false}, // thinking adds ~15s; plain replies don't need it
 		"messages":    []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
