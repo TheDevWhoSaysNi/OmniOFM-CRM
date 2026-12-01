@@ -735,11 +735,11 @@ func (s *Server) messageMedia(w http.ResponseWriter, r *http.Request) {
 
 // sendFanvue sends a text message as the creator.
 func (s *Server) sendFanvue(ctx context.Context, convID, text string) (string, error) {
-	return s.sendFanvueMedia(ctx, convID, text, nil, 0)
+	return s.sendFanvueMedia(ctx, convID, text, nil, nil, 0, nil)
 }
 
-// sendFanvueMedia sends text and, optionally, one vault asset (uploaded to Fanvue once) with a PPV price in cents.
-func (s *Server) sendFanvueMedia(ctx context.Context, convID, text string, assetIDs []string, priceCents int64) (string, error) {
+// sendFanvueMedia sends text and, optionally, vault assets (with optional PPV price in cents) or a GIF.
+func (s *Server) sendFanvueMedia(ctx context.Context, convID, text string, assetIDs, fvIDs []string, priceCents int64, gif *GifItem) (string, error) {
 	token, base, creatorID, fanExt, err := s.fanvueTarget(ctx, convID)
 	if err != nil {
 		return "", err
@@ -748,8 +748,12 @@ func (s *Server) sendFanvueMedia(ctx context.Context, convID, text string, asset
 	if text != "" {
 		body["text"] = text
 	}
-	if len(assetIDs) > 0 {
-		uuids := make([]string, 0, len(assetIDs))
+	if gif != nil {
+		body["gif"] = gif
+	}
+	if len(assetIDs) > 0 || len(fvIDs) > 0 {
+		uuids := make([]string, 0, len(assetIDs)+len(fvIDs))
+		uuids = append(uuids, fvIDs...) // already in Fanvue (creator's own vault or a fresh upload)
 		for _, id := range assetIDs {
 			media, err := s.fanvueMediaFor(ctx, token, base, creatorID, id)
 			if err != nil {
@@ -763,10 +767,49 @@ func (s *Server) sendFanvueMedia(ctx context.Context, convID, text string, asset
 		}
 	}
 	res, err := fanvueDo(ctx, token, "POST", base+"/chats/"+url.PathEscape(fanExt)+"/message", nil, body)
+	if err != nil && gif != nil && len(assetIDs) == 0 && len(fvIDs) == 0 {
+		// Fanvue rejects `gif` blocks from non-whitelisted CDN providers/dimensions; fall back to uploading the GIF natively.
+		if mediaUUID, upErr := uploadRemoteGif(ctx, token, base, gif.URL); upErr == nil {
+			delete(body, "gif")
+			body["mediaUuids"] = []string{mediaUUID}
+			res, err = fanvueDo(ctx, token, "POST", base+"/chats/"+url.PathEscape(fanExt)+"/message", nil, body)
+		} else {
+			log.Printf("gif fallback upload: %v", upErr)
+		}
+	}
 	if err != nil {
 		return "", err
 	}
 	return firstNonEmpty(str(res, "uuid", "messageUuid"), newToken()), nil
+}
+
+func uploadRemoteGif(ctx context.Context, token, base, gifURL string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(cctx, "GET", gifURL, nil)
+	if err != nil {
+		return "", err
+	}
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer res.Body.Close()
+	if res.StatusCode < 200 || res.StatusCode >= 300 {
+		return "", fmt.Errorf("gif fetch failed (%d)", res.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, 10*1024*1024+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) == 0 || len(data) > 10*1024*1024 {
+		return "", errors.New("gif size out of bounds")
+	}
+	ext := "gif"
+	if strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "webp") || strings.Contains(strings.ToLower(gifURL), ".webp") {
+		ext = "webp"
+	}
+	return uploadFanvueMediaBytes(ctx, token, base, fmt.Sprintf("gif-%d.%s", time.Now().UnixMilli(), ext), "image", data)
 }
 
 // POST /webhooks/fanvue — X-Fanvue-Signature: t=<unix>,v0=<hex hmac of "t.body">.

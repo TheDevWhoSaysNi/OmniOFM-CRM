@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bot, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, Mic, PanelRight, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, DollarSign, FileText, Image as ImageIcon, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -25,8 +25,9 @@ import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/i
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
-type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[] }
-type Lawn = { location: string; age: string; work: string; name: string }
+type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[]; fv?: boolean }
+type GifItem = { id: string; format: "GIF" | "WEBP"; title?: string; url: string; width: number; height: number }
+type Lawn = { location: string; age: string; work: string; name: string; birthday?: string }
 // Ryan's fan types and behavior tags (2026-11-28). Whale and Ghost are also added automatically.
 const EMOJI = ["😘", "😍", "🥰", "😉", "😏", "😈", "🔥", "💦", "🍑", "💋", "❤️", "💕", "😂", "🤭", "🙈", "😇", "🥺", "😜", "👀", "✨", "🎁", "💸", "👅", "🫶"]
 const PRESET_TAGS = ["Whale", "GFE", "Time Waster", "Lonely One", "Quick Buyer", "Content-Only", "Ghost", "No mass"]
@@ -138,6 +139,7 @@ export function LiveInbox() {
   const { user, workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const [tab, setTab] = useState("all")
+  const [listTab, setListTab] = useState<"messages" | "notifications">("messages")
   const [sort, setSort] = useState("newest")
   const [smartList, setSmartList] = useState("all")
   // Phones (< 768px) get bottom sheets; bigger screens get dialogs.
@@ -158,6 +160,27 @@ export function LiveInbox() {
   const userIdRef = useRef(user.id)
   const whoReplies = (c: { id: string; replyingBy?: string }) => (c.id in replying ? replying[c.id] : c.replyingBy) || ""
   const [vaultOpen, setVaultOpen] = useState(false)
+  // Pending attachment shown above the composer (like the Chatbot): nothing is sent until Send.
+  type Pending = { kind: "file"; file: File; url: string } | { kind: "vault"; items: VaultAsset[] }
+  const [pend, setPend] = useState<Pending | null>(null)
+  const [pendGif, setPendGif] = useState<GifItem | null>(null)
+  const [pendPrice, setPendPrice] = useState("")
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [gifOpen, setGifOpen] = useState(false)
+  const [gifQuery, setGifQuery] = useState("")
+  const [gifs, setGifs] = useState<GifItem[]>([])
+  const [gifLoading, setGifLoading] = useState(false)
+  useEffect(() => {
+    if (!gifOpen) return
+    const t = setTimeout(() => {
+      setGifLoading(true)
+      api<{ gifs: GifItem[] }>(`${base}/gifs?q=${encodeURIComponent(gifQuery.trim())}`)
+        .then((d) => setGifs(d.gifs ?? []))
+        .catch(() => setGifs([]))
+        .finally(() => setGifLoading(false))
+    }, gifQuery ? 250 : 0)
+    return () => clearTimeout(t)
+  }, [gifOpen, gifQuery, base])
   const [botSheet, setBotSheet] = useState(false)
   const [profileSheet, setProfileSheet] = useState(false)
   const [q, setQ] = useState("")
@@ -183,7 +206,6 @@ export function LiveInbox() {
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [warning, setWarning] = useState("")
   const [loadingChat, setLoadingChat] = useState(false)
-  const [syncingMsgs, setSyncingMsgs] = useState(false)
   const [streaming, setStreaming] = useState(false)
   const [webhooksLive, setWebhooksLive] = useState(false)
   const [text, setText] = useState("")
@@ -248,7 +270,6 @@ export function LiveInbox() {
   const loadChat = useCallback((id: string, quiet = false) => {
     const seq = ++chatSeqRef.current
     if (!quiet) setLoadingChat(true)
-    setSyncingMsgs(true)
     return api<{ conversation: Conv; messages: Msg[]; syncWarning?: string; ladder?: Ladder; priorAssets?: Record<string, string> }>(`${base}/conversations/${id}`)
       .then((d) => {
         if (activeRef.current !== id || seq !== chatSeqRef.current) return
@@ -275,7 +296,6 @@ export function LiveInbox() {
       .finally(() => {
         if (seq === chatSeqRef.current) {
           setLoadingChat(false)
-          setSyncingMsgs(false)
         }
       })
   }, [base, workspace.slug])
@@ -468,17 +488,51 @@ export function LiveInbox() {
     }
   }
 
-  async function send(vaultAssetId?: string) {
-    if (!active || (!text.trim() && !vaultAssetId) || sending) return
+  function clearPending() {
+    setPend((p) => { if (p?.kind === "file") URL.revokeObjectURL(p.url); return null })
+    setPendGif(null)
+    setPendPrice("")
+  }
+  // Device file: just preview it; it is uploaded to Fanvue when Send is pressed.
+  function pickFile(f: File) {
+    if (!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|quicktime))$/.test(f.type)) return void toast.error("Only JPG, PNG, WebP, GIF, MP4 or MOV files")
+    if (f.size > 100 * 1024 * 1024) return void toast.error("File is over 100 MB")
+    clearPending()
+    setPend({ kind: "file", file: f, url: URL.createObjectURL(f) })
+  }
+  useEffect(() => { clearPending() }, [activeId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function send() {
+    if (!active || (!text.trim() && !pend && !pendGif) || sending) return
     const targetId = active.id
-    const typed = text.trim() || "PPV"
-    const bodyText = quote ? `> ${quote.slice(0, 140).replace(/\n/g, " ")}\n\n${typed}` : typed
+    const gif = pendGif
+    const cents = pend && pendPrice.trim() ? Math.round(Number(pendPrice) * 100) : 0
+    if (cents && (!Number.isFinite(cents) || cents < 300 || cents > 50000)) return void toast.error("Price must be $3 to $500")
+    const typed = text.trim()
+    const bodyText = quote && typed ? `> ${quote.slice(0, 140).replace(/\n/g, " ")}\n\n${typed}` : typed
+    const previewText = bodyText || (gif ? "Sent a GIF" : "Sent media")
     setSending(true)
     try {
-      const res = await api<{ ok: boolean; message?: Msg }>(`${base}/conversations/${targetId}/messages`, {
+      let media: Record<string, unknown> = {}
+      if (pend?.kind === "file") {
+        const fd = new FormData()
+        fd.append("file", pend.file)
+        const up = await fetch(`/api/crm${base}/conversations/${targetId}/upload`, { method: "POST", body: fd, credentials: "same-origin" })
+        const d = await up.json().catch(() => ({}))
+        if (!up.ok) throw new Error(d.error ?? "Upload failed")
+        media = { fanvueMediaIds: [d.id], mediaType: d.mediaType, priceCents: cents }
+      } else if (pend?.kind === "vault") {
+        media = {
+          vaultAssetIds: pend.items.filter((i) => !i.fv).map((i) => i.id),
+          fanvueMediaIds: pend.items.filter((i) => i.fv).map((i) => i.id),
+          mediaType: pend.items.find((i) => i.fv)?.mediaType, priceCents: cents,
+        }
+      }
+      const res = await api<{ ok: boolean; message?: Msg; warning?: string }>(`${base}/conversations/${targetId}/messages`, {
         method: "POST",
-        body: { text: bodyText, ...(vaultAssetId ? { vaultAssetId } : {}) },
+        body: { text: bodyText, ...media, ...(gif ? { gif } : {}) },
       })
+      if (res.warning) toast(res.warning)
       const created: Msg = res.message ?? {
         id: `local-${Date.now()}`,
         sender: "chatter",
@@ -489,7 +543,7 @@ export function LiveInbox() {
         vaultTitle: "",
         mediaCount: 0,
         mediaType: "",
-        gifUrl: "",
+        gifUrl: gif?.url ?? "",
         unlocked: false,
         createdAt: new Date().toISOString(),
       }
@@ -503,19 +557,20 @@ export function LiveInbox() {
         rows
           .map((c) =>
             c.id === targetId
-              ? { ...c, lastMessage: bodyText.slice(0, 500), lastMessageAt: nowIso, lastSender: "chatter", unread: 0, needsHuman: false }
+              ? { ...c, lastMessage: previewText.slice(0, 500), lastMessageAt: nowIso, lastSender: "chatter", unread: 0, needsHuman: false }
               : c,
           )
           .sort((a, b) => (b.lastMessageAt ? Date.parse(b.lastMessageAt) : 0) - (a.lastMessageAt ? Date.parse(a.lastMessageAt) : 0))
       setActive((prev) =>
         prev && prev.id === targetId
-          ? { ...prev, lastMessage: bodyText.slice(0, 500), lastMessageAt: nowIso, lastSender: "chatter", unread: 0, needsHuman: false }
+          ? { ...prev, lastMessage: previewText.slice(0, 500), lastMessageAt: nowIso, lastSender: "chatter", unread: 0, needsHuman: false }
           : prev,
       )
       setList((prev) => (prev ? updateConv(prev) : prev))
       updateCachedChatsInWorkspace<Conv>(workspace.slug, updateConv)
       setText("")
       setQuote("")
+      clearPending()
       void loadChat(targetId, true)
       void loadList()
     } catch (e) {
@@ -602,51 +657,100 @@ export function LiveInbox() {
         )}
         <ScrollArea className="min-h-0 flex-1">
           {list === null && <Loader2 className="mx-auto my-8 size-5 animate-spin text-muted-foreground" />}
-          {list && shown.length === 0 && (
-            <div className="space-y-2 p-6 text-center text-sm text-muted-foreground">
-              {tab === "all" && smartList === "all" && !q && creator === "all" ? (
-                <>
-                  <p>No conversations yet.</p>
-                  <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>
-                </>
-              ) : <p>No conversations match.</p>}
-            </div>
+          {listTab === "messages" ? (
+            <>
+              {list && shown.length === 0 && (
+                <div className="space-y-2 p-6 text-center text-sm text-muted-foreground">
+                  {tab === "all" && smartList === "all" && !q && creator === "all" ? (
+                    <>
+                      <p>No conversations yet.</p>
+                      <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>
+                    </>
+                  ) : <p>No conversations match.</p>}
+                </div>
+              )}
+              {shown.map((c) => (
+                <button key={c.id} onClick={() => open(c.id)}
+                  className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
+                  <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
+                    onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
+                    <SpendRing cents={c.totalSpendCents} maxCents={maxSpend} online={c.online} insights={c.insights} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <SubscribedPill insights={c.insights} />
+                      <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
+                      <span className="ml-auto flex shrink-0 items-center gap-1">
+                        <LastSpendPill insights={c.insights} />
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <p className={cn("flex min-w-0 flex-1 items-center gap-1 truncate text-xs", c.unread > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
+                        {whoReplies(c)
+                          ? <span className="truncate font-medium text-brand">{whoReplies(c)} is replying…</span>
+                          : c.lastMessage === "[media]" ? <><ImageIcon className="size-3.5 shrink-0" />Media</> : c.lastMessage || <span className="italic">No messages yet</span>}
+                      </p>
+                      <span className={cn("shrink-0 text-[11px]", c.unread > 0 ? "text-brand" : "text-muted-foreground")}>{ago(c.lastMessageAt)}</span>
+                      {c.tags.includes("Muted") && <BellOff className="size-3 shrink-0 text-muted-foreground" aria-label="Muted" />}
+                      {c.unread > 0
+                        ? <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>
+                        : c.lastSender !== "fan" && c.lastMessage && <CheckCheck className="size-3.5 shrink-0 text-sky-500" aria-label="Sent" />}
+                    </div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
+                      {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
+                      {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </>
+          ) : (
+            (() => {
+              const alerts = (list ?? []).filter((c) => !c.tags.includes("Muted") && (c.needsHuman || c.unread > 0))
+              if (list && alerts.length === 0) {
+                return <p className="p-6 text-center text-sm text-muted-foreground">All caught up — no unread or human-handoff alerts.</p>
+              }
+              return alerts.map((c) => (
+                <button key={c.id} onClick={() => open(c.id)}
+                  className={cn("flex w-full items-start gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
+                  <Avatar className="size-9 shrink-0">
+                    {c.fanAvatarUrl && <AvatarImage src={c.fanAvatarUrl} alt="" />}
+                    <AvatarFallback className="text-xs font-semibold">{initials(fanLabel(c))}</AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-sm font-semibold">{fanLabel(c)}</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">{ago(c.lastMessageAt)}</span>
+                    </div>
+                    <div className="mt-0.5 flex items-center gap-1.5">
+                      {c.needsHuman && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Needs human</Badge>}
+                      {c.unread > 0 && <Badge className="h-4 bg-brand px-1 text-[10px] text-brand-foreground">{c.unread} unread</Badge>}
+                      <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
+                    </div>
+                    {c.lastMessage && <p className="mt-1 truncate text-xs text-muted-foreground">{c.lastMessage}</p>}
+                  </div>
+                </button>
+              ))
+            })()
           )}
-          {shown.map((c) => (
-            <button key={c.id} onClick={() => open(c.id)}
-              className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
-              <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
-                onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
-                <SpendRing cents={c.totalSpendCents} maxCents={maxSpend} online={c.online} insights={c.insights} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <SubscribedPill insights={c.insights} />
-                  <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
-                  <span className="ml-auto flex shrink-0 items-center gap-1">
-                    <LastSpendPill insights={c.insights} />
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <p className={cn("flex min-w-0 flex-1 items-center gap-1 truncate text-xs", c.unread > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
-                    {whoReplies(c)
-                      ? <span className="truncate font-medium text-brand">{whoReplies(c)} is replying…</span>
-                      : c.lastMessage === "[media]" ? <><ImageIcon className="size-3.5 shrink-0" />Media</> : c.lastMessage || <span className="italic">No messages yet</span>}
-                  </p>
-                  <span className={cn("shrink-0 text-[11px]", c.unread > 0 ? "text-brand" : "text-muted-foreground")}>{ago(c.lastMessageAt)}</span>
-                  {c.unread > 0
-                    ? <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>
-                    : c.lastSender !== "fan" && c.lastMessage && <CheckCheck className="size-3.5 shrink-0 text-sky-500" aria-label="Sent" />}
-                </div>
-                <div className="mt-1 flex items-center gap-1.5">
-                  <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
-                                    {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
-                  {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
-                </div>
-              </div>
-            </button>
-          ))}
         </ScrollArea>
+        <div className="grid shrink-0 grid-cols-2 gap-1 border-t p-1.5">
+          <button type="button" onClick={() => setListTab("messages")}
+            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
+              listTab === "messages" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <MessageSquare className="size-3.5" />Messages
+          </button>
+          <button type="button" onClick={() => setListTab("notifications")}
+            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
+              listTab === "notifications" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+            <Bell className="size-3.5" />Notifications
+            {(() => {
+              const n = (list ?? []).filter((c) => !c.tags.includes("Muted") && (c.needsHuman || c.unread > 0)).length
+              return n > 0 ? <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{n}</span> : null
+            })()}
+          </button>
+        </div>
       </div>
 
       {/* Chat */}
@@ -697,6 +801,12 @@ export function LiveInbox() {
                     <span className={cn("absolute top-1.5 right-1.5 size-1.5 rounded-full ring-2 ring-background", active.automationPaused ? "bg-amber-500" : "bg-emerald-500")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.automationPaused ? "Bot paused" : "Bot on"}</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" className="size-8" aria-label={active.tags.includes("Muted") ? "Unmute" : "Mute"}
+                    onClick={() => patch({ tags: active.tags.includes("Muted") ? active.tags.filter((t) => t !== "Muted") : [...active.tags, "Muted"] })}>
+                    {active.tags.includes("Muted") ? <BellOff className="size-4 text-muted-foreground" /> : <Bell className="size-4" />}
+                  </Button>
+                </TooltipTrigger><TooltipContent>{active.tags.includes("Muted") ? "Unmute notifications" : "Mute notifications"}</TooltipContent></Tooltip>
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" className="size-8" aria-label="Favorite"
                     onClick={() => patch({ tags: active.tags.includes("Favorite") ? active.tags.filter((t) => t !== "Favorite") : [...active.tags, "Favorite"] })}>
@@ -884,6 +994,36 @@ export function LiveInbox() {
                   </PopoverContent>
                 </Popover>
               </div>
+              {(pend || pendGif) && (
+                <div className="mb-2 flex flex-wrap items-center gap-2.5 rounded-lg border bg-muted/40 px-2 py-2">
+                  <div className="flex -space-x-2">
+                    {pendGif && /* eslint-disable-next-line @next/next/no-img-element */ <img src={pendGif.url} alt={pendGif.title || "GIF"} className="h-14 w-20 rounded-md object-cover" />}
+                    {pend?.kind === "file" && (pend.file.type.startsWith("video/")
+                      ? <video src={pend.url} className="size-14 rounded-md object-cover" muted />
+                      : /* eslint-disable-next-line @next/next/no-img-element */ <img src={pend.url} alt="Selected" className="size-14 rounded-md object-cover" />)}
+                    {pend?.kind === "vault" && pend.items.slice(0, 4).map((i) => (
+                      i.mediaType === "audio"
+                        ? <div key={i.id} className="flex size-14 items-center justify-center rounded-md border bg-background"><Mic className="size-5 text-muted-foreground" /></div>
+                        : i.mediaType === "video" && !i.fv
+                        ? <video key={i.id} src={i.url} className="size-14 rounded-md border object-cover" muted />
+                        : /* eslint-disable-next-line @next/next/no-img-element */ <img key={i.id} src={i.url} alt="" className="size-14 rounded-md border object-cover" />
+                    ))}
+                  </div>
+                  <span className="min-w-[120px] flex-1 text-[13px] text-muted-foreground">
+                    {pendGif ? "GIF ready. Your text is optional."
+                      : pend?.kind === "file" ? `${pend.file.type.startsWith("video/") ? "Video" : "Photo"} ready. Your text goes with it.`
+                      : `${pend?.kind === "vault" && pend.items.length > 1 ? `${pend.items.length} items` : "Media"} from Vault ready. Your text goes with it.`}
+                  </span>
+                  {pend && (
+                    <label className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+                      Pay-to-view $
+                      <Input className="h-8 w-20 px-2 text-sm" inputMode="decimal" placeholder="free" maxLength={8} value={pendPrice}
+                        onChange={(e) => setPendPrice(e.target.value.replace(/[^\d.]/g, ""))} />
+                    </label>
+                  )}
+                  <Button variant="ghost" size="icon" className="size-8" aria-label="Remove attachment" onClick={clearPending}><X className="size-4" /></Button>
+                </div>
+              )}
               <Textarea
                 placeholder="Type a message… use / for scripts"
                 className="min-h-16 resize-none"
@@ -913,12 +1053,52 @@ export function LiveInbox() {
                   </PopoverContent>
                 </Popover>
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" onClick={() => setVaultOpen(true)}><ImageIcon /></Button>
+                  <Button variant="ghost" size="icon" aria-label="Attach from Vault" onClick={() => setVaultOpen(true)}><ImageIcon /></Button>
                 </TooltipTrigger><TooltipContent>Attach from Vault (PPV)</TooltipContent></Tooltip>
+                <input ref={fileRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime"
+                  onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile(f) }} />
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Attach file" onClick={() => fileRef.current?.click()}><Paperclip /></Button>
+                </TooltipTrigger><TooltipContent>Attach a photo or video from your device</TooltipContent></Tooltip>
+                <Popover open={gifOpen} onOpenChange={setGifOpen}>
+                  <PopoverTrigger asChild>
+                    <Button variant="ghost" size="icon" aria-label="Send GIF" title="Send GIF">
+                      <span className="rounded border px-1 text-[10px] font-bold leading-4">GIF</span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent align="start" className="w-72 p-2">
+                    <Input
+                      autoFocus
+                      placeholder="Search GIFs…"
+                      className="mb-2 h-8 text-xs"
+                      value={gifQuery}
+                      onChange={(e) => setGifQuery(e.target.value)}
+                    />
+                    <div className="grid max-h-60 grid-cols-2 gap-1.5 overflow-y-auto">
+                      {gifLoading && <Loader2 className="col-span-2 mx-auto my-6 size-4 animate-spin text-muted-foreground" />}
+                      {!gifLoading && gifs.length === 0 && (
+                        <p className="col-span-2 py-6 text-center text-xs text-muted-foreground">No GIFs found.</p>
+                      )}
+                      {!gifLoading && gifs.map((g) => (
+                        <button
+                          key={g.id}
+                          type="button"
+                          disabled={sending}
+                          onClick={() => { setGifOpen(false); clearPending(); setPendGif(g) }}
+                          className="overflow-hidden rounded-md border bg-muted/40 hover:opacity-90"
+                          title={g.title || "Attach GIF"}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={g.url} alt={g.title || "GIF"} loading="lazy" className="h-24 w-full object-cover" />
+                        </button>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" onClick={() => setText("/")}><Sparkles /></Button></TooltipTrigger><TooltipContent>Scripts</TooltipContent></Tooltip>
                 <span className="ml-2 hidden text-xs text-muted-foreground md:inline">Enter to send · Shift+Enter for new line</span>
-                <Button className="ml-auto bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => send()} disabled={sending || !text.trim()}>
-                  {sending ? <Loader2 className="animate-spin" /> : <Send />} Send
+                <Button className="ml-auto bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => send()} disabled={sending || (!text.trim() && !pend && !pendGif)}>
+                  {sending ? <Loader2 className="animate-spin" /> : <Send />} {sending && pend?.kind === "file" ? "Uploading…" : "Send"}
                 </Button>
               </div>
             </div>
@@ -927,8 +1107,14 @@ export function LiveInbox() {
       </div>
 
       {active && vaultOpen && (
-        <VaultSendDialog base={base} conv={active} ladder={ladder} prior={prior} caption={text} onClose={() => setVaultOpen(false)}
-          onSent={() => { setVaultOpen(false); setText(""); void loadChat(active.id, true); void loadList() }} />
+        <VaultPickDialog base={base} conv={active} ladder={ladder} prior={prior} onClose={() => setVaultOpen(false)}
+          onPick={(items) => {
+            clearPending()
+            const sum = items.reduce((t, i) => t + i.priceCents, 0)
+            setPend({ kind: "vault", items })
+            setPendPrice(sum ? String(sum / 100) : "")
+            setVaultOpen(false)
+          }} />
       )}
       {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} />}
       {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
@@ -956,7 +1142,7 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
   const [addingTag, setAddingTag] = useState(false)
   const [newTag, setNewTag] = useState("")
   const [notes, setNotes] = useState(conv.notes)
-  const emptyLawn: Lawn = { location: "", age: "", work: "", name: "" }
+  const emptyLawn: Lawn = { location: "", age: "", work: "", name: "", birthday: "" }
   const [lawn, setLawn] = useState<Lawn>({ ...emptyLawn, ...conv.lawn })
   const lawnChanged = JSON.stringify(lawn) !== JSON.stringify({ ...emptyLawn, ...conv.lawn })
 
@@ -994,6 +1180,27 @@ function FanPanel({ conv, msgs, onPatch, sheet, open, onOpenChange }: {
           </div>
           {panelTab === "insights" && <>
           <SpenderInsights key={conv.id} convId={conv.id} insights={conv.insights ?? null} totalSpendCents={conv.totalSpendCents} topSpender={!!conv.topSpender} />
+          <div className="rounded-xl border bg-card p-3 text-sm">
+            <div className="mb-2.5 font-semibold">Profile</div>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-muted-foreground"><Cake className="size-3.5" />Birthday</span>
+                <Input
+                  type="date"
+                  className="h-7 w-auto border-0 bg-muted px-2 font-data text-xs shadow-none"
+                  value={lawn.birthday ?? ""}
+                  onChange={(e) => {
+                    const next = { ...lawn, birthday: e.target.value }
+                    setLawn(next)
+                    onPatch({ lawn: next }, "Birthday saved")
+                  }}
+                />
+              </div>
+              {lawn.location && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Location</span><span className="truncate font-medium">{lawn.location}</span></div>}
+              {lawn.work && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Work</span><span className="truncate font-medium">{lawn.work}</span></div>}
+              {lawn.age && <div className="flex items-center justify-between gap-2"><span className="text-muted-foreground">Age</span><span className="font-data font-medium">{lawn.age}</span></div>}
+            </div>
+          </div>
           <div className="flex items-center justify-between rounded-xl border px-3 py-2.5 text-sm">
             <span className="text-muted-foreground">Bot</span>
             <span className="font-medium">{conv.automationPaused ? "Paused" : "Active"}</span>
@@ -1155,57 +1362,40 @@ function ShiftNotes({ base }: { base: string }) {
   )
 }
 
-// Send vault media / PPV (Ryan: price ladder; show what was already sent or bought, never block).
-function VaultSendDialog({ base, conv, ladder, prior, caption, onClose, onSent }: {
-  base: string; conv: Conv; ladder: Ladder | null; prior: Record<string, string>; caption: string; onClose: () => void; onSent: () => void
+// Pick vault media (CRM uploads + the creator's Fanvue vault). It is attached to the composer, not sent here.
+function VaultPickDialog({ base, conv, ladder, prior, onClose, onPick }: {
+  base: string; conv: Conv; ladder: Ladder | null; prior: Record<string, string>; onClose: () => void; onPick: (items: VaultAsset[]) => void
 }) {
   const [assets, setAssets] = useState<VaultAsset[] | null>(null)
   const [picks, setPicks] = useState<VaultAsset[]>([]) // 2+ items = a bundle in one PPV
-  const [price, setPrice] = useState("")
-  const [text, setText] = useState(caption)
-  const [sending, setSending] = useState(false)
   useEffect(() => {
-    api<{ assets: VaultAsset[] }>(`${base}/vault`)
-      .then((d) => setAssets(d.assets.filter((a) => !a.creatorId || a.creatorId === conv.creatorId).sort((a, b) => a.priceCents - b.priceCents)))
-      .catch(() => setAssets([]))
-  }, [base, conv.creatorId])
+    const crm = api<{ assets: VaultAsset[] }>(`${base}/vault`)
+      .then((d) => d.assets.filter((a) => !a.creatorId || a.creatorId === conv.creatorId).sort((a, b) => a.priceCents - b.priceCents))
+      .catch(() => [] as VaultAsset[])
+    const fan = api<{ items: { id: string; mediaType: string; name: string; priceCents: number; thumb: string; main: string }[] }>(`${base}/conversations/${conv.id}/fanvue-media`)
+      .then((d) => d.items.map((m): VaultAsset => ({ id: m.id, creatorId: conv.creatorId, title: m.name, mediaType: m.mediaType, priceCents: m.priceCents, url: m.thumb || m.main, tags: [], fv: true })))
+      .catch(() => [] as VaultAsset[])
+    void Promise.all([crm, fan]).then(([a, b]) => setAssets([...a, ...b.filter((x) => !a.some((y) => y.id === x.id))]))
+  }, [base, conv.creatorId, conv.id])
   function choose(a: VaultAsset) {
-    const next = picks.some((p) => p.id === a.id) ? picks.filter((p) => p.id !== a.id) : picks.length < 10 ? [...picks, a] : picks
-    setPicks(next)
-    const sum = next.reduce((t, p) => t + p.priceCents, 0)
-    setPrice(sum ? String(sum / 100) : "")
+    setPicks((p) => p.some((x) => x.id === a.id) ? p.filter((x) => x.id !== a.id) : p.length < 10 ? [...p, a] : p)
   }
-  const cents = price.trim() ? Math.round(Number(price) * 100) : 0
-  const priceError = price.trim() && (!Number.isFinite(cents) || cents < 300 || cents > 50000) ? "Price must be $3 to $500" : ""
   // Ryan (pilot): show what was already sent or bought, but never block sending.
   const priorNote = picks.some((p) => prior[p.id] === "bought")
     ? "This fan already bought this. Resending it can cause a refund."
     : picks.some((p) => prior[p.id]) ? "You already sent this to this fan." : ""
-  async function sendIt() {
-    if (!picks.length || priceError || sending) return
-    setSending(true)
-    try {
-      const r = await api<{ warning?: string }>(`${base}/conversations/${conv.id}/messages`, { method: "POST", body: { text: text.trim(), vaultAssetIds: picks.map((p) => p.id), priceCents: cents } })
-      toast(cents ? `PPV sent for ${money(cents)}` : "Media sent", r.warning ? { description: r.warning } : undefined)
-      onSent()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Not sent")
-    } finally {
-      setSending(false)
-    }
-  }
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose() }}>
       <DialogContent className="sm:max-w-2xl">
-        <DialogTitle>Send from Vault</DialogTitle>
-        <p className="-mt-2 text-xs text-muted-foreground">Pick one item, or several to send a bundle.</p>
+        <DialogTitle>Attach from Vault</DialogTitle>
+        <p className="-mt-2 text-xs text-muted-foreground">Pick one item, or several to send a bundle. You set the price and send from the chat.</p>
         {ladder && (
           <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
             Price ladder: {ladder.boughtCount ? <>this fan bought {ladder.boughtCount} PPV, highest {money(ladder.lastBoughtCents)}.</> : <>no PPV bought yet, start with a cheaper one.</>}
             {ladder.nextCents > 0 && <> Next step: <b className="text-foreground">{money(ladder.nextCents)}</b>.</>}
           </p>
         )}
-        <ScrollArea className="max-h-72">
+        <ScrollArea className="max-h-80">
           {assets === null && <Loader2 className="mx-auto my-6 size-5 animate-spin text-muted-foreground" />}
           {assets?.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">No vault items for {conv.creatorName}. Upload some on the Vault page.</p>}
           <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
@@ -1213,7 +1403,7 @@ function VaultSendDialog({ base, conv, ladder, prior, caption, onClose, onSent }
               <button key={a.id} onClick={() => choose(a)}
                 className={cn("relative overflow-hidden rounded-lg border text-left", picks.some((p) => p.id === a.id) && "ring-2 ring-brand",
                   ladder?.nextCents === a.priceCents && a.priceCents > 0 && "border-brand")}>
-                {a.mediaType === "video"
+                {a.mediaType === "video" && !a.fv
                   ? <video src={a.url} className="aspect-square w-full object-cover" muted />
                   : a.mediaType === "audio"
                   ? <div className="flex aspect-square w-full items-center justify-center bg-muted"><Mic className="size-6 text-muted-foreground" /></div>
@@ -1229,26 +1419,14 @@ function VaultSendDialog({ base, conv, ladder, prior, caption, onClose, onSent }
             ))}
           </div>
         </ScrollArea>
-        {picks.length > 0 && (
-          <div className="space-y-2">
-            {picks.length > 1 && <p className="text-xs text-muted-foreground">Bundle: {picks.length} items in one message. Price starts at their total.</p>}
-            <Input placeholder="Caption (optional): a short tease works best" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">PPV price $</span>
-              <Input className="w-24" inputMode="decimal" placeholder="free" value={price} onChange={(e) => setPrice(e.target.value)} />
-              {priceError && <span className="text-xs text-destructive">{priceError}</span>}
-            </div>
-            {priorNote && (
-              <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
-                <AlertTriangle className="size-4 shrink-0" /> <span className="flex-1">{priorNote} You can still send it.</span>
-              </div>
-            )}
-            <Button className="w-full bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => sendIt()} disabled={sending || !!priceError}>
-              {sending ? <Loader2 className="animate-spin" /> : <Send />} {cents ? `Send PPV for ${money(cents)}` : "Send media"}
-            </Button>
-            <p className="text-[11px] text-muted-foreground">The first send of a file uploads it to Fanvue, which can take a minute.</p>
+        {priorNote && (
+          <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="size-4 shrink-0" /> <span className="flex-1">{priorNote} You can still send it.</span>
           </div>
         )}
+        <Button className="w-full bg-brand text-brand-foreground hover:bg-brand/90" disabled={!picks.length} onClick={() => onPick(picks)}>
+          Attach {picks.length > 1 ? `${picks.length} items` : picks.length === 1 ? "item" : ""}
+        </Button>
       </DialogContent>
     </Dialog>
   )

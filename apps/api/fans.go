@@ -11,16 +11,17 @@ import (
 
 // Ryan's chatter workflow (2026-11-28): LAWN fan profile, automatic Whale / Ghost tags, shift hand-over notes.
 
-// Lawn is the fan profile chatters fill in: Location, Age, Work, Name.
+// Lawn is the fan profile chatters fill in: Location, Age, Work, Name, Birthday.
 type Lawn struct {
 	Location string `json:"location"`
 	Age      string `json:"age"`
 	Work     string `json:"work"`
 	Name     string `json:"name"`
+	Birthday string `json:"birthday"`
 }
 
 func (l Lawn) valid() bool {
-	for _, v := range []string{l.Location, l.Age, l.Work, l.Name} {
+	for _, v := range []string{l.Location, l.Age, l.Work, l.Name, l.Birthday} {
 		if utf8.RuneCountInString(v) > 80 {
 			return false
 		}
@@ -29,7 +30,13 @@ func (l Lawn) valid() bool {
 }
 
 func (l Lawn) clean() Lawn {
-	return Lawn{strings.TrimSpace(l.Location), strings.TrimSpace(l.Age), strings.TrimSpace(l.Work), strings.TrimSpace(l.Name)}
+	return Lawn{
+		Location: strings.TrimSpace(l.Location),
+		Age:      strings.TrimSpace(l.Age),
+		Work:     strings.TrimSpace(l.Work),
+		Name:     strings.TrimSpace(l.Name),
+		Birthday: strings.TrimSpace(l.Birthday),
+	}
 }
 
 // Fan types and behavior tags Ryan listed. Free tags still work; these are offered as presets.
