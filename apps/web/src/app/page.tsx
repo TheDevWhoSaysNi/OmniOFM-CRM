@@ -242,15 +242,15 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* Product screenshot, bleeding right */}
+      {/* Product screenshot */}
       <section className="overflow-hidden border-y border-[var(--l-ink)] bg-[var(--l-ink)]">
         <div className="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
           <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 text-white">
             <span className="font-display text-xl font-bold">The inbox your chatters live in</span>
             <span className="font-data text-xs text-white/60">/crm/suncoast/inbox</span>
           </div>
-          <div className="-mr-4 sm:-mr-40">
-            <Image src="/screens/inbox.jpg" alt="OmniOFM CRM inbox with fan list, chat thread and bot toggle" width={1536} height={659} priority className="block w-full border border-b-0 border-white/20" />
+          <div>
+            <Image src="/screens/inbox.jpg" alt="OmniOFM CRM inbox with fan list, chat thread and bot toggle" width={1536} height={659} priority className="block h-auto w-full border border-b-0 border-white/20" />
           </div>
         </div>
       </section>
