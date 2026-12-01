@@ -38,6 +38,8 @@ type Config struct {
 	ChatbotWebURL string
 	ChatbotToken  string
 
+	DiscordWebhook string // DISCORD_HANDOFF_WEBHOOK_URL: pilot handoff alerts (Ryan, 2026-11-27)
+
 	EntitlementURL string
 	AdminOnly      bool // CRM_ADMIN_ONLY=true: first test, only owners and admins can open a workspace (Ryan, 2026-11-27)
 	EntitlementKey string
@@ -69,6 +71,7 @@ func loadConfig() Config {
 		ChatbotURL:          os.Getenv("CHATBOT_BASE_URL"),
 		ChatbotWebURL:       strings.TrimRight(os.Getenv("CHATBOT_WEB_URL"), "/"),
 		ChatbotToken:        os.Getenv("CHATBOT_SERVICE_TOKEN"),
+		DiscordWebhook:      os.Getenv("DISCORD_HANDOFF_WEBHOOK_URL"),
 		EntitlementURL:      os.Getenv("ENTITLEMENT_SERVICE_URL"),
 		AdminOnly:           os.Getenv("CRM_ADMIN_ONLY") == "true",
 		EntitlementKey:      os.Getenv("ENTITLEMENT_API_KEY"),

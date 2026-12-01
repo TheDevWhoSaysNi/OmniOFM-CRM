@@ -67,6 +67,7 @@ func (s *Server) mirrorBotState(ctx context.Context, wsID string) {
 	}
 	b := &pgx.Batch{}
 	var newest time.Time
+	alerts := map[int]handoffAlert{} // batch index -> handoff, sent to Discord when the row actually flipped
 	for _, c := range st.Conversations {
 		if c.UpdatedAt.After(newest) {
 			newest = c.UpdatedAt
@@ -76,6 +77,7 @@ func (s *Server) mirrorBotState(ctx context.Context, wsID string) {
 			b.Queue(`UPDATE crm_conversations v SET automation_paused=true, pause_reason=$4, paused_until=$5, needs_human=false `+matchConv+
 				` AND (NOT v.automation_paused OR v.paused_until IS DISTINCT FROM $5 OR v.needs_human)`, wsID, c.CreatorUUID, c.FanUUID, c.Reason, c.PausedUntil)
 		case "escalated": // bot handed off
+			alerts[b.Len()] = handoffAlert{c.CreatorUUID, c.FanUUID, firstNonEmpty(c.Reason, "Bot handed off")}
 			b.Queue(`UPDATE crm_conversations v SET automation_paused=true, needs_human=true, pause_reason=$4, paused_until=NULL `+matchConv+
 				` AND NOT v.needs_human`, wsID, c.CreatorUUID, c.FanUUID, firstNonEmpty(c.Reason, "Bot handed off"))
 		case "active", "watching": // bot is on
@@ -84,6 +86,7 @@ func (s *Server) mirrorBotState(ctx context.Context, wsID string) {
 		}
 	}
 	for _, h := range st.Handoffs {
+		alerts[b.Len()] = handoffAlert{h.CreatorUUID, h.FanUUID, firstNonEmpty(h.Reason, "Bot handed off")}
 		b.Queue(`UPDATE crm_conversations v SET needs_human=true, automation_paused=true, pause_reason=$4 `+matchConv+
 			` AND NOT v.needs_human`, wsID, h.CreatorUUID, h.FanUUID, firstNonEmpty(h.Reason, "Bot handed off"))
 	}
@@ -92,12 +95,19 @@ func (s *Server) mirrorBotState(ctx context.Context, wsID string) {
 	}
 	res := s.db.SendBatch(ctx, b)
 	changed := int64(0)
+	var fresh []handoffAlert
 	for i := 0; i < b.Len(); i++ {
 		if tag, err := res.Exec(); err == nil {
 			changed += tag.RowsAffected()
+			if a, ok := alerts[i]; ok && tag.RowsAffected() > 0 {
+				fresh = append(fresh, a)
+			}
 		}
 	}
 	res.Close()
+	for _, a := range fresh {
+		s.discordHandoff(ctx, wsID, a)
+	}
 	if !newest.IsZero() {
 		botSince.Store(wsID, newest)
 	}

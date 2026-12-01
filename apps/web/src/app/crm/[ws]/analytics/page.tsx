@@ -91,7 +91,9 @@ export default function AnalyticsPage() {
           <>
             {earn && earn.current.total + earn.previous.total > 0 ? (
               <KpiStrip items={[
-                { label: "Total earnings", value: money(earn.current.total), hint: `last ${days} days`, delta: change(earn.current.total, earn.previous.total) },
+                { label: "Total earnings", value: money(earn.current.total), hint: `gross, last ${days} days`, delta: change(earn.current.total, earn.previous.total) },
+                // Fanvue keeps 20% of gross (Ryan, 2026-12-01).
+                { label: "Net after Fanvue", value: money(Math.round(earn.current.total * 0.8)), hint: "gross − 20% fee", delta: change(earn.current.total, earn.previous.total) },
                 { label: "Subscriptions", value: money(earn.current.subscriptions), delta: change(earn.current.subscriptions, earn.previous.subscriptions) },
                 { label: "Posts", value: money(earn.current.posts), delta: change(earn.current.posts, earn.previous.posts) },
                 { label: "Messages", value: money(earn.current.messages), delta: change(earn.current.messages, earn.previous.messages) },
