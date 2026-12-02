@@ -134,6 +134,15 @@ func (s *Server) fanProfile(ctx context.Context, wsID string, c *Conversation) s
 }
 
 // POST /w/{ws}/conversations/{id}/suggest -> {suggestions: [...]}
+// replyTypes are the optional goals a chatter can pick on the 💡 button (?type=...).
+var replyTypes = map[string]string{
+	"casual":   "keep it casual and friendly, just keep him talking; no selling.",
+	"reengage": "he went quiet; win him back with a short, curious or teasing message that is easy to answer.",
+	"tip":      "clearly ask him to send a tip (use the word tip, or 'spoil me'), playful and tied to what you are talking about; never pushy.",
+	"flirty":   "flirty and sexual teasing that matches his energy; build tension, stay explicit only as far as he already went.",
+	"upsell":   "lead into a PPV: tease what she has for him and make him want to unlock it; do not invent a price or a link.",
+}
+
 func (s *Server) suggestReplies(w http.ResponseWriter, r *http.Request) {
 	if !s.aiOn(r.Context(), currentMember(r).WorkspaceID) {
 		fail(w, 403, "AI features are off for this workspace (Settings)")
@@ -216,6 +225,11 @@ Be warm and flirty and build a personal connection. Stay in character. If the fa
 Never promise to meet in person or do calls. Do not invent prices or links. Do not beg for tips or repeat the same line. Build the connection first; tease paid content only when the mood is right.
 Reply in the fan's language.
 Return ONLY a JSON array of 3 different reply options (strings), nothing else.`
+	if goal := replyTypes[r.URL.Query().Get("type")]; goal != "" {
+		// The chatter picked a goal on the 💡 button: it wins over "build the connection first" and "do not beg for
+		// tips", but never over the meet-up, call, price and link rules.
+		system += "\nThe chatter picked a goal for this reply, and it wins over the style rules above (still never promise meetups or calls, never invent prices or links). Every option MUST: " + goal
+	}
 	user := "What we know about this fan (use it; never mention that you have this data):\n" + s.fanProfile(ctx, currentMember(r).WorkspaceID, c) + "\n"
 	if mem := s.memoryPrompt(ctx, currentMember(r).WorkspaceID, c); mem != "" {
 		user += "Memory from his whole chat history:\n" + mem + "\n"
@@ -224,6 +238,9 @@ Return ONLY a JSON array of 3 different reply options (strings), nothing else.`
 		user += "Real chats that made money (copy this style and how the sale was set up):\n" + examples.String() + "\n"
 	}
 	user += "--- current chat with " + fan + " (oldest first) ---\n" + formatChat(chat) + "\nWrite 3 options for the creator's next message."
+	if goal := replyTypes[r.URL.Query().Get("type")]; goal != "" {
+		user += "\nIMPORTANT - each of the 3 options MUST do this: " + goal
+	}
 
 	var sugg []string
 	model, err := aiComplete(ctx, system, user, 0.9, func(out string) bool { sugg = parseSuggestions(out); return len(sugg) > 0 })
@@ -264,7 +281,11 @@ func openRouterChat(ctx context.Context, model, system, user string, temp float6
 		"reasoning":   map[string]bool{"enabled": false}, // thinking adds ~15s; plain replies don't need it
 		"messages":    []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
 	})
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second) // the web proxy gives up at ~30s; a rate-limited model fails fast
+	wait := 20 * time.Second // the web proxy gives up at ~30s; a rate-limited model fails fast
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) > time.Minute {
+		wait = 90 * time.Second // background memory jobs send big groups of messages and can wait longer
+	}
+	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, "POST", "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+os.Getenv("OPENROUTER_API_KEY"))

@@ -309,6 +309,9 @@ function ago(iso: string | null) {
 
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 
+// Reply goals for 💡 ideas (the API turns each into one prompt line).
+const IDEA_TYPES: [string, string][] = [["", "Any"], ["casual", "Casual"], ["reengage", "Re-engage"], ["tip", "Ask for tip"], ["flirty", "Flirty"], ["upsell", "Upsell PPV"]]
+
 export function LiveInbox() {
   const { user, workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
@@ -402,6 +405,7 @@ export function LiveInbox() {
   const [ideas, setIdeas] = useState<string[]>([])
   const [ideasOpen, setIdeasOpen] = useState(false)
   const [ideasLoading, setIdeasLoading] = useState(false)
+  const [ideaType, setIdeaType] = useState("") // "" = any; else a reply goal (casual, reengage, tip, flirty, upsell)
   const [list, setList] = useState<Conv[] | null>(() => readCachedChats<Conv>(workspace.slug, "all", "all"))
   // Unread per creator for the sidebar badges; only recounted from the unfiltered list so other creators keep their badges.
   useEffect(() => {
@@ -443,6 +447,12 @@ export function LiveInbox() {
     api<FanMemory>(`${base}/conversations/${id}/memory`).then((m) => { if (activeRef.current === id) setMemory(m) }).catch(() => {})
   }, [base])
   useEffect(() => { setMemory(null); if (activeId) loadMemory(activeId) }, [activeId, loadMemory])
+  // While the API updates the memory in the background, check again every 5 s (in case the live event is missed).
+  useEffect(() => {
+    if (!memory?.updating || !activeId) return
+    const t = setTimeout(() => loadMemory(activeId), 5000)
+    return () => clearTimeout(t)
+  }, [memory, activeId, loadMemory])
   const listSeqRef = useRef(0)
   const chatSeqRef = useRef(0)
   const needsResyncRef = useRef(false)
@@ -886,7 +896,8 @@ export function LiveInbox() {
 
   const openedParam = useRef<string | null>(null)
   useEffect(() => {
-    if (chatParam && list && openedParam.current !== chatParam && list.some((c) => c.id === chatParam)) {
+    // Wait for the saved layout first, or loading it would overwrite the chat opened from the link.
+    if (layoutLoaded && chatParam && list && openedParam.current !== chatParam && list.some((c) => c.id === chatParam)) {
       openedParam.current = chatParam
       open(chatParam)
     }
@@ -904,11 +915,12 @@ export function LiveInbox() {
     try { const t = await translateText(m.text, "en"); setTranslated((x) => ({ ...x, [m.id]: t })) }
     catch (e) { toast.error(e instanceof Error ? e.message : "Could not translate") }
   }
-  async function loadIdeas() {
+  async function loadIdeas(type = ideaType) {
     if (!active) return
+    setIdeaType(type)
     setIdeasOpen(true); setIdeasLoading(true); setIdeas([])
     try {
-      const r = await api<{ suggestions: string[] }>(`${base}/conversations/${active.id}/suggest`, { method: "POST" })
+      const r = await api<{ suggestions: string[] }>(`${base}/conversations/${active.id}/suggest${type ? `?type=${type}` : ""}`, { method: "POST" })
       setIdeas(r.suggestions ?? [])
     } catch (e) { toast.error(e instanceof Error ? e.message : "Could not get suggestions"); setIdeasOpen(false) }
     finally { setIdeasLoading(false) }
@@ -1348,7 +1360,7 @@ export function LiveInbox() {
             })()}
 
             {/* Small screens (or when the side panel is collapsed): fan summary on top of the messages */}
-            <div className={cn(showFan && "xl:hidden", infoClosed && memory?.aiEnabled && (memory.summary || memory.status === "building") && "hidden")}>
+            <div className={cn(showFan && "xl:hidden", infoClosed && memory?.aiEnabled && (memory.summary || memory.status === "building" || memory.updating) && "hidden")}>
               <FanSummaryBar name={fanLabel(active)} avatarUrl={active.fanAvatarUrl} insights={active.insights ?? null}
                 totalSpendCents={active.totalSpendCents} tags={active.tags} onOpen={() => setProfileSheet(true)} />
             </div>
@@ -1365,14 +1377,13 @@ export function LiveInbox() {
               </div>
             )}
 
-            {memory?.aiEnabled && (memory.summary || memory.status === "building") && (
+            {memory?.aiEnabled && (memory.summary || memory.status === "building" || memory.updating) && (
               // AI summary of the fan; hidden on xl+ when the side panel is open (since AI memory is shown there).
-              <button type="button" onClick={toggleInfo} title={infoClosed ? "Show fan info" : "Hide fan info"} className={cn("flex w-full items-start gap-2 border-b bg-brand/5 px-4 py-2 text-left text-xs", showFan && "xl:hidden")}>
+              <button type="button" onClick={toggleInfo} title={infoClosed ? "Show fan info" : "Hide fan info"} className={cn("flex w-full items-start gap-2 border-b bg-brand/5 px-4 py-2 text-left text-xs", showFan && !memory.updating && "xl:hidden")}>
                 <Sparkles className="mt-0.5 size-3.5 shrink-0 text-brand" />
                 <div className={cn("min-w-0 flex-1", infoClosed && "truncate")}>
-                  {memory.summary
-                    ? <span>{memory.summary}</span>
-                    : <span className="text-muted-foreground">AI is reading this chat…</span>}
+                  {memory.updating && <span className="mr-1 inline-flex items-center gap-1 text-muted-foreground"><Loader2 className="size-3 animate-spin" />{memory.summary ? "Updating…" : "AI is reading this chat…"}</span>}
+                  {memory.summary && <span>{memory.summary}</span>}
                   {memory.activeHours && <span className="text-muted-foreground"> · Usually active {memory.activeHours}</span>}
                   {memory.facts.warnings && !infoClosed && <div className="mt-0.5 text-amber-700 dark:text-amber-300">⚠ {memory.facts.warnings}</div>}
                 </div>
@@ -1665,6 +1676,12 @@ export function LiveInbox() {
                     <div className="mb-1.5 flex items-center justify-between">
                       <p className="text-xs text-muted-foreground">AI reply ideas · pick one to edit, then Send</p>
                       <button type="button" className="text-xs text-brand hover:underline disabled:opacity-50" disabled={ideasLoading} onClick={() => void loadIdeas()}>Again</button>
+                    </div>
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {IDEA_TYPES.map(([v, label]) => (
+                        <button key={v} type="button" disabled={ideasLoading} onClick={() => void loadIdeas(v)}
+                          className={cn("rounded-full border px-2 py-0.5 text-[11px] disabled:opacity-50", ideaType === v ? "border-brand bg-brand/10 text-foreground" : "text-muted-foreground hover:text-foreground")}>{label}</button>
+                      ))}
                     </div>
                     {ideasLoading ? (
                       <p className="flex items-center gap-2 p-2 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> Thinking…</p>
@@ -1962,7 +1979,7 @@ function FanPanel({ conv, msgs, onPatch, memory, onMemory, panelTab, onPanelTabC
 
 type FanMemory = {
   summary: string; facts: Record<string, string>; locked: string[]; status: "none" | "building" | "ready" | "failed"
-  readCount: number; totalCount: number; updatedAt: string | null; activeHours: string; aiEnabled: boolean
+  readCount: number; totalCount: number; updatedAt: string | null; activeHours: string; aiEnabled: boolean; updating?: boolean
 }
 const MEMORY_FIELDS: [string, string][] = [
   ["name", "Name"], ["location", "Location"], ["age", "Age"], ["work", "Work"], ["family", "Family"],
@@ -1984,7 +2001,7 @@ function MemoryCard({ base, convId, memory, onMemory }: { base: string; convId: 
   async function rebuild() {
     try {
       onMemory(await api<FanMemory>(`${base}/conversations/${convId}/memory/rebuild`, { method: "POST" }))
-      toast("Memory will be rebuilt from the first message")
+      toast("Rebuilding memory from the whole chat")
     } catch (e) { toast.error(e instanceof Error ? e.message : "Could not rebuild") }
   }
   const pct = memory.totalCount ? Math.min(100, Math.round((memory.readCount / memory.totalCount) * 100)) : 0
@@ -1995,10 +2012,12 @@ function MemoryCard({ base, convId, memory, onMemory }: { base: string; convId: 
         <span className="font-semibold">AI memory</span>
         <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => void rebuild()} title="Read the whole chat again">↻ Rebuild</button>
       </div>
-      {memory.status === "none" ? (
-        <p className="text-xs text-muted-foreground">Not read yet. The AI reads new chats in the background within a few minutes.</p>
+      {memory.updating ? (
+        <p className="mb-2 flex items-center gap-1 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" /> AI is reading new messages in the background…</p>
+      ) : memory.status === "none" ? (
+        <p className="text-xs text-muted-foreground">Not read yet. The AI reads a chat when it is opened.</p>
       ) : memory.status === "building" ? (
-        <p className="mb-2 text-xs text-muted-foreground">Reading old messages… {pct}%</p>
+        <p className="mb-2 text-xs text-muted-foreground">Reading messages… {pct}%</p>
       ) : null}
       {memory.summary && <p className="mb-2 text-xs italic">{memory.summary}</p>}
       {memory.activeHours && <p className="mb-2 text-xs text-muted-foreground">Usually active: {memory.activeHours}</p>}

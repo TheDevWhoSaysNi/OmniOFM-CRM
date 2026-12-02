@@ -15,14 +15,15 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// AI fan memory. A background loop reads each fan's messages in groups, oldest first, and keeps a facts
-// profile plus a 1-line summary in crm_fan_memory. The cursor (last message read) moves only after a save,
-// so no message is read twice and a failed call is simply retried next run.
+// AI fan memory. When a chat is opened, a background job reads the fan's new messages in groups sized to about
+// 50k tokens (a new memory reads the whole history), and keeps a facts profile plus a 1-line summary in crm_fan_memory. The cursor (last message read) moves only after a save,
+// so no message is read twice and a failed call is retried the next time the chat is opened.
 
 const (
-	memoryBatch       = 200 // messages read per AI call
-	memoryPerRun      = 3   // chats updated per loop run (free models are rate-limited)
-	memoryMinNew      = 5   // new fan messages needed before an existing memory is updated
+	memoryBatch       = 5000             // most messages fetched for one AI call
+	memoryMaxChars    = 200_000          // about 50k tokens per AI call; the free models take 262k+, but get slow and miss details near the limit
+	memorySteps       = 20               // AI calls per job at most; a longer history carries on next open
+	memoryGap         = 10 * time.Minute // an existing memory is updated at most this often (when the chat is opened)
 	memoryMaxFactRune = 300
 )
 
@@ -39,6 +40,7 @@ type FanMemory struct {
 	UpdatedAt   *time.Time        `json:"updatedAt"`
 	ActiveHours string            `json:"activeHours"`
 	AIEnabled   bool              `json:"aiEnabled"`
+	Updating    bool              `json:"updating"` // an AI update is running in the background right now
 }
 
 func aiConfigured() bool { return os.Getenv("OPENROUTER_API_KEY") != "" }
@@ -47,114 +49,127 @@ func (s *Server) aiOn(ctx context.Context, wsID string) bool {
 	return aiConfigured() && s.settings(ctx, wsID).AIEnabled
 }
 
-// ---- background loop ----
+// ---- update when a chat is opened ----
 
-func (s *Server) memoryLoop(ctx context.Context) {
-	if !aiConfigured() || os.Getenv("AI_MEMORY") == "off" {
-		return
+// memoryOnOpen starts a background update when a chat is opened and the memory is missing, still building, or
+// older than memoryGap with new messages. One update per chat at a time. Returns true when an update is running.
+func (s *Server) memoryOnOpen(wsID, convID string) bool {
+	if os.Getenv("AI_MEMORY") == "off" {
+		return false
 	}
-	t := time.NewTicker(time.Minute)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			s.memoryRun(ctx)
+	if _, busy := s.memBusy.Load(convID); busy {
+		return true
+	}
+	ctx := context.Background()
+	var need bool
+	s.db.QueryRow(ctx, `SELECT fm.conversation_id IS NULL OR fm.status='building'
+		OR (fm.updated_at < now() - make_interval(mins => $2) AND EXISTS (SELECT 1 FROM crm_messages m
+		    WHERE m.conversation_id=$1 AND m.seq > coalesce(fm.cursor_seq, 0)))
+		FROM (SELECT 1) one LEFT JOIN crm_fan_memory fm ON fm.conversation_id=$1`, convID, int(memoryGap.Minutes())).Scan(&need)
+	if !need {
+		return false
+	}
+	if _, busy := s.memBusy.LoadOrStore(convID, true); busy {
+		return true
+	}
+	go func() {
+		defer s.memBusy.Delete(convID)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		for i := 0; i < memorySteps; i++ {
+			more, err := s.memoryStep(ctx, wsID, convID)
+			if err != nil {
+				log.Printf("memory %s: %v", convID, err)
+				s.hub.publish(wsID, event{Type: "memory", ID: convID})
+				return
+			}
+			if !more {
+				break
+			}
 		}
-	}
-}
-
-// memoryRun updates up to memoryPerRun chats that have unread fan messages, top spenders and recent chats first.
-func (s *Server) memoryRun(ctx context.Context) {
-	rows, err := s.db.Query(ctx, `SELECT v.id, v.workspace_id FROM crm_conversations v
-		JOIN crm_workspaces w ON w.id=v.workspace_id
-		LEFT JOIN crm_fan_memory fm ON fm.conversation_id=v.id
-		WHERE coalesce((w.settings->>'aiEnabled')::boolean, false)
-		  AND (SELECT count(*) FROM crm_messages m WHERE m.conversation_id=v.id AND m.sender='fan'
-		       AND (fm.cursor_at IS NULL OR (m.created_at, m.id) > (fm.cursor_at, fm.cursor_id)))
-		      >= CASE WHEN fm.conversation_id IS NULL OR fm.status='building' THEN 1 ELSE $1 END
-		ORDER BY v.total_spend_cents DESC, v.last_message_at DESC NULLS LAST LIMIT $2`, memoryMinNew, memoryPerRun)
-	if err != nil {
-		log.Printf("memory: %v", err)
-		return
-	}
-	type job struct{ conv, ws string }
-	var jobs []job
-	for rows.Next() {
-		var j job
-		if rows.Scan(&j.conv, &j.ws) == nil {
-			jobs = append(jobs, j)
-		}
-	}
-	rows.Close()
-	for _, j := range jobs {
-		if err := s.memoryStep(ctx, j.ws, j.conv); err != nil {
-			log.Printf("memory %s: %v", j.conv, err)
-			return // most likely rate-limited: stop this run, try again next minute
-		}
-		time.Sleep(2 * time.Second)
-	}
+		s.hub.publish(wsID, event{Type: "memory", ID: convID})
+	}()
+	return true
 }
 
 type memMsg struct {
 	ID, Sender, Text string
+	Seq              int64
 	At               time.Time
 	Price, Tip       int64
 	Unlocked         bool
 }
 
 // memoryStep reads the next group of messages after the cursor and merges what the AI learns into the memory.
-func (s *Server) memoryStep(ctx context.Context, wsID, convID string) error {
+func (s *Server) memoryStep(ctx context.Context, wsID, convID string) (bool, error) {
 	var mem FanMemory
-	var cursorAt *time.Time
-	var cursorID *string
+	var cursor *int64 // seq of the last message read (save order, so late-synced messages are never skipped)
 	var factsRaw []byte
-	err := s.db.QueryRow(ctx, `SELECT summary, facts, locked, read_count, cursor_at, cursor_id::text FROM crm_fan_memory WHERE conversation_id=$1`, convID).
-		Scan(&mem.Summary, &factsRaw, &mem.Locked, &mem.ReadCount, &cursorAt, &cursorID)
+	err := s.db.QueryRow(ctx, `SELECT summary, facts, locked, read_count, cursor_seq FROM crm_fan_memory WHERE conversation_id=$1`, convID).
+		Scan(&mem.Summary, &factsRaw, &mem.Locked, &mem.ReadCount, &cursor)
 	if err != nil && err != pgx.ErrNoRows {
-		return err
+		return false, err
 	}
 	json.Unmarshal(factsRaw, &mem.Facts)
+	if mem.Facts == nil {
+		mem.Facts = map[string]string{} // never save JSON null
+	}
+	start := int64(0) // a new memory reads the whole history, from the first message
+	if cursor != nil {
+		start = *cursor
+	}
 
-	rows, err := s.db.Query(ctx, `SELECT id::text, sender, text, created_at, price_cents, tip_cents, unlocked FROM crm_messages
-		WHERE conversation_id=$1 AND ($2::timestamptz IS NULL OR (created_at, id) > ($2, $3::uuid))
-		ORDER BY created_at, id LIMIT $4`, convID, cursorAt, cursorID, memoryBatch)
+	rows, err := s.db.Query(ctx, `SELECT id::text, seq, sender, text, created_at, price_cents, tip_cents, unlocked FROM crm_messages
+		WHERE conversation_id=$1 AND seq > $2 ORDER BY seq LIMIT $3`, convID, start, memoryBatch)
 	if err != nil {
-		return err
+		return false, err
 	}
 	msgs, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (memMsg, error) {
 		var m memMsg
-		return m, r.Scan(&m.ID, &m.Sender, &m.Text, &m.At, &m.Price, &m.Tip, &m.Unlocked)
+		return m, r.Scan(&m.ID, &m.Seq, &m.Sender, &m.Text, &m.At, &m.Price, &m.Tip, &m.Unlocked)
 	})
 	if err != nil || len(msgs) == 0 {
-		return err
+		if err == nil && cursor != nil {
+			_, err = s.db.Exec(ctx, `UPDATE crm_fan_memory SET status='ready', updated_at=now() WHERE conversation_id=$1`, convID)
+		}
+		return false, err
 	}
-	last := msgs[len(msgs)-1]
 	done := len(msgs) < memoryBatch
+	// Group by size, not count: keep as many messages as fit in memoryMaxChars; the rest go in the next group.
+	size := 0
+	for i, m := range msgs {
+		size += len(m.Text) + 40 // + date and sender label
+		if size > memoryMaxChars && i > 0 {
+			msgs, done = msgs[:i], false
+			break
+		}
+	}
+	last := msgs[len(msgs)-1]                                                        // highest seq = new bookmark
+	slices.SortStableFunc(msgs, func(a, b memMsg) int { return a.At.Compare(b.At) }) // the AI reads them in time order
 
 	lines := memoryLines(msgs)
 	if len(lines) > 0 {
 		c, err := s.convByID(ctx, convID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if err := s.memoryAsk(ctx, wsID, c, &mem, lines); err != nil {
-			return err
+			s.db.Exec(ctx, `UPDATE crm_fan_memory SET error=$2 WHERE conversation_id=$1`, convID, truncate(err.Error(), 200))
+			return false, err
 		}
 	}
 	status := "building"
 	if done {
 		status = "ready"
 	}
-	_, err = s.db.Exec(ctx, `INSERT INTO crm_fan_memory(conversation_id, summary, facts, locked, cursor_at, cursor_id, read_count, status, error, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6::uuid,$7,$8,'',now())
-		ON CONFLICT (conversation_id) DO UPDATE SET summary=$2, facts=$3, cursor_at=$5, cursor_id=$6::uuid, read_count=$7, status=$8, error='', updated_at=now()`,
-		convID, mem.Summary, mustJSON(mem.Facts), nonNil(mem.Locked), last.At, last.ID, mem.ReadCount+len(msgs), status)
+	_, err = s.db.Exec(ctx, `INSERT INTO crm_fan_memory(conversation_id, summary, facts, locked, cursor_at, cursor_id, cursor_seq, read_count, status, error, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6::uuid,$7,$8,$9,'',now())
+		ON CONFLICT (conversation_id) DO UPDATE SET summary=$2, facts=$3, cursor_at=$5, cursor_id=$6::uuid, cursor_seq=$7, read_count=$8, status=$9, error='', updated_at=now()`,
+		convID, mem.Summary, mustJSON(mem.Facts), nonNil(mem.Locked), last.At, last.ID, last.Seq, mem.ReadCount+len(msgs), status)
 	if err == nil && len(lines) > 0 {
 		s.hub.publish(wsID, event{Type: "memory", ID: convID})
 	}
-	return err
+	return !done && err == nil, err
 }
 
 func nonNil(v []string) []string {
@@ -353,7 +368,12 @@ func (s *Server) getMemory(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "conversation not found")
 		return
 	}
-	writeJSON(w, 200, s.loadMemory(r.Context(), currentMember(r).WorkspaceID, c))
+	wsID := currentMember(r).WorkspaceID
+	mem := s.loadMemory(r.Context(), wsID, c)
+	if mem.AIEnabled {
+		mem.Updating = s.memoryOnOpen(wsID, c.ID) // opening a chat is what keeps its memory fresh
+	}
+	writeJSON(w, 200, mem)
 }
 
 // PUT /w/{ws}/conversations/{id}/memory {key, value} — a chatter sets a fact; the AI will not change it.
@@ -419,13 +439,18 @@ func (s *Server) rebuildMemory(w http.ResponseWriter, r *http.Request) {
 		fail(w, 404, "conversation not found")
 		return
 	}
-	if _, err := s.db.Exec(r.Context(), `UPDATE crm_fan_memory SET summary='', cursor_at=NULL, cursor_id=NULL, read_count=0, status='building', updated_at=now(),
+	if _, err := s.db.Exec(r.Context(), `UPDATE crm_fan_memory SET summary='', cursor_at=NULL, cursor_id=NULL, cursor_seq=NULL, read_count=0, status='building', updated_at=now(),
 		facts = coalesce((SELECT jsonb_object_agg(k, v) FROM jsonb_each(facts) AS e(k, v) WHERE k = ANY(locked)), '{}'::jsonb)
 		WHERE conversation_id=$1`, c.ID); err != nil {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, 200, s.loadMemory(r.Context(), currentMember(r).WorkspaceID, c))
+	wsID := currentMember(r).WorkspaceID
+	mem := s.loadMemory(r.Context(), wsID, c)
+	if mem.AIEnabled {
+		mem.Updating = s.memoryOnOpen(wsID, c.ID)
+	}
+	writeJSON(w, 200, mem)
 }
 
 // memoryPrompt is the memory block for reply suggestions.

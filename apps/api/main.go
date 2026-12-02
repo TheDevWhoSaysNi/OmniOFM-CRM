@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -104,6 +105,7 @@ type Server struct {
 	sessions  *ttlCache[User]        // session token hash -> user
 	members   *ttlCache[Member]      // user id + ws slug -> membership
 	settingsC *ttlCache[WsSettings]  // workspace id -> settings
+	memBusy   sync.Map               // conversation id -> AI memory update running
 	mediaC    *ttlCache[[]MediaItem] // fanvue message media links (they expire)
 }
 
@@ -135,7 +137,6 @@ func main() {
 	go s.syncLoop(ctx)
 	go s.resumeLoop(ctx)
 	go s.autoTagLoop(ctx)
-	go s.memoryLoop(ctx)
 	go s.campaignLoop(ctx)
 
 	srv := &http.Server{
