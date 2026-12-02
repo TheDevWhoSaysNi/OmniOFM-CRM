@@ -25,20 +25,51 @@ import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/i
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
-type InboxLayout = { showList: boolean; showFan: boolean; infoClosed: boolean }
-const LAYOUT_STORAGE_KEY = "omni:inbox-layout"
-const DEFAULT_LAYOUT: InboxLayout = { showList: true, showFan: true, infoClosed: true }
+type PanelTab = "insights" | "sales" | "notes"
+type ListTab = "messages" | "notifications"
+type InboxLayout = {
+  showList: boolean
+  showFan: boolean
+  infoClosed: boolean
+  tab: string
+  listTab: ListTab
+  sort: string
+  smartList: string
+  panelTab: PanelTab
+  openTabs: string[]
+  activeId: string | null
+}
+const layoutKey = (slug: string) => `omni:inbox-layout:${slug}`
+const DEFAULT_LAYOUT: InboxLayout = {
+  showList: true,
+  showFan: true,
+  infoClosed: true,
+  tab: "all",
+  listTab: "messages",
+  sort: "newest",
+  smartList: "all",
+  panelTab: "insights",
+  openTabs: [],
+  activeId: null,
+}
 
-function readInboxLayout(): InboxLayout {
+function readInboxLayout(slug: string): InboxLayout {
   if (typeof window === "undefined") return DEFAULT_LAYOUT
   try {
-    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
+    const raw = window.localStorage.getItem(layoutKey(slug))
     if (!raw) return DEFAULT_LAYOUT
     const p = JSON.parse(raw) as Partial<InboxLayout>
     return {
       showList: typeof p.showList === "boolean" ? p.showList : DEFAULT_LAYOUT.showList,
       showFan: typeof p.showFan === "boolean" ? p.showFan : DEFAULT_LAYOUT.showFan,
       infoClosed: typeof p.infoClosed === "boolean" ? p.infoClosed : DEFAULT_LAYOUT.infoClosed,
+      tab: typeof p.tab === "string" ? p.tab : DEFAULT_LAYOUT.tab,
+      listTab: p.listTab === "messages" || p.listTab === "notifications" ? p.listTab : DEFAULT_LAYOUT.listTab,
+      sort: typeof p.sort === "string" ? p.sort : DEFAULT_LAYOUT.sort,
+      smartList: typeof p.smartList === "string" ? p.smartList : DEFAULT_LAYOUT.smartList,
+      panelTab: p.panelTab === "insights" || p.panelTab === "sales" || p.panelTab === "notes" ? p.panelTab : DEFAULT_LAYOUT.panelTab,
+      openTabs: Array.isArray(p.openTabs) ? p.openTabs.filter((x): x is string => typeof x === "string").slice(-8) : DEFAULT_LAYOUT.openTabs,
+      activeId: typeof p.activeId === "string" ? p.activeId : DEFAULT_LAYOUT.activeId,
     }
   } catch {
     return DEFAULT_LAYOUT
@@ -201,10 +232,30 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hou
 export function LiveInbox() {
   const { user, workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
-  const [tab, setTab] = useState("all")
-  const [listTab, setListTab] = useState<"messages" | "notifications">("messages")
-  const [sort, setSort] = useState("newest")
-  const [smartList, setSmartList] = useState("all")
+  // All inbox layout, tab, filter, and open-tab states persisted as a single JSON object in localStorage.
+  const [layout, setLayout] = useState<InboxLayout>(DEFAULT_LAYOUT)
+  const [layoutLoaded, setLayoutLoaded] = useState(false)
+  useEffect(() => {
+    setLayout(readInboxLayout(workspace.slug))
+    setLayoutLoaded(true)
+  }, [workspace.slug])
+  useEffect(() => {
+    if (!layoutLoaded) return
+    try { window.localStorage.setItem(layoutKey(workspace.slug), JSON.stringify(layout)) } catch {}
+  }, [layout, layoutLoaded, workspace.slug])
+  const updateLayout = useCallback((patch: Partial<InboxLayout> | ((prev: InboxLayout) => Partial<InboxLayout>)) => {
+    setLayout((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }))
+  }, [])
+  const { showList, showFan, infoClosed, tab, listTab, sort, smartList, panelTab, openTabs, activeId } = layout
+  const setTab = (v: string) => updateLayout({ tab: v })
+  const setListTab = (v: ListTab) => updateLayout({ listTab: v })
+  const setSort = (v: string) => updateLayout({ sort: v })
+  const setSmartList = (v: string) => updateLayout({ smartList: v })
+  const setPanelTab = (v: PanelTab) => updateLayout({ panelTab: v })
+  const setOpenTabs = (fn: string[] | ((prev: string[]) => string[])) =>
+    updateLayout((p) => ({ openTabs: typeof fn === "function" ? fn(p.openTabs) : fn }))
+  const setActiveId = (id: string | null) => updateLayout({ activeId: id })
+  const toggleInfo = () => updateLayout((p) => ({ infoClosed: !p.infoClosed }))
   // Phones (< 768px) get bottom sheets; bigger screens get dialogs.
   const [isPhone, setIsPhone] = useState(false)
   useEffect(() => {
@@ -257,7 +308,6 @@ export function LiveInbox() {
   const chatParam = searchParams.get("c") // deep link from the Message dashboard
   useEffect(() => setCreator(creatorParam), [creatorParam])
   const [scripts, setScripts] = useState<Script[]>([])
-  const [openTabs, setOpenTabs] = useState<string[]>([]) // chats kept open as tabs
   const [translated, setTranslated] = useState<Record<string, string>>({}) // message id -> English text
   const [translating, setTranslating] = useState(false)
   // AI reply ideas (OpenRouter). The chatter picks one; it only fills the text box.
@@ -274,7 +324,6 @@ export function LiveInbox() {
   }, [list, creator, q])
   const [syncingList, setSyncingList] = useState(false)
   const [listError, setListError] = useState("")
-  const [activeId, setActiveId] = useState<string | null>(null)
   const [active, setActive] = useState<Conv | null>(null)
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [warning, setWarning] = useState("")
@@ -285,22 +334,6 @@ export function LiveInbox() {
   const [quote, setQuote] = useState("") // quoted reply: the fan message being answered
   const [sending, setSending] = useState(false)
   const [mobileChat, setMobileChat] = useState(false)
-  // Layout modifications (panel visibility & fan info strip) persisted as a single JSON object in localStorage.
-  const [layout, setLayout] = useState<InboxLayout>(DEFAULT_LAYOUT)
-  const [layoutLoaded, setLayoutLoaded] = useState(false)
-  useEffect(() => {
-    setLayout(readInboxLayout())
-    setLayoutLoaded(true)
-  }, [])
-  useEffect(() => {
-    if (!layoutLoaded) return
-    try { window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout)) } catch {}
-  }, [layout, layoutLoaded])
-  const { showList, showFan, infoClosed } = layout
-  const updateLayout = useCallback((patch: Partial<InboxLayout> | ((prev: InboxLayout) => Partial<InboxLayout>)) => {
-    setLayout((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }))
-  }, [])
-  const toggleInfo = () => updateLayout((p) => ({ infoClosed: !p.infoClosed }))
   // Hide the phone bottom tabs while a chat is open so the composer has room.
   useEffect(() => {
     if (mobileChat) document.body.dataset.chatOpen = "1"
@@ -540,11 +573,20 @@ export function LiveInbox() {
     void loadChat(id, Boolean(cachedMsgs?.length))
   }
 
-  // Open the first (most recent) conversation by default once the list loads.
+  // Open the saved conversation (or the first conversation by default) once layout & list load.
+  const restoredChatRef = useRef(false)
   useEffect(() => {
-    if (!activeId && list && list.length > 0) open(list[0].id, false)
+    if (!layoutLoaded || !list || list.length === 0) return
+    if (chatParam) return
+    if (!restoredChatRef.current) {
+      restoredChatRef.current = true
+      const target = layout.activeId && list.some((c) => c.id === layout.activeId) ? layout.activeId : list[0].id
+      open(target, false)
+      return
+    }
+    if (!activeId) open(list[0].id, false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [list, activeId])
+  }, [layoutLoaded, list, activeId, chatParam])
 
   // Picking a creator profile also switches the open chat to that creator's latest chat.
   useEffect(() => {
@@ -1399,8 +1441,8 @@ export function LiveInbox() {
             setVaultOpen(false)
           }} />
       )}
-      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} />}
-      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
+      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} panelTab={panelTab} onPanelTabChange={setPanelTab} />}
+      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} panelTab={panelTab} onPanelTabChange={setPanelTab} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
 
       <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
         <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
@@ -1415,12 +1457,13 @@ export function LiveInbox() {
   )
 }
 
-function FanPanel({ conv, msgs, onPatch, memory, onMemory, sheet, open, onOpenChange }: {
+function FanPanel({ conv, msgs, onPatch, memory, onMemory, panelTab, onPanelTabChange, sheet, open, onOpenChange }: {
   conv: Conv; msgs: Msg[]; onPatch: (body: Record<string, unknown>, ok?: string) => void
   memory: FanMemory | null; onMemory: (m: FanMemory) => void
+  panelTab: PanelTab; onPanelTabChange: (t: PanelTab) => void
   sheet?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void
 }) {
-  const [panelTab, setPanelTab] = useState<"insights" | "sales" | "notes">("insights")
+  const setPanelTab = onPanelTabChange
   // Sales tab: PPV and tips found in this chat's history, newest first.
   const sales = msgs.filter((m) => m.priceCents > 0 || m.tipCents > 0).slice().reverse()
   // Everything we sent with media (free or paid), newest first, so a chatter doesn't repeat content.
