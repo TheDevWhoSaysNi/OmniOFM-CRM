@@ -233,6 +233,7 @@ Return ONLY JSON: {"facts": {"name": "", "location": "", ...}, "summary": "..."}
 		Facts   map[string]any `json:"facts"`
 		Summary string         `json:"summary"`
 	}
+	ctx = s.withAI(ctx, "memory", wsID, c.CreatorID, c.ID, "")
 	_, err := aiComplete(ctx, system, user, 0.2, func(out string) bool {
 		i, k := strings.Index(out, "{"), strings.LastIndex(out, "}")
 		return i >= 0 && k > i && json.Unmarshal([]byte(out[i:k+1]), &ans) == nil && (len(ans.Facts) > 0 || ans.Summary != "")
@@ -424,6 +425,7 @@ func (s *Server) refreshSummary(ctx context.Context, wsID, convID string) {
 	system := `Rewrite a ONE-line summary (max 25 words) of a fan for a chat team, using ONLY the facts given.
 The facts are correct and win over the old summary. Return only the summary text, no quotes.`
 	var out string
+	ctx = s.withAI(ctx, "summary", wsID, "", convID, "")
 	_, err := aiComplete(ctx, system, "Facts: "+string(raw)+"\nOld summary: "+old, 0.2, func(a string) bool {
 		out = strings.Trim(strings.TrimSpace(a), `"`)
 		return out != "" && !strings.HasPrefix(out, "{")

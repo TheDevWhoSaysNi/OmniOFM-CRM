@@ -138,6 +138,7 @@ func main() {
 	go s.resumeLoop(ctx)
 	go s.autoTagLoop(ctx)
 	go s.campaignLoop(ctx)
+	go s.pruneAICalls()
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -194,6 +195,13 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
+			// Platform super admin (SUPER_ADMIN_EMAILS): all workspaces, not tied to a workspace role.
+			r.Route("/admin", func(r chi.Router) {
+				r.Use(s.requireSuperAdmin, limitBody(1<<20))
+				r.Get("/ai/usage", s.aiUsage)
+				r.Get("/ai/calls", s.aiCalls)
+				r.Get("/ai/calls/{id}", s.aiCall)
+			})
 			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/setup", s.twoFASetup)
 			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/enable", s.twoFAEnable)
 			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/disable", s.twoFADisable)

@@ -247,6 +247,7 @@ Return ONLY a JSON array of 3 different reply options (strings), nothing else.`
 	}
 
 	var sugg []string
+	ctx = s.withAI(ctx, "suggest", currentMember(r).WorkspaceID, c.CreatorID, c.ID, currentUser(r).ID)
 	model, err := aiComplete(ctx, system, user, 0.9, func(out string) bool { sugg = parseSuggestions(out); return len(sugg) > 0 })
 	if err != nil {
 		log.Printf("suggest: %v", err)
@@ -278,11 +279,21 @@ func aiComplete(ctx context.Context, system, user string, temp float64, ok func(
 }
 
 func openRouterChat(ctx context.Context, model, system, user string, temp float64) (string, error) {
+	t0 := time.Now()
+	var in, out int
+	var cost float64
+	ans, err := openRouterCall(ctx, model, system, user, temp, &in, &out, &cost)
+	logAICall(ctx, model, system, user, ans, in, out, cost, time.Since(t0), err)
+	return ans, err
+}
+
+func openRouterCall(ctx context.Context, model, system, user string, temp float64, tin, tout *int, cost *float64) (string, error) {
 	body, _ := json.Marshal(map[string]any{
 		"model":       model,
 		"temperature": temp,
 		"max_tokens":  2000,                              // some free models think first; a small limit cuts the answer off
 		"reasoning":   map[string]bool{"enabled": false}, // thinking adds ~15s; plain replies don't need it
+		"usage":       map[string]bool{"include": true}, // OpenRouter returns tokens and cost
 		"messages":    []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
 	})
 	wait := 20 * time.Second // the web proxy gives up at ~30s; a rate-limited model fails fast
@@ -310,10 +321,16 @@ func openRouterChat(ctx context.Context, model, system, user string, temp float6
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		Usage struct {
+			In   int     `json:"prompt_tokens"`
+			Out  int     `json:"completion_tokens"`
+			Cost float64 `json:"cost"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(res.Body).Decode(&j); err != nil || len(j.Choices) == 0 {
 		return "", fmt.Errorf("%s: bad response", model)
 	}
+	*tin, *tout, *cost = j.Usage.In, j.Usage.Out, j.Usage.Cost
 	return j.Choices[0].Message.Content, nil
 }
 
