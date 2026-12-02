@@ -10,19 +10,19 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { PageBody, PageHeader } from "@/components/page-header"
-import { workspace as mockWs } from "@/lib/mock"
+import { TwoFactorCard } from "@/components/two-factor-card"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 
 type Rules = {
   botEnabled: boolean; autoSyncCreators: boolean; killOnHumanReply: boolean; warnOwnedMedia: boolean; emailHandoffs: boolean
-  spendKillEnabled: boolean; spendKillDollars: number; afterPause: "manual" | "24h"
+  aiEnabled: boolean; spendKillEnabled: boolean; spendKillDollars: number; afterPause: "manual" | "24h"
 }
 const defaultRules: Rules = {
   botEnabled: true, autoSyncCreators: true, killOnHumanReply: true, warnOwnedMedia: true, emailHandoffs: false,
-  spendKillEnabled: true, spendKillDollars: 500, afterPause: "manual",
+  aiEnabled: false, spendKillEnabled: true, spendKillDollars: 500, afterPause: "manual",
 }
-type ToggleKey = "botEnabled" | "autoSyncCreators" | "killOnHumanReply" | "warnOwnedMedia" | "emailHandoffs"
+type ToggleKey = "botEnabled" | "autoSyncCreators" | "killOnHumanReply" | "warnOwnedMedia" | "emailHandoffs" | "aiEnabled"
 
 const timezones = [
   ["America/New_York", "Eastern (New York)"], ["America/Chicago", "Central (Chicago)"], ["America/Denver", "Mountain (Denver)"],
@@ -33,7 +33,6 @@ const timezones = [
 export default function SettingsPage() {
   const router = useRouter()
   const { workspace, reload } = useWorkspace()
-  const demo = workspace.id === "demo"
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
   const isOwner = workspace.role === "owner"
   const [name, setName] = useState(workspace.name)
@@ -41,14 +40,13 @@ export default function SettingsPage() {
   const [timezone, setTimezone] = useState(workspace.timezone)
   const [saving, setSaving] = useState(false)
   const [admins, setAdmins] = useState<{ userId: string; email: string; name: string }[]>([])
-  const [rules, setRules] = useState<Rules>({ ...defaultRules, spendKillDollars: mockWs.botSpendKillDollars })
-  const [spendLimit, setSpendLimit] = useState(String(mockWs.botSpendKillDollars))
+  const [rules, setRules] = useState<Rules>(defaultRules)
+  const [spendLimit, setSpendLimit] = useState(String(defaultRules.spendKillDollars))
   const [savingRules, setSavingRules] = useState(false)
 
   useEffect(() => {
-    if (demo) return
     api<Rules>(`/w/${workspace.slug}/settings`).then((r) => { setRules(r); setSpendLimit(String(r.spendKillDollars)) }).catch(() => {})
-  }, [demo, workspace.slug])
+  }, [workspace.slug])
 
   async function saveRules() {
     const dollars = parseInt(spendLimit, 10)
@@ -66,11 +64,11 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
-    if (!isOwner || demo) return
+    if (!isOwner) return
     api<{ members: { userId: string; email: string; name: string; role: string }[] }>(`/w/${workspace.slug}/members`)
       .then((d) => setAdmins(d.members.filter((m) => m.role === "admin")))
       .catch(() => {})
-  }, [isOwner, demo, workspace.slug])
+  }, [isOwner, workspace.slug])
 
   async function save() {
     setSaving(true)
@@ -119,10 +117,10 @@ export default function SettingsPage() {
           <Card>
             <CardHeader><CardTitle>Workspace</CardTitle><CardDescription>Agency or solo creator mode, URL and timezone.</CardDescription></CardHeader>
             <CardContent className="grid gap-4">
-              <div className="grid gap-2"><Label>Name</Label><Input value={name} maxLength={80} disabled={!isAdmin || demo} onChange={(e) => setName(e.target.value)} /></div>
+              <div className="grid gap-2"><Label>Name</Label><Input value={name} maxLength={80} disabled={!isAdmin} onChange={(e) => setName(e.target.value)} /></div>
               <div className="grid gap-2"><Label>URL</Label><Input value={`crm.omniofm.com/${workspace.slug}`} disabled /></div>
               <div className="grid gap-2"><Label>Workspace mode</Label>
-                <Select value={kind} onValueChange={setKind} disabled={!isAdmin || demo}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <Select value={kind} onValueChange={setKind} disabled={!isAdmin}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="agency">Agency managing multiple creators</SelectItem>
                     <SelectItem value="creator">Solo creator (single account)</SelectItem>
@@ -130,12 +128,12 @@ export default function SettingsPage() {
                 </Select>
               </div>
               <div className="grid gap-2"><Label>Timezone</Label>
-                <Select value={timezone} onValueChange={setTimezone} disabled={!isAdmin || demo}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <Select value={timezone} onValueChange={setTimezone} disabled={!isAdmin}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>{timezones.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </CardContent>
-            {isAdmin && !demo && <CardFooter><Button onClick={save} disabled={saving}>Save changes</Button></CardFooter>}
+            {isAdmin && <CardFooter><Button onClick={save} disabled={saving}>Save changes</Button></CardFooter>}
           </Card>
 
           <Card>
@@ -150,10 +148,11 @@ export default function SettingsPage() {
                 ["killOnHumanReply", "Kill bot when a human replies", "Immediately pause the bot when a chatter sends a message"],
                 ["warnOwnedMedia", "Warn before re-pitching owned media", "Flag vault items a fan already bought"],
                 ["emailHandoffs", "Email me on bot handoffs (email not set up yet)", "Get notified when the bot needs a human"],
+                ["aiEnabled", "AI features (reply ideas and fan memory)", "Sends fan chats to OpenRouter to suggest replies and keep a memory profile of each fan"],
               ] as [ToggleKey, string, string][]).map(([k, t, d]) => (
                 <div key={k} className="flex items-center justify-between gap-4">
                   <div><div className="text-sm font-medium">{t}</div><div className="text-sm text-muted-foreground">{d}</div></div>
-                  <Switch checked={rules[k]} disabled={!isAdmin || demo} onCheckedChange={(v) => setRules({ ...rules, [k]: v })} />
+                  <Switch checked={rules[k]} disabled={!isAdmin} onCheckedChange={(v) => setRules({ ...rules, [k]: v })} />
                 </div>
               ))}
               <div className="flex flex-wrap items-center justify-between gap-4 border-t pt-4">
@@ -164,14 +163,14 @@ export default function SettingsPage() {
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-1">
                     <span className="text-sm text-muted-foreground">$</span>
-                    <Input className="h-8 w-20" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} disabled={!rules.spendKillEnabled || !isAdmin || demo} />
+                    <Input className="h-8 w-20" value={spendLimit} onChange={(e) => setSpendLimit(e.target.value)} disabled={!rules.spendKillEnabled || !isAdmin} />
                   </div>
-                  <Switch checked={rules.spendKillEnabled} disabled={!isAdmin || demo} onCheckedChange={(v) => setRules({ ...rules, spendKillEnabled: v })} />
+                  <Switch checked={rules.spendKillEnabled} disabled={!isAdmin} onCheckedChange={(v) => setRules({ ...rules, spendKillEnabled: v })} />
                 </div>
               </div>
               <div className="grid gap-2 border-t pt-4">
                 <Label>After bot is paused</Label>
-                <Select value={rules.afterPause} disabled={!isAdmin || demo} onValueChange={(v) => setRules({ ...rules, afterPause: v as Rules["afterPause"] })}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <Select value={rules.afterPause} disabled={!isAdmin} onValueChange={(v) => setRules({ ...rules, afterPause: v as Rules["afterPause"] })}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="manual">Stay paused until a human turns it back on</SelectItem>
                     <SelectItem value="24h">Auto-resume after 24 hours of inactivity</SelectItem>
@@ -179,10 +178,12 @@ export default function SettingsPage() {
                 </Select>
               </div>
             </CardContent>
-            {isAdmin && !demo && <CardFooter><Button onClick={saveRules} disabled={savingRules}>Save automation rules</Button></CardFooter>}
+            {isAdmin && <CardFooter><Button onClick={saveRules} disabled={savingRules}>Save automation rules</Button></CardFooter>}
           </Card>
 
-          {isOwner && !demo && <Card className="border-red-500/40">
+          {<TwoFactorCard />}
+
+          {isOwner && <Card className="border-red-500/40">
             <CardHeader><CardTitle className="text-red-600">Danger zone</CardTitle><CardDescription>These actions can&apos;t be undone.</CardDescription></CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               <Button variant="outline" onClick={transfer}>Transfer ownership</Button>

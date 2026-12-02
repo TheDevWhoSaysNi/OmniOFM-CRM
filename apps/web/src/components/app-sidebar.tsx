@@ -1,10 +1,9 @@
 "use client"
 
-import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, UserSearch, Plug, Settings, Split, Users,
+  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, ShieldCheck, UserSearch, Plug, Settings, Split, Star, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -14,28 +13,17 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
-import { initials } from "@/lib/mock"
-import { api, roleRank } from "@/lib/api"
+import { initials } from "@/lib/utils"
+import { api, roleLabel, roleRank } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
 import { useWorkspace } from "@/components/workspace-provider"
+import { useChatbotCredits } from "@/hooks/use-credits"
 
 export function AppSidebar({ ws }: { ws: string }) {
   const pathname = usePathname()
   const router = useRouter()
-  const { user, workspace, workspaces, reload } = useWorkspace()
-  // Chatbot credit balance, shown on the Billing item (admins only). Refreshes every 20s and when billing changes.
-  const [credits, setCredits] = useState<number | null>(null)
-  useEffect(() => {
-    if (workspace.id === "demo" || roleRank[workspace.role] < roleRank.admin) return
-    const load = () =>
-      api<{ configured: boolean; balanceCredits?: number }>(`/w/${workspace.slug}/billing`)
-        .then((d) => setCredits(d.configured && d.balanceCredits !== undefined ? d.balanceCredits : null))
-        .catch(() => {})
-    load()
-    const t = setInterval(load, 20000)
-    window.addEventListener("credits-changed", load)
-    return () => { clearInterval(t); window.removeEventListener("credits-changed", load) }
-  }, [workspace.id, workspace.slug, workspace.role])
+  const { user, workspace, workspaces, superAdmin, reload } = useWorkspace()
+  const credits = useChatbotCredits()
   const toggleShift = async () => {
     await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !workspace.onShift } }).catch(() => {})
     reload()
@@ -46,12 +34,26 @@ export function AppSidebar({ ws }: { ws: string }) {
     router.push("/login")
   }
   const base = `/crm/${ws}`
+  const subRoute = pathname.startsWith(base) ? pathname.slice(base.length) : ""
+  const workspaceHref = (target: typeof workspace) => {
+    const rank = roleRank[target.role] ?? 0
+    if (subRoute.startsWith("/tip-credit") && rank < roleRank.admin) return `/crm/${target.slug}`
+    if (
+      (subRoute.startsWith("/messages-dashboard") || subRoute.startsWith("/spenders") || subRoute.startsWith("/links")) &&
+      rank < roleRank.management
+    ) {
+      return `/crm/${target.slug}`
+    }
+    return `/crm/${target.slug}${subRoute}`
+  }
   const groups = [
     { label: "Workspace", items: [
       { title: "Overview", url: base, icon: LayoutDashboard },
       { title: "Inbox", url: `${base}/inbox`, icon: Inbox, badge: 6 },
+      { title: "Creators", url: `${base}/creators`, icon: Star },
       { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
       { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone },
+      { title: "Schedule", url: `${base}/schedule`, icon: CalendarClock },
       { title: "Analytics", url: `${base}/analytics`, icon: BarChart3 },
       ...(roleRank[workspace.role] >= roleRank.management ? [
         { title: "Message dashboard", url: `${base}/messages-dashboard`, icon: MessagesSquare },
@@ -84,13 +86,39 @@ export function AppSidebar({ ws }: { ws: string }) {
                   <ChevronsUpDown className="ml-auto" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent className="w-56" align="start">
+              <DropdownMenuContent className="w-72" align="start">
                 <DropdownMenuLabel className="text-xs text-muted-foreground">Workspaces</DropdownMenuLabel>
-                {(workspaces.length ? workspaces : [workspace]).map((w) => (
-                  <DropdownMenuItem key={w.id} asChild><Link href={`/crm/${w.slug}`}>{w.name}</Link></DropdownMenuItem>
-                ))}
+                {(workspaces.length ? workspaces : [workspace]).map((w) => {
+                  const active = w.id === workspace.id
+                  const creatorsCount = w.creatorCount ?? 0
+                  const membersCount = w.memberCount ?? 0
+                  return (
+                    <DropdownMenuItem key={w.id} asChild className="items-start gap-2.5 py-2">
+                      <Link href={workspaceHref(w)}>
+                        <div className={`mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md font-display text-xs font-bold ${active ? "bg-brand text-brand-foreground" : "bg-muted text-muted-foreground"}`}>
+                          {w.name[0]?.toUpperCase()}
+                        </div>
+                        <div className="grid flex-1 gap-0.5 text-left leading-tight">
+                          <span className="truncate font-medium">{w.name}</span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {w.kind === "agency" ? "Agency" : "Solo creator"} · {roleLabel[w.role] ?? w.role}
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {creatorsCount} {creatorsCount === 1 ? "creator" : "creators"} · {membersCount} {membersCount === 1 ? "member" : "members"}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-muted-foreground/80">
+                            /{w.slug}{w.timezone ? ` · ${w.timezone}` : ""}
+                          </span>
+                        </div>
+                        {active && <Check className="mt-1 size-4 shrink-0 text-brand" />}
+                      </Link>
+                    </DropdownMenuItem>
+                  )
+                })}
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild><Link href="/crm/new">+ New workspace</Link></DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/crm/new"><Plus className="size-4" /> New workspace</Link>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </SidebarMenuItem>
@@ -115,11 +143,23 @@ export function AppSidebar({ ws }: { ws: string }) {
       </SidebarContent>
       <SidebarFooter>
         {credits !== null && (
-          <Link href={`${base}/billing`} className="mx-1 rounded-lg border bg-sidebar-accent/40 p-3 hover:bg-sidebar-accent group-data-[collapsible=icon]:hidden">
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><Bot className="size-3.5" /> Chatbot credits</div>
-            <div className={`font-data text-xl font-bold ${credits < 500 ? "text-destructive" : ""}`}>{credits.toLocaleString()}</div>
-            <div className="text-xs text-muted-foreground">{credits < 500 ? "Running low · top up" : "Click to top up"}</div>
-          </Link>
+          <>
+            <Link href={`${base}/billing`} className="mx-1 rounded-lg border bg-sidebar-accent/40 p-3 hover:bg-sidebar-accent group-data-[collapsible=icon]:hidden">
+              <div className="flex items-center gap-1.5 text-xs text-muted-foreground"><Bot className="size-3.5" /> Chatbot credits</div>
+              <div className={`font-data text-xl font-bold ${credits < 500 ? "text-destructive" : ""}`}>{credits.toLocaleString()}</div>
+              <div className="text-xs text-muted-foreground">{credits < 500 ? "Running low · top up" : "Click to top up"}</div>
+            </Link>
+            <SidebarMenu className="hidden group-data-[collapsible=icon]:block">
+              <SidebarMenuItem>
+                <SidebarMenuButton asChild tooltip={`${credits.toLocaleString()} chatbot credits`}>
+                  <Link href={`${base}/billing`} className={credits < 500 ? "text-destructive" : ""}>
+                    <Bot />
+                    <span>{credits.toLocaleString()} credits</span>
+                  </Link>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </>
         )}
         <SidebarMenu>
           <SidebarMenuItem>
@@ -136,11 +176,12 @@ export function AppSidebar({ ws }: { ws: string }) {
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-56">
                 <DropdownMenuLabel>My account</DropdownMenuLabel>
-                {workspace.id !== "demo" && (
-                  <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
-                )}
+                <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
+                {superAdmin && (
+                  <DropdownMenuItem asChild><Link href="/admin/ai"><ShieldCheck /> Super admin</Link></DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={logout}><LogOut /> Log out</DropdownMenuItem>
               </DropdownMenuContent>

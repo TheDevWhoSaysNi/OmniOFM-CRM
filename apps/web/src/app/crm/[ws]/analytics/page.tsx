@@ -13,22 +13,14 @@ import { PageBody, PageHeader } from "@/components/page-header"
 import { KpiStrip } from "@/components/kpi-strip"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, ApiError } from "@/lib/api"
-import { chatterStats, creators as mockCreators, revenueSeries, usd } from "@/lib/mock"
+import { usd } from "@/lib/utils"
 
 type Data = {
   kpi: { tipCents: number; conversations: number; needsHuman: number; unread: number; creators: number; fanSpendCents: number }
   series: { day: string; tipCents: number; fanMsgs: number; replies: number }[]
-  chatters: { userId: string; name: string; messages: number; avgReplySec: number; hours: number; onShift: boolean; prevMessages: number; prevAvgReplySec: number; prevHours: number }[]
+  chatters: { userId: string; name: string; messages: number; avgReplySec: number; hours: number; onShift: boolean; prevMessages: number; prevAvgReplySec: number; prevHours: number; salesCents: number }[]
   creators: { id: string; name: string; conversations: number; tipCents: number }[]
   earnings: { TipCents: number; PpvCents: number; PrevTipCents: number; PrevPpvCents: number }
-}
-
-const demoData: Data = {
-  kpi: { tipCents: 1281000, conversations: 6, needsHuman: 2, unread: 6, creators: mockCreators.length, fanSpendCents: 530500 },
-  series: revenueSeries.map((d) => ({ day: d.day, tipCents: d.tips * 100, fanMsgs: Math.round(d.ppv / 20), replies: Math.round(d.ppv / 22) })),
-  chatters: chatterStats.map((c, i) => ({ userId: String(i), name: c.name, messages: c.msgs, avgReplySec: 60 + i * 30, hours: c.hours, onShift: i < 2, prevMessages: Math.round(c.msgs * 0.9), prevAvgReplySec: 80 + i * 30, prevHours: c.hours * 1.1 })),
-  creators: mockCreators.map((c) => ({ id: c.id, name: c.name, conversations: Math.round(c.subs / 10), tipCents: c.revenue30d * 10 })),
-  earnings: { TipCents: 1281000, PpvCents: 2150000, PrevTipCents: 1100000, PrevPpvCents: 2000000 },
 }
 
 const chartConfig = {
@@ -47,33 +39,30 @@ function Delta({ now, prev, lowerIsBetter }: { now: number; prev: number; lowerI
   const good = lowerIsBetter ? pct < 0 : pct > 0
   return <span className={`ml-1.5 text-xs ${good ? "text-money" : "text-destructive"}`}>{pct > 0 ? "▲" : "▼"} {Math.abs(pct)}%</span>
 }
-const duration = (sec: number) => (sec <= 0 ? "—" : sec < 60 ? `${Math.round(sec)}s` : `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`)
+const duration = (sec: number) =>
+  sec <= 0 ? "—" : sec < 60 ? `${Math.round(sec)}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s` : sec < 86400 ? `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m` : `${Math.floor(sec / 86400)}d ${Math.round((sec % 86400) / 3600)}h`
 
 export default function AnalyticsPage() {
   const { user, workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const [days, setDays] = useState("30")
-  const [data, setData] = useState<Data | null>(demo ? demoData : null)
+  const [data, setData] = useState<Data | null>(null)
   const [forbidden, setForbidden] = useState(false)
   const [earn, setEarn] = useState<Earnings | null>(null)
 
   const load = useCallback(() => {
-    if (demo) return
     api<Data>(`/w/${workspace.slug}/analytics?days=${days}`)
       .then(setData)
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))
-  }, [demo, workspace.slug, days])
+  }, [workspace.slug, days])
   useEffect(load, [load])
   // Real earnings by source straight from Fanvue; the cards below fall back to our own message data if this fails.
   useEffect(() => {
-    if (demo) return
     setEarn(null)
     api<Earnings>(`/w/${workspace.slug}/earnings-summary?days=${days}`).then(setEarn).catch(() => {})
-  }, [demo, workspace.slug, days])
+  }, [workspace.slug, days])
 
   const me = data?.chatters.find((c) => c.userId === user.id)
   async function toggleShift() {
-    if (demo) return
     try {
       await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !me?.onShift } })
       toast.success(me?.onShift ? "Clocked out" : "Clocked in")
@@ -102,7 +91,9 @@ export default function AnalyticsPage() {
           <>
             {earn && earn.current.total + earn.previous.total > 0 ? (
               <KpiStrip items={[
-                { label: "Total earnings", value: money(earn.current.total), hint: `last ${days} days`, delta: change(earn.current.total, earn.previous.total) },
+                { label: "Total earnings", value: money(earn.current.total), hint: `gross, last ${days} days`, delta: change(earn.current.total, earn.previous.total) },
+                // Fanvue keeps 20% of gross (Ryan, 2026-12-01).
+                { label: "Net after Fanvue", value: money(Math.round(earn.current.total * 0.8)), hint: "gross − 20% fee", delta: change(earn.current.total, earn.previous.total) },
                 { label: "Subscriptions", value: money(earn.current.subscriptions), delta: change(earn.current.subscriptions, earn.previous.subscriptions) },
                 { label: "Posts", value: money(earn.current.posts), delta: change(earn.current.posts, earn.previous.posts) },
                 { label: "Messages", value: money(earn.current.messages), delta: change(earn.current.messages, earn.previous.messages) },
@@ -139,6 +130,20 @@ export default function AnalyticsPage() {
                     <Bar dataKey="replies" fill="var(--color-replies)" radius={2} />
                   </BarChart>
                 </ChartContainer>
+              </CardContent>
+            </Card>
+            <Card>
+              <CardHeader><CardTitle>Leaderboard</CardTitle><CardDescription>Ranked by sales (unlocked PPV and tips on messages they sent) in the last {days} days</CardDescription></CardHeader>
+              <CardContent className="grid gap-2">
+                {data.chatters.filter((c) => c.messages > 0 || c.salesCents > 0).length === 0 && <p className="text-sm text-muted-foreground">No chatter activity in this period.</p>}
+                {data.chatters.filter((c) => c.messages > 0 || c.salesCents > 0).slice().sort((a, b) => b.salesCents - a.salesCents || b.messages - a.messages).map((c, i) => (
+                  <div key={c.userId} className="flex items-center gap-3 text-sm">
+                    <span className={`flex size-6 items-center justify-center rounded-full text-xs font-semibold ${i === 0 ? "bg-amber-400/30 text-amber-700" : "bg-muted"}`}>{i + 1}</span>
+                    <span className="flex-1 truncate font-medium">{c.name}</span>
+                    <span className="text-muted-foreground">{c.messages.toLocaleString()} msgs · {duration(c.avgReplySec)}</span>
+                    <span className="w-20 text-right font-medium">{money(c.salesCents)}</span>
+                  </div>
+                ))}
               </CardContent>
             </Card>
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-3">

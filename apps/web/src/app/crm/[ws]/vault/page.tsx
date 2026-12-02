@@ -14,10 +14,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { FanvueLibrary } from "@/components/vault/fanvue-library"
 import { PageBody, PageHeader } from "@/components/page-header"
-import { gradients } from "@/components/inbox/inbox"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
-import { creatorById, vault as mockVault } from "@/lib/mock"
 
 type Asset = {
   id: string; creatorId: string | null; creatorName: string; title: string; mediaType: "image" | "video" | "audio" | "document"; onFanvue?: boolean; fanvueIds?: string[]
@@ -28,10 +26,7 @@ type Creator = { id: string; displayName: string; platform?: string }
 
 const USAGE = [["all", "Any use"], ["subscribers", "Subscribers"], ["followers", "Followers"], ["ppv", "PPV"], ["mass_messages", "Mass messages"]]
 
-const demoAssets: Asset[] = mockVault.map((v) => ({
-  id: v.id, creatorId: v.creatorId, creatorName: creatorById(v.creatorId).name, title: v.title, mediaType: v.type as "image" | "video",
-  sizeBytes: 0, priceCents: v.price * 100, tags: v.tags, url: "", createdAt: "",
-}))
+const gradients = ["from-[#dccbc1] to-[#cdb4a8]", "from-[#c8d0da] to-[#b3bfcc]", "from-[#cdd7c8] to-[#b8c6b1]", "from-[#d9c8d0] to-[#c7b0bb]", "from-[#e2d8c5] to-[#d1c3a9]", "from-[#c6d5d7] to-[#adc2c5]"]
 
 const toCents = (s: string) => Math.max(0, Math.round((Number(s) || 0) * 100))
 const parseTags = (s: string) => s.split(",").map((t) => t.trim()).filter(Boolean).slice(0, 10)
@@ -141,13 +136,12 @@ function EditDialog({ asset, base, onClose }: { asset: Asset; base: string; onCl
 
 export default function VaultPage() {
   const { workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const base = `/w/${workspace.slug}`
-  const canManage = !demo && roleRank[workspace.role] >= roleRank.management
-  const [assets, setAssets] = useState<Asset[]>(demo ? demoAssets : [])
+  const canManage = roleRank[workspace.role] >= roleRank.management
+  const [assets, setAssets] = useState<Asset[]>([])
   const [creators, setCreators] = useState<Creator[]>([])
   const [storage, setStorage] = useState(true)
-  const [loading, setLoading] = useState(!demo)
+  const [loading, setLoading] = useState(true)
   const [type, setType] = useState("all")
   const [creator, setCreator] = useState("all")
   const [q, setQ] = useState("")
@@ -159,13 +153,12 @@ export default function VaultPage() {
   const [deleting, setDeleting] = useState<Asset | null>(null)
 
   const load = useCallback(() => {
-    if (demo) return
     api<{ assets: Asset[]; storageConfigured: boolean }>(`${base}/vault`)
       .then((d) => { setAssets(d.assets); setStorage(d.storageConfigured) })
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false))
     api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
-  }, [demo, base])
+  }, [base])
   useEffect(load, [load])
 
   const shown = useMemo(() => assets.filter((a) =>
@@ -174,7 +167,7 @@ export default function VaultPage() {
     (!q || a.title.toLowerCase().includes(q.toLowerCase()) || a.tags.some((t) => t.toLowerCase().includes(q.toLowerCase())))), [assets, type, creator, q])
 
   // With one creator picked (managers), their live Fanvue vault is shown under the CRM uploads.
-  const showFanvue = canManage && !demo
+  const showFanvue = canManage
   const fanvueCreators = creators.filter((c) => (creator === "all" || c.id === creator) && (!c.platform || c.platform === "fanvue"))
   const fanvueOnly = usage !== "all" || folder !== "all" // usage/folder only exist on Fanvue
   const hideIds = useMemo(() => new Set(assets.flatMap((a) => a.fanvueIds ?? [])), [assets])
@@ -194,42 +187,42 @@ export default function VaultPage() {
       </PageHeader>
       <PageBody>
         <div className="flex flex-wrap items-center gap-2">
-          <Tabs value={type} onValueChange={setType}><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="image">Photos</TabsTrigger><TabsTrigger value="video">Videos</TabsTrigger><TabsTrigger value="audio">Audio</TabsTrigger><TabsTrigger value="document">PDF</TabsTrigger></TabsList></Tabs>
-          {!demo && (
+          <Tabs value={type} onValueChange={setType} className="w-full overflow-x-auto sm:w-auto"><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="image">Photos</TabsTrigger><TabsTrigger value="video">Videos</TabsTrigger><TabsTrigger value="audio">Audio</TabsTrigger><TabsTrigger value="document">PDF</TabsTrigger></TabsList></Tabs>
+          {(
             <Select value={creator} onValueChange={setCreator}>
-              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="min-w-0 flex-1 sm:w-44 sm:flex-none"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="all">All creators</SelectItem>{creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName}</SelectItem>)}</SelectContent>
             </Select>
           )}
           {showFanvue && (
             <>
               <Select value={usage} onValueChange={setUsage}>
-                <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none"><SelectValue /></SelectTrigger>
                 <SelectContent>{USAGE.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
               </Select>
               {creator !== "all" && (
                 <Select value={folder} onValueChange={setFolder}>
-                  <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">All folders</SelectItem>{folders.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
                 </Select>
               )}
             </>
           )}
-          <div className="relative ml-auto">
+          <div className="relative w-full sm:ml-auto sm:w-64">
             <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-            <Input placeholder="Search by tag or title" className="w-64 pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input placeholder="Search by tag or title" className="w-full pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {!storage && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Media storage (Cloudflare R2) isn&apos;t configured on the server, so uploads are disabled.</div>}
-        <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-          <Lock className="size-4" /> Chatters can preview media but can&apos;t download raw files. Preview links expire after 5 minutes.
+        <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:items-center sm:px-4 sm:py-3 sm:text-sm">
+          <Lock className="mt-0.5 size-4 shrink-0 sm:mt-0" /> Chatters can preview media but can&apos;t download raw files. Preview links expire after 5 minutes.
         </div>
         {fanvueOnly ? null : loading ? (
           <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />
         ) : shown.length === 0 ? (
           showFanvue && fanvueCreators.length > 0 ? null : <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{assets.length ? "Nothing matches your filters." : "No media yet."}</p>
         ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
             {shown.map((v, i) => (
               <Card key={v.id} className="group gap-0 overflow-hidden py-0">
                 <div className={`relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-gradient-to-br ${gradients[i % gradients.length]}`} {...noSave}>
@@ -247,12 +240,12 @@ export default function VaultPage() {
                       controlsList={canManage ? undefined : "nodownload noplaybackrate"} />
                   )}
                   <Badge variant="secondary" className="absolute top-2 left-2">{v.mediaType === "video" ? "Video" : v.mediaType === "audio" ? "Audio" : v.mediaType === "document" ? "PDF" : "Photo"}</Badge>
-                  {!demo && (v.creatorId || v.onFanvue) && <Badge variant="outline" className="absolute bottom-2 left-2 bg-background/80">{v.onFanvue ? "On Fanvue" : "Syncing…"}</Badge>}
+                  {(v.creatorId || v.onFanvue) && <Badge variant="outline" className="absolute bottom-2 left-2 bg-background/80">{v.onFanvue ? "On Fanvue" : "Syncing…"}</Badge>}
                   {v.priceCents > 0 && <Badge className="absolute top-2 right-2">${(v.priceCents / 100).toFixed(2)}</Badge>}
                 </div>
-                <div className="space-y-2 p-3">
+                <div className="min-w-0 space-y-2 p-2 sm:p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium">{v.title}</span>
+                    <span className="min-w-0 truncate text-sm font-medium sm:text-base">{v.title}</span>
                     {canManage && (
                       <div className="flex shrink-0 gap-0.5">
                         <Button size="icon" variant="ghost" className="size-7" onClick={() => setEditing(v)}><Pencil /></Button>
@@ -264,7 +257,7 @@ export default function VaultPage() {
                     )}
                   </div>
                   <div className="text-xs text-muted-foreground">{v.creatorName || "Shared"}</div>
-                  {!demo && (
+                  {(
                     <>
                       <div className="flex flex-wrap gap-1">
                         {v.priceCents === 0 ? <Badge variant="secondary" className="text-[10px]">Free</Badge> : null}

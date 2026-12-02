@@ -263,8 +263,11 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Text          string   `json:"text"`
 		VaultAssetID  string   `json:"vaultAssetId"`
-		VaultAssetIDs []string `json:"vaultAssetIds"` // bundle: several items in one PPV
-		PriceCents    int64    `json:"priceCents"`    // PPV price; 0 = the vault price (sum for a bundle)
+		VaultAssetIDs []string `json:"vaultAssetIds"`  // bundle: several items in one PPV
+		PriceCents    int64    `json:"priceCents"`     // PPV price; 0 = the vault price (sum for a bundle)
+		FanvueMedia   []string `json:"fanvueMediaIds"` // items already in Fanvue (creator's vault, or a device upload)
+		MediaType     string   `json:"mediaType"`      // for FanvueMedia: image | video | audio
+		Gif           *GifItem `json:"gif"`
 	}
 	if err := readJSON(r, &in); err != nil {
 		fail(w, 400, "invalid request")
@@ -275,7 +278,26 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if len(ids) == 0 && in.VaultAssetID != "" {
 		ids = []string{in.VaultAssetID}
 	}
-	if (in.Text == "" && len(ids) == 0) || len(in.Text) > 4000 || len(ids) > 10 {
+	var gifURL string
+	if in.Gif != nil {
+		in.Gif.URL = strings.TrimSpace(in.Gif.URL)
+		in.Gif.ID = strings.TrimSpace(in.Gif.ID)
+		if in.Gif.Format != "WEBP" {
+			in.Gif.Format = "GIF"
+		}
+		if in.Gif.ID == "" || !strings.HasPrefix(in.Gif.URL, "https://") {
+			fail(w, 400, "invalid gif")
+			return
+		}
+		gifURL = in.Gif.URL
+	}
+	for _, id := range in.FanvueMedia {
+		if !uuidRe.MatchString(id) {
+			fail(w, 400, "invalid media")
+			return
+		}
+	}
+	if (in.Text == "" && len(ids) == 0 && len(in.FanvueMedia) == 0 && in.Gif == nil) || len(in.Text) > 4000 || len(ids)+len(in.FanvueMedia) > 10 {
 		fail(w, 400, "message must be 1-4000 characters and at most 10 items")
 		return
 	}
@@ -304,6 +326,17 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
+	} else if len(in.FanvueMedia) > 0 {
+		switch in.MediaType {
+		case "image", "video", "audio":
+			mediaType = in.MediaType
+		default:
+			mediaType = "image"
+		}
+		if in.PriceCents != 0 && (in.PriceCents < 300 || in.PriceCents > 50000) {
+			fail(w, 400, "price must be $3 to $500")
+			return
+		}
 	} else {
 		in.PriceCents = 0
 	}
@@ -315,7 +348,7 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if len(ids) > 0 {
 		firstID = ids[0]
 	}
-	extID, err := s.sendFanvueMedia(r.Context(), c.ID, in.Text, ids, in.PriceCents)
+	extID, err := s.sendFanvueMedia(r.Context(), c.ID, in.Text, ids, in.FanvueMedia, in.PriceCents, in.Gif)
 	if err != nil {
 		log.Printf("send %s: %v", c.ID, err)
 		msg := "Fanvue did not accept the message"
@@ -331,20 +364,25 @@ func (s *Server) sendMessage(w http.ResponseWriter, r *http.Request) {
 		Sender:     "chatter",
 		SentByName: firstNonEmpty(u.Name, u.Email),
 		Text:       in.Text,
+		GifURL:     gifURL,
 		CreatedAt:  time.Now(),
 	}
 	var dbID string
 	var dbAt time.Time
-	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text,vault_asset_id,price_cents,media_type,bundle_asset_ids)
-		VALUES ($1,$2,$3,'chatter',$4,$5,NULLIF($6,'')::uuid,$7,$8,$9::uuid[])
-		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4, vault_asset_id=EXCLUDED.vault_asset_id, bundle_asset_ids=EXCLUDED.bundle_asset_ids
-		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text, firstID, in.PriceCents, mediaType, bundle).Scan(&dbID, &dbAt); err == nil {
+	if err := s.db.QueryRow(r.Context(), `INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,sent_by,text,vault_asset_id,price_cents,media_type,bundle_asset_ids,gif_url,media_uuids)
+		VALUES ($1,$2,$3,'chatter',$4,$5,NULLIF($6,'')::uuid,$7,$8,$9::uuid[],$10,$11::text[])
+		ON CONFLICT (conversation_id,external_id) DO UPDATE SET sender='chatter', sent_by=$4, vault_asset_id=EXCLUDED.vault_asset_id, bundle_asset_ids=EXCLUDED.bundle_asset_ids, gif_url=EXCLUDED.gif_url
+		RETURNING id, created_at`, m.WorkspaceID, c.ID, extID, u.ID, in.Text, firstID, in.PriceCents, mediaType, bundle, gifURL, append([]string{}, in.FanvueMedia...)).Scan(&dbID, &dbAt); err == nil {
 		msg.ID = dbID
 		msg.CreatedAt = dbAt
 	}
+	preview := "Sent media"
+	if gifURL != "" {
+		preview = "Sent a GIF"
+	}
 	s.db.Exec(r.Context(), `UPDATE crm_conversations SET last_message_text=$2, last_message_at=now(), last_sender='chatter', unread=0, needs_human=false,
 		automation_paused = automation_paused OR $3, pause_reason = CASE WHEN $3 AND NOT automation_paused THEN 'Human replied' ELSE pause_reason END
-		WHERE id=$1`, c.ID, truncate(firstNonEmpty(in.Text, "Sent media"), 500), st.KillOnHumanReply)
+		WHERE id=$1`, c.ID, truncate(firstNonEmpty(in.Text, preview), 500), st.KillOnHumanReply)
 	s.hub.publish(m.WorkspaceID, event{Type: "message", ID: c.ID})
 	s.clearReplying(m.WorkspaceID, c.ID)
 	writeJSON(w, 201, map[string]any{"ok": true, "message": msg, "warning": warning})

@@ -50,6 +50,8 @@ type WsSettings struct {
 	SpendKillEnabled bool   `json:"spendKillEnabled"`
 	SpendKillDollars int64  `json:"spendKillDollars"`
 	AfterPause       string `json:"afterPause"` // manual | 24h
+	// AI features (reply ideas, fan memory). Off by default: when on, fan chats are sent to OpenRouter.
+	AIEnabled bool `json:"aiEnabled"`
 }
 
 func defaultSettings() WsSettings {

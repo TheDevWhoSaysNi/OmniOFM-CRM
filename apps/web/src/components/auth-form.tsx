@@ -12,7 +12,7 @@ import { Separator } from "@/components/ui/separator"
 import { GoogleAuthProvider, signInWithPopup, signOut } from "firebase/auth"
 import { FirebaseError } from "firebase/app"
 import { firebaseAuth } from "@/lib/firebase"
-import { api, type Workspace } from "@/lib/api"
+import { api, ApiError, type Workspace } from "@/lib/api"
 
 function authMessage(e: unknown) {
   const code = e instanceof FirebaseError ? e.code : ""
@@ -34,6 +34,8 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [name, setName] = useState("")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
+  const [code, setCode] = useState("")
+  const [needCode, setNeedCode] = useState(false) // 2FA is on for this account
   const isSignup = mode === "signup"
 
   // Invite links pass ?email= so the invitee signs in with the right address.
@@ -57,7 +59,11 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       await fn()
       await route()
     } catch (e) {
-      setError(authMessage(e))
+      if (e instanceof ApiError && e.data.twoFactor) {
+        // Show the code box; a wrong code keeps it open with the message.
+        if (needCode) setError(e.message)
+        setNeedCode(true)
+      } else setError(authMessage(e))
       setLoading(false)
     }
   }
@@ -69,7 +75,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     run(async () => {
       const { user } = await signInWithPopup(firebaseAuth, provider)
       const idToken = await user.getIdToken(true)
-      await api("/auth/session", { method: "POST", body: { idToken, name } })
+      await api("/auth/session", { method: "POST", body: { idToken, name, code } })
       await signOut(firebaseAuth)
     })
   }
@@ -79,7 +85,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
     run(() =>
       isSignup
         ? api("/auth/register", { method: "POST", body: { name, email, password } })
-        : api("/auth/login", { method: "POST", body: { email, password } }),
+        : api("/auth/login", { method: "POST", body: { email, password, code } }),
     )
   }
 
@@ -88,7 +94,7 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
       <div className="space-y-1">
         <h1 className="font-display text-3xl font-bold tracking-tight">{isSignup ? "Create your account" : "Welcome back"}</h1>
         <p className="text-sm text-muted-foreground">
-          {isSignup ? "Start your 14-day free trial. No card required." : "Log in to your OmniOFM CRM workspace"}
+          {isSignup ? "Create your OmniOFM CRM account." : "Log in to your OmniOFM CRM workspace"}
         </p>
       </div>
 
@@ -118,6 +124,14 @@ export function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </div>
           <PasswordInput id="password" placeholder={isSignup ? "At least 8 characters" : ""} minLength={isSignup ? 8 : undefined} required value={password} onChange={(e) => setPassword(e.target.value)} />
         </div>
+        {needCode && (
+          <div className="grid gap-2">
+            <Label htmlFor="code">Authentication code</Label>
+            <Input id="code" inputMode="numeric" autoComplete="one-time-code" autoFocus placeholder="6-digit code" maxLength={7} required
+              value={code} onChange={(e) => setCode(e.target.value)} />
+            <p className="text-xs text-muted-foreground">Open your authenticator app and enter the code for OmniOFM CRM.</p>
+          </div>
+        )}
         {error && <p className="text-sm text-destructive">{error}</p>}
         {info && <p className="text-sm text-muted-foreground">{info}</p>}
         <Button type="submit" className="w-full bg-brand text-brand-foreground hover:bg-brand/90" disabled={loading}>

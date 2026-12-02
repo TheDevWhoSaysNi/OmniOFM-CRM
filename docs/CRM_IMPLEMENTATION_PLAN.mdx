@@ -11,7 +11,7 @@ Sources: Ryan's messages (2026-11-26), pilot decisions (2026-11-27), chatter wor
 
 ## What the CRM is
 
-Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run an AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later.
+Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run the bot's auto-reply AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later. Since Dec 2 it has optional **AI assist for chatters** (reply ideas with reply types, creator persona, fan memory; see Phase 3b), off by default and waiting on Ryan's OK.
 
 ---
 
@@ -40,6 +40,7 @@ Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizabl
 | Clerk-style invites: invite, accept, decline, resend, revoke | ✅ |
 | Transfer ownership, leave, delete workspace | ✅ |
 | Creators assigned per chatter (chatters see only their creators) | ✅ |
+| **Creators page** (`/creators`): card per creator with fans, unread, 7/30-day earnings, assigned chatters, links to Inbox/Vault and the AI persona dialog. Same role rules: chatters see only assigned creators; only managers+ edit the persona | ✅ Dec 2 |
 | **One team and one set of invites shared with the Chatbot** | ⬜ |
 | Rename roles to match the Chatbot (owner, admin, management, member) | ✅ migration 010 |
 | Admin-only dashboard for the first test | ✅ set `CRM_ADMIN_ONLY=true` |
@@ -72,13 +73,46 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Whales and top spenders on top** | ✅ in the shift view |
 | **Follow-up list:** fans who went quiet, or got a PPV and didn't buy | ✅ "Follow up" view (skips Time Wasters) |
 | Fan panel: spend, tags, notes | ✅ |
+| **Fanvue notes** in the Notes tab: loaded from Fanvue, editable, saved back to Fanvue (Dec 1, tested live) | ✅ |
 | **LAWN profile fields:** Location, Age, Work, Name | ✅ fan panel |
 | **Preset fan types:** Whale, Time Waster, GFE | ✅ quick tags |
 | **Behavior tags:** Lonely One, Quick Buyer, Content-Only, Ghost | ✅ quick tags |
 | **Auto-tag Whale:** $500+ within a few hours, or $2,000+ total | ✅ every 2 min (4-hour window) |
+| **Auto-tag Content-Only** (spent $20+, 3 or fewer fan messages) and **Quick Buyer** (2+ PPV bought, little chat) | ✅ default rules, every 2 min, never removed automatically (Dec 1) |
 | **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
 | **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
-| Emoji, quoted replies, `/` script shortcuts in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
+| Emoji, quoted replies, `/` script shortcuts (`{name}`/`{nickname}`) in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
+| Priority sort, fan country & local time, open chat tabs, collapsible conversation list (`md+`) | ✅ Dec 2–3 |
+| **Voice notes & audio upload** in composer (`MediaRecorder` + MP3/M4A/WAV/OGG/WEBM upload to Fanvue) | 🟡 built Dec 3 (`go build` + `tsc` pass; needs live send test) |
+| **Message Guard** in composer (highlights risky/off-platform words, optional send block) | ✅ Dec 3 |
+| **Collapsible sidebar groups** (`Workspace`, `Content & Outreach`, `Insights & Reports`, `Manage`) | ✅ Dec 3 |
+| Translate a message or the draft (self-hosted LibreTranslate, no Google because chats are 18+) | 🟡 built; needs the LibreTranslate server (`docs/TODO.md`) |
+
+## Phase 3b: AI assist for chatters (Dec 2)
+
+Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace Settings. When on, that workspace's fan chats are sent to OpenRouter. **Waiting on Ryan's OK** before it is turned on in production.
+
+| Feature | Status |
+|---|---|
+| **AI features toggle** in Settings (admins), off by default; the 💡 button is hidden and the API returns 403 when off | ✅ tested live |
+| **💡 Reply ideas:** 3 suggestions in the creator's style; the chatter picks one to edit, nothing is sent automatically | ✅ tested live |
+| Prompt gets: the last 30 messages, the full fan profile (spend, tags, LAWN, notes, Fanvue note, PPV ladder, insights), the AI memory, and up to 3 real chats that made money (15 messages before each sale) | ✅ |
+| **💡 Reply types:** Any, Casual, Re-engage, Ask for tip, Flirty, Upsell PPV; the picked goal wins over style rules, never over safety rules (no meetups, calls, made-up prices or links) | ✅ Dec 2, all 5 tested live |
+| **Creator persona** in a dialog from the ✨ button on each creator in the inbox creator column (age, location, timezone, personality, content she sells, pet names, Always/Never rules; managers edit, migration 025); used by reply ideas and fan memory | ✅ Dec 2, tested live. Free models still break Never rules sometimes (3 of 9 ideas) → guardrails |
+| **AI memory per fan:** facts (name, location, age, work, family, likes, buying, warnings, other) from the **whole chat history**, in groups sized to ~50k tokens per AI call (up to 20 calls per job) | ✅ tested live: 856-message chat read in one call |
+| **Runs when a chat is opened** (no every-minute loop): new memory, still building, or older than 10 min with new messages → background job on the server; one job per chat; keeps running if the tab is closed | ✅ tested live |
+| Never skips or re-reads a message: bookmark is the message save order (`seq`, migration 024), so late-synced messages are still read | ✅ tested with a late test message |
+| "AI is reading this chat…" / "Updating…" spinner in the chat while the job runs; page re-checks every 5 s | ✅ seen live |
+| Facts only from what the fan said (no CRM data, no handles as names, no guessed warnings) | ✅ prompt fixed after a test showed invented warnings |
+| Chatter can edit a fact; it is locked ("set by team") and the AI never changes it; the summary is rewritten from the facts | ✅ tested live |
+| **1-line summary + warnings** in a strip at the top of the chat, and an AI memory card in the fan panel with ↻ Rebuild | ✅ |
+| **Online/offline history** (DB trigger on `fan_online`) and **usual active hours** from sessions and message times | ✅ |
+| Free models (Gemma 4 31B, Nemotron 3.5 Lightning) are often rate-limited and sometimes miss facts; a paid model needs Ryan's OK | ⬜ waiting on Ryan |
+| Replace the OpenRouter key (it was shared in chat) before production | ⬜ |
+| **Guardrails:** check every idea before the chatter sees it (no meetups/calls, no AI admission, no made-up prices/links, persona Never rules, under-18 → warning + "needs human") | ⬜ Dec 3 plan |
+| **Cost limits:** cache ideas per chat and last message, daily AI call limit per workspace, AI call count on Billing | ⬜ Dec 3 plan |
+| Background jobs on Vercel may stop early; reliable on the VPS | ⬜ with the VPS move |
+| **AI call log:** every CRM AI call (model, tokens, cost, latency, error, full prompt and answer) is stored in `crm_ai_calls` and readable by the platform owner at `/admin/ai` | ✅ Dec 3 |
 
 ## Phase 4: Bot control (with the Chatbot)
 
@@ -89,6 +123,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | Timer doesn't restart the bot while a chatter is still in the chat (10 min) | ✅ |
 | Take over a chat; synced both ways with the Chatbot | ✅ (needs a test with a linked agency) |
 | Handoffs shown in the CRM, Discord alert from the Chatbot | ✅ (same) |
+| **Discord alert from the CRM** when the bot hands a chat to a human (creator, fan, reason, link to the chat) | 🟡 built Dec 2; needs `DISCORD_HANDOFF_WEBHOOK_URL` |
 | Kill rules: human replies, turned off, fan pays over a set amount | ✅ |
 | Agency default kill rules + per-creator overrides | ⬜ (lives in the Chatbot) |
 
@@ -98,6 +133,7 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 |---|---|
 | Vault upload, tags, prices (R2) | ✅ |
 | **Send vault media and PPV from the inbox** | ✅ uploaded to Fanvue once per creator (not yet tested live) |
+| **Media sent to this fan** (Sales tab, free and paid) | ✅ Dec 1 |
 | **Purchase history check:** warn before resending something the fan owns | ✅ blocks with "Send anyway" |
 | **Price ladder:** start cheap, step up as the fan buys | ✅ hint with the next vault price |
 | Bundles | ✅ pick up to 10 vault items, one PPV (price starts at their total) |
@@ -113,18 +149,42 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | Feature | Status |
 |---|---|
 | Clock in / out | ✅ |
+| **Shift schedule:** weekly roster, who covers which creator and hours (`/schedule`) | ✅ Dec 1, tested live: add, overlap refused, delete. Management edits, everyone sees |
+| **Leaderboard** (chatters ranked by sales) on Analytics | ✅ Dec 1, from CRM inbox data; swap to Owais's HQ numbers when available |
+| **Two-factor sign-in (TOTP)** for password and Google login, set up in Settings | ✅ Dec 1, optional per user, QR code or typed key; code login tested live, QR not yet scanned with a phone |
 | Analytics page | 🟡 built; numbers must come from **Owais's HQ** |
+| **Net earnings after Fanvue's 20%** next to gross on Analytics | ✅ Dec 2, checked in the browser |
 | Credits: one shared Chatbot pool, usage per creator | ✅ billing page: bot replies × `CREDITS_PER_MESSAGE`, 7 and 30 days |
-| CRM plan / seat pricing and checkout | ⏸ |
+| CRM plan / seat pricing and checkout | ⏸ parked. Dec 1: landing page pricing, trial text and "Start trial" buttons removed (Log in only); /signup still works for invites; billing shows "Payments are not set up yet" until a payment provider is configured |
 
 ## Phase 7: Look and launch
 
 | Feature | Status |
 |---|---|
-| Look and workflow like Infloww / CreatorHero / Fanvue chat | ⬜ needs a login or recording from Ryan |
-| "Very customizable" (layouts, filters, tags, quick replies?) | ⬜ needs Ryan's definition |
+| Look and workflow like Infloww / CreatorHero / Fanvue chat | 🟡 creator rail, spend rings, open chat tabs, collapsible panels, cleaned-up header built; multi-chat split view still to do |
+| "Very customizable" (layouts, filters, tags, quick replies) | ✅ Dec 3 — Display & Chat popover (density, font size, timestamps, panel widths, visibility toggles, send shortcut, auto-focus, sound chime, Message Guard) + all inbox/tab/filter states persisted as a single JSON in `localStorage` |
+| **Phone layout:** bottom tabs (Home, Inbox, Vault, Analytics, Settings), hidden while a chat is open; Vault fits small screens; Messages/Notifications under the search on phones; fan info collapsed by default | ✅ Dec 2 |
 | Installable PWA, optional Chrome extension | ⬜ |
 | Deploy `crm.omniofm.com` on the VPS | ⬜ |
+| Next competitor parity items (Multi-chat split view, Script sequences/branches, Golden Ratio, Chatter attribution, Audit Logs UI, Auto-welcome/PPV follow-ups, Spend-tiered campaigns) | ⬜ planned |
+
+## Phase 8: Platform super admin (Dec 3)
+
+One area for the platform owner, outside any workspace: **`/admin/ai`** (AI usage) and **`/admin/audit`** (audit log), with tabs in the admin layout. Access is by email only — list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is **not** a workspace role and gives no workspace powers. Super admins reach it from the CRM account menu → **Super admin**. API: `GET /api/crm/admin/ai/{usage,filters,calls,calls/{id}}` and `GET /api/crm/admin/audit[/filters]`; `/me` returns `superAdmin` for the menu item.
+
+| Feature | Status |
+|---|---|
+| Every CRM AI call logged to `crm_ai_calls`: workspace, user (or background job), creator, chat, type, model, tokens in/out, cost, duration, error, and the full system/user prompt and answer | ✅ |
+| Totals for 24 h, 7 days and 30 days: calls, tokens, cost, error count | ✅ |
+| Breakdowns by user, workspace, type, model and creator, plus a calls-per-day chart | ✅ |
+| Filters: workspace, user (including "background job"), model, type, date from/to, and "Errors only" | ✅ |
+| Click a call for the full prompt, answer, cost, duration and chat id | ✅ |
+| **Refresh button** reloads totals, breakdowns, filter choices and the call list in place | ✅ Dec 3 |
+| Prompt and answer text wiped after 14 days (numbers, cost and errors stay); prune loop runs every 6 h | ✅ |
+| Compact layout built with shadcn/ui (`Card`, `Table`, `Select`, `Input`, `Badge`, `Sheet`, `Skeleton`) | ✅ Dec 3 |
+| **Audit log** at `/admin/audit`: every login, invite, role change, connection and vault action with workspace, user, IP and JSON detail; filters by workspace/user/action, refresh and load more | ✅ Dec 3 |
+| Admin layout tabs (AI usage / Audit log) shared by both super-admin pages | ✅ Dec 3 |
+| Workspace-level AI usage for workspace admins | ⬜ not exposed — the AI routes live only under `/admin`; add workspace-scoped routes before building a page |
 
 ---
 

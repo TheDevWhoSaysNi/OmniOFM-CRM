@@ -112,7 +112,6 @@ function WebhookSheet({ onSave }: { onSave: (v: { label: string; url: string; se
 
 export default function ConnectionsPage() {
   const { workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
   const base = `/w/${workspace.slug}`
   const [data, setData] = useState<ConnResp | null>(null)
@@ -120,10 +119,10 @@ export default function ConnectionsPage() {
   const [busy, setBusy] = useState("")
 
   const load = useCallback(() => {
-    if (demo || !isAdmin) return
+    if (!isAdmin) return
     api<ConnResp>(`${base}/connections`).then(setData).catch((e) => toast.error(e.message))
     api<Settings>(`${base}/settings`).then(setSettings).catch(() => {})
-  }, [base, demo, isAdmin])
+  }, [base, isAdmin])
 
   useEffect(load, [load])
 
@@ -162,13 +161,13 @@ export default function ConnectionsPage() {
     }
   }
 
-  if (demo || !isAdmin) {
+  if (!isAdmin) {
     return (
       <>
         <PageHeader title="Connections" description="Platforms, chatbots and services linked to this workspace" />
         <PageBody>
           <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-            {demo ? "Create your own workspace to connect Fanvue and chatbots." : "Only admins can manage connections."}
+            Only admins can manage connections.
           </p>
         </PageBody>
       </>

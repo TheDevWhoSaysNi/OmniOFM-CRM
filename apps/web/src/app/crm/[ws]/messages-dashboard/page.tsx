@@ -23,7 +23,6 @@ export default function MessagesDashboardPage() {
   const [forbidden, setForbidden] = useState(false)
 
   useEffect(() => {
-    if (workspace.id === "demo") { setRows([]); return }
     api<{ messages: Row[] }>(`/w/${workspace.slug}/messages-dashboard`)
       .then((d) => setRows(d.messages))
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))

@@ -1,6 +1,7 @@
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
-import type { Platform } from "@/lib/mock"
+
+export type Platform = "fanvue" | "stacked" | "onlyfans" | "telegram"
 
 const styles: Record<Platform, string> = {
   fanvue: "bg-violet-500/10 text-violet-700 dark:text-violet-300",

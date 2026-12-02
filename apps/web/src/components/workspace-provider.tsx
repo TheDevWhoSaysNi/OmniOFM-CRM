@@ -7,19 +7,15 @@ import { Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { api, ApiError, type User, type Workspace } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
-import { me as mockMe, workspace as mockWs } from "@/lib/mock"
 
-type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; reload: () => void }
+type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; superAdmin: boolean; reload: () => void }
 
-const demo: Ctx = {
-  user: { id: "demo", email: mockMe.email, name: mockMe.name, photoUrl: "", emailVerified: true },
-  workspace: { id: "demo", slug: "demo", name: mockWs.name, kind: mockWs.mode, timezone: "UTC", role: "owner" },
-  workspaces: [],
-  reload: () => {},
+const WorkspaceContext = createContext<Ctx | null>(null)
+export function useWorkspace() {
+  const ctx = useContext(WorkspaceContext)
+  if (!ctx) throw new Error("useWorkspace must be used inside WorkspaceProvider")
+  return ctx
 }
-
-const WorkspaceContext = createContext<Ctx>(demo)
-export const useWorkspace = () => useContext(WorkspaceContext)
 
 type LoadState =
   | { status: "loading"; ws: string }
@@ -36,27 +32,24 @@ function sleep(ms: number, signal: AbortSignal) {
   })
 }
 
-// Loads the signed-in user + workspace. /crm/demo stays on mock data.
+// Loads the signed-in user + workspace.
 export function WorkspaceProvider({ ws, children }: { ws: string; children: React.ReactNode }) {
   const router = useRouter()
   const pathname = usePathname()
   const pathnameRef = useRef(pathname)
   pathnameRef.current = pathname
 
-  const [state, setState] = useState<LoadState>(() =>
-    ws === "demo" ? { status: "ready", ws: "demo", ctx: demo } : { status: "loading", ws },
-  )
+  const [state, setState] = useState<LoadState>({ status: "loading", ws })
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((v) => v + 1), [])
 
   useEffect(() => {
-    if (ws === "demo") return
 
     const ctrl = new AbortController()
     const load = async () => {
       const fetchBoth = () =>
         Promise.all([
-          api<{ user: User; workspaces: Workspace[] }>("/me", { signal: ctrl.signal }),
+          api<{ user: User; workspaces: Workspace[]; superAdmin?: boolean }>("/me", { signal: ctrl.signal }),
           api<Workspace>(`/w/${encodeURIComponent(ws)}`, { signal: ctrl.signal }),
         ])
       try {
@@ -73,7 +66,7 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
     load()
       .then(([me, workspace]) => {
         if (ctrl.signal.aborted) return
-        setState({ status: "ready", ws, ctx: { user: me.user, workspaces: me.workspaces, workspace } })
+        setState({ status: "ready", ws, ctx: { user: me.user, workspaces: me.workspaces, superAdmin: !!me.superAdmin, workspace } })
       })
       .catch(async (e) => {
         if (ctrl.signal.aborted) return
@@ -100,10 +93,6 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
 
     return () => ctrl.abort()
   }, [ws, router, version])
-
-  if (ws === "demo") {
-    return <WorkspaceContext.Provider value={demo}>{children}</WorkspaceContext.Provider>
-  }
 
   const active = state.ws === ws ? state : { status: "loading" as const, ws }
 

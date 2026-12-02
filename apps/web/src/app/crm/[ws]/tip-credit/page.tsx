@@ -38,7 +38,6 @@ const who = (kind: string, name: string | null) => name || (kind === "creator" ?
 
 export default function TipCreditPage() {
   const { workspace } = useWorkspace()
-  const demo = workspace.id === "demo"
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
   const base = `/w/${workspace.slug}/tip-overrides`
 
@@ -55,10 +54,10 @@ export default function TipCreditPage() {
   const [voidReason, setVoidReason] = useState("")
 
   const load = useCallback(() => {
-    if (demo || !isAdmin) return
+    if (!isAdmin) return
     api<Status & { overrides?: Override[] }>(`${base}?month=${month}${showVoided ? "&voided=1" : ""}`)
       .then(setList).catch((e) => setList({ error: e.message }))
-  }, [demo, isAdmin, base, month, showVoided])
+  }, [isAdmin, base, month, showVoided])
   useEffect(load, [load])
 
   async function lookup() {
@@ -101,7 +100,6 @@ export default function TipCreditPage() {
 
   let body: React.ReactNode
   if (!isAdmin) body = <p className="text-sm text-muted-foreground">Only owners and admins can change tip credit.</p>
-  else if (demo) body = <p className="text-sm text-muted-foreground">Not available in the demo workspace.</p>
   else if (list?.error) body = <p className="text-sm text-destructive">{list.error}</p>
   else if (list && list.configured === false) body = <p className="text-sm text-muted-foreground">The QC service is not configured on this server (QC_BRIDGE_URL).</p>
   else if (list && list.connected === false) body = <p className="text-sm text-muted-foreground">Connect a Fanvue agency in Connections first. Tip credit is read from your agency&apos;s QC data.</p>

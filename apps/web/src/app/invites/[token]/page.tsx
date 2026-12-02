@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Logo } from "@/components/logo"
 import { api, roleLabel, type User } from "@/lib/api"
-import { initials } from "@/lib/mock"
+import { initials } from "@/lib/utils"
 
 type Invite = { workspaceName: string; email: string; role: string; invitedBy: string; status: string; expiresAt: string }
 

@@ -123,6 +123,21 @@ func (s *Server) fanvueMediaFor(ctx context.Context, token, base, creatorID, ass
 		}
 		return r
 	}, title)
+	mediaUUID, err := uploadFanvueMediaBytes(ctx, token, base, name, mediaType, body)
+	if err != nil {
+		return "", err
+	}
+	s.db.Exec(context.Background(), `INSERT INTO crm_vault_fanvue(asset_id,creator_id,media_uuid) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, assetID, creatorID, mediaUUID)
+	// Show it in the creator's Fanvue vault too (best effort: the folder may already exist).
+	fanvueDo(ctx, token, "POST", base+"/vault/folders", nil, map[string]any{"name": vaultFolder})
+	if _, err := fanvueDo(ctx, token, "POST", base+"/vault/folders/"+url.PathEscape(vaultFolder)+"/media", nil, map[string]any{"mediaUuids": []string{mediaUUID}}); err != nil {
+		log.Printf("vault folder add: %v", err)
+	}
+	return mediaUUID, nil
+}
+
+// uploadFanvueMediaBytes uploads raw media bytes through Fanvue's multipart pipeline and waits until ready.
+func uploadFanvueMediaBytes(ctx context.Context, token, base, name, mediaType string, body []byte) (string, error) {
 	sess, err := fanvueDo(ctx, token, "POST", base+"/media/uploads", nil,
 		map[string]any{"name": name, "filename": name, "mediaType": mediaType, "sizeBytes": len(body)})
 	if err != nil {
@@ -170,12 +185,6 @@ func (s *Server) fanvueMediaFor(ctx context.Context, token, base, creatorID, ass
 		}
 		switch str(m, "status") {
 		case "ready":
-			s.db.Exec(context.Background(), `INSERT INTO crm_vault_fanvue(asset_id,creator_id,media_uuid) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`, assetID, creatorID, mediaUUID)
-			// Show it in the creator's Fanvue vault too (best effort: the folder may already exist).
-			fanvueDo(ctx, token, "POST", base+"/vault/folders", nil, map[string]any{"name": vaultFolder})
-			if _, err := fanvueDo(ctx, token, "POST", base+"/vault/folders/"+url.PathEscape(vaultFolder)+"/media", nil, map[string]any{"mediaUuids": []string{mediaUUID}}); err != nil {
-				log.Printf("vault folder add: %v", err)
-			}
 			return mediaUUID, nil
 		case "error":
 			return "", errors.New("Fanvue rejected the media")

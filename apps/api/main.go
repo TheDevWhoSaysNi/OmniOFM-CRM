@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -37,6 +38,8 @@ type Config struct {
 	ChatbotURL    string
 	ChatbotWebURL string
 	ChatbotToken  string
+
+	DiscordWebhook string // DISCORD_HANDOFF_WEBHOOK_URL: pilot handoff alerts (Ryan, 2026-11-27)
 
 	EntitlementURL string
 	AdminOnly      bool // CRM_ADMIN_ONLY=true: first test, only owners and admins can open a workspace (Ryan, 2026-11-27)
@@ -69,6 +72,7 @@ func loadConfig() Config {
 		ChatbotURL:          os.Getenv("CHATBOT_BASE_URL"),
 		ChatbotWebURL:       strings.TrimRight(os.Getenv("CHATBOT_WEB_URL"), "/"),
 		ChatbotToken:        os.Getenv("CHATBOT_SERVICE_TOKEN"),
+		DiscordWebhook:      os.Getenv("DISCORD_HANDOFF_WEBHOOK_URL"),
 		EntitlementURL:      os.Getenv("ENTITLEMENT_SERVICE_URL"),
 		AdminOnly:           os.Getenv("CRM_ADMIN_ONLY") == "true",
 		EntitlementKey:      os.Getenv("ENTITLEMENT_API_KEY"),
@@ -101,6 +105,7 @@ type Server struct {
 	sessions  *ttlCache[User]        // session token hash -> user
 	members   *ttlCache[Member]      // user id + ws slug -> membership
 	settingsC *ttlCache[WsSettings]  // workspace id -> settings
+	memBusy   sync.Map               // conversation id -> AI memory update running
 	mediaC    *ttlCache[[]MediaItem] // fanvue message media links (they expire)
 }
 
@@ -133,6 +138,7 @@ func main() {
 	go s.resumeLoop(ctx)
 	go s.autoTagLoop(ctx)
 	go s.campaignLoop(ctx)
+	go s.pruneAICalls()
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -189,6 +195,19 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
+			// Platform super admin (SUPER_ADMIN_EMAILS): all workspaces, not tied to a workspace role.
+			r.Route("/admin", func(r chi.Router) {
+				r.Use(s.requireSuperAdmin, limitBody(1<<20))
+				r.Get("/ai/usage", s.aiUsage)
+				r.Get("/ai/filters", s.aiFilters)
+				r.Get("/ai/calls", s.aiCalls)
+				r.Get("/ai/calls/{id}", s.aiCall)
+				r.Get("/audit", s.auditList)
+				r.Get("/audit/filters", s.auditFilters)
+			})
+			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/setup", s.twoFASetup)
+			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/enable", s.twoFAEnable)
+			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/disable", s.twoFADisable)
 			r.With(limitBody(1<<20)).Post("/workspaces", s.createWorkspace)
 			r.With(rateLimit(120, 30)).Get("/workspaces/check", s.checkSlug)
 			r.With(limitBody(1<<20), rateLimit(10, 20)).Post("/invites/{token}/accept", s.acceptInvite)
@@ -209,17 +228,30 @@ func (s *Server) routes() http.Handler {
 					r.Delete("/members/{userId}", s.removeMember) // own rules inside (self-leave allowed)
 					r.Get("/settings", s.getSettings)
 					r.Get("/creators", s.listCreators)
+					r.Get("/creators/stats", s.creatorStats)
+					r.Get("/creators/{id}/persona", s.getPersona)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
 					r.Get("/conversations/{id}/extras", s.fanExtras)
 					r.Get("/conversations/{id}/messages", s.olderMessages)
 					r.Get("/conversations/{id}/messages/{mid}/media", s.messageMedia)
 					r.Post("/conversations/{id}/messages", s.sendMessage)
+					r.Get("/conversations/{id}/fanvue-media", s.convFanvueMedia)
+					r.Get("/conversations/{id}/fanvue-notes", s.fanvueNotes)
+					r.Put("/conversations/{id}/fanvue-notes", s.saveFanvueNotes)
+					r.Post("/conversations/{id}/upload", s.uploadChatMedia)
 					r.Post("/conversations/{id}/typing", s.typing)
 					r.Patch("/conversations/{id}", s.updateConversation)
 					r.Get("/vault", s.listVault)
 					r.Get("/scripts", s.listScripts)
+					r.Get("/gifs", s.listGifs)
+					r.Post("/translate", s.translate)
+					r.Post("/conversations/{id}/suggest", s.suggestReplies)
+					r.Get("/conversations/{id}/memory", s.getMemory)
+					r.Put("/conversations/{id}/memory", s.putMemory)
+					r.Post("/conversations/{id}/memory/rebuild", s.rebuildMemory)
 					r.Post("/shift", s.setShift)
+					r.Get("/schedule", s.listSchedule)
 					r.Get("/shift-notes", s.listShiftNotes)
 					r.Post("/shift-notes", s.addShiftNote)
 
@@ -227,6 +259,7 @@ func (s *Server) routes() http.Handler {
 					r.Group(func(r chi.Router) {
 						r.Use(requireRole("management"))
 						r.Put("/creators/{id}/assignments", s.setAssignments)
+						r.Put("/creators/{id}/persona", s.putPersona)
 						r.Get("/vault/fanvue", s.listFanvueLibrary)
 						r.Get("/vault/fanvue/folders", s.listFanvueFolders)
 						r.Patch("/vault/fanvue/{mediaId}", s.updateFanvueMedia)
@@ -242,6 +275,8 @@ func (s *Server) routes() http.Handler {
 						r.Get("/earnings-summary", s.earningsSummary)
 						r.Get("/tracking-links", s.trackingLinks)
 						r.Post("/creators/{id}/split", s.splitInbox)
+						r.Post("/schedule", s.addScheduleSlot)
+						r.Delete("/schedule/{id}", s.deleteScheduleSlot)
 					})
 
 					// Admin+.

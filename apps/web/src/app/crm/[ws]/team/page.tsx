@@ -19,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { PageBody, PageHeader } from "@/components/page-header"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleLabel, roleRank } from "@/lib/api"
-import { initials } from "@/lib/mock"
+import { initials } from "@/lib/utils"
 
 type Member = { userId: string; email: string; name: string; photoUrl: string; role: string; joinedAt: string }
 type Creator = { id: string; handle: string; displayName: string; active: boolean; assignedUserIds: string[] }
@@ -140,17 +140,15 @@ function InviteDialog({ base, myRole, onDone }: { base: string; myRole: string; 
 export default function TeamPage() {
   const { user, workspace, reload } = useWorkspace()
   const base = `/w/${workspace.slug}`
-  const demo = workspace.id === "demo"
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
   const [members, setMembers] = useState<Member[]>([])
   const [invites, setInvites] = useState<Invite[]>([])
-  const [loading, setLoading] = useState(!demo)
+  const [loading, setLoading] = useState(true)
   const [creators, setCreators] = useState<Creator[]>([])
   const canAssign = roleRank[workspace.role] >= roleRank.management
   const [shareLink, setShareLink] = useState<{ email: string; link: string } | null>(null)
 
   const load = useCallback(() => {
-    if (demo) return
     api<{ members: Member[]; invites: Invite[] }>(`${base}/members`)
       .then((d) => {
         setMembers(d.members)
@@ -159,7 +157,7 @@ export default function TeamPage() {
       .catch((e) => toast.error(e.message))
       .finally(() => setLoading(false))
     api<{ creators: Creator[] }>(`${base}/creators`).then((d) => setCreators(d.creators)).catch(() => {})
-  }, [base, demo])
+  }, [base])
 
   async function toggleAccess(c: Creator, userId: string, on: boolean) {
     const userIds = on ? [...c.assignedUserIds, userId] : c.assignedUserIds.filter((id) => id !== userId)
@@ -191,11 +189,9 @@ export default function TeamPage() {
   return (
     <>
       <PageHeader title="Team" description="Members, roles and invitations">
-        {isAdmin && !demo && <InviteDialog base={base} myRole={workspace.role} onDone={load} />}
+        {isAdmin && <InviteDialog base={base} myRole={workspace.role} onDone={load} />}
       </PageHeader>
       <PageBody>
-        {demo && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">Create your own workspace to invite a real team.</p>}
-
         <Card className="py-0">
           <Table>
             <TableHeader>
