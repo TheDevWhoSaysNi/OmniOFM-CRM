@@ -137,6 +137,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 
 	// Link to an existing email/password account with the same email, else upsert by firebase uid.
 	var userID string
+	created := false
 	err = s.db.QueryRow(r.Context(), `
 		UPDATE crm_users SET firebase_uid=$1, name=CASE WHEN name='' THEN $3 ELSE name END,
 		  photo_url=$4, email_verified=$5, last_seen_at=now()
@@ -147,7 +148,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 			INSERT INTO crm_users(firebase_uid,email,name,photo_url,email_verified) VALUES ($1,lower($2),$3,$4,$5)
 			ON CONFLICT (firebase_uid) DO UPDATE SET email=lower($2),
 			  name=CASE WHEN $3<>'' THEN $3 ELSE crm_users.name END, photo_url=$4, email_verified=$5, last_seen_at=now()
-			RETURNING id`, tok.UID, email, name, photo, verified).Scan(&userID)
+			RETURNING id, (xmax = 0)`, tok.UID, email, name, photo, verified).Scan(&userID, &created)
 	}
 	if err != nil {
 		serverError(w, r, err)
@@ -157,6 +158,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": provider})
+	if created {
+		s.welcomeMail(name, email)
+	} else {
+		s.signInMail(name, email, signInMethod(provider), r)
+	}
 	s.issueSession(w, r, userID)
 }
 
@@ -277,6 +283,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, nil, &userID, "auth.register", map[string]any{"provider": "password"})
+	s.welcomeMail(in.Name, in.Email)
 	s.issueSession(w, r, userID)
 }
 
@@ -292,9 +299,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "Too many attempts. Try again in 15 minutes.")
 		return
 	}
-	var userID string
+	var userID, name string
 	var hash *string
-	err := s.db.QueryRow(r.Context(), `SELECT id,password_hash FROM crm_users WHERE lower(email)=$1 ORDER BY (password_hash IS NULL) LIMIT 1`, email).Scan(&userID, &hash)
+	err := s.db.QueryRow(r.Context(), `SELECT id,password_hash,coalesce(nullif(name,''),email) FROM crm_users WHERE lower(email)=$1 ORDER BY (password_hash IS NULL) LIMIT 1`, email).Scan(&userID, &hash, &name)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		serverError(w, r, err)
 		return
@@ -316,6 +323,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	loginReset(email)
 	s.db.Exec(r.Context(), `UPDATE crm_users SET last_seen_at=now() WHERE id=$1`, userID)
 	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": "password"})
+	s.signInMail(name, email, "Password", r)
 	s.issueSession(w, r, userID)
 }
 

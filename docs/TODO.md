@@ -38,7 +38,7 @@ Built, only type-checked and partly tested in the browser. Click through before 
 2. **Pilot settings** (code is built; each needs a value in `apps/api/.env`, then a live test):
    - `DISCORD_HANDOFF_WEBHOOK_URL`: Discord alert when the bot hands a chat to a human
    - `QC_BRIDGE_URL` and `CRM_BRIDGE_SERVICE_TOKEN`: tip credit page
-   - `SMTP_*` with `SMTP_FROM=no-reply@...`: password reset email
+   - `SMTP_*` with `SMTP_FROM=no-reply@...`: password reset, welcome, new sign-in, role change and invite emails (all skipped when SMTP is empty)
    - `LIBRETRANSLATE_URL`: translator (see above)
 3. **New connections: Stacked and Telegram.** The inbox only has Fanvue today. Blocked until Ryan sends:
    - Stacked: a test account and API access

@@ -104,6 +104,7 @@ Agencies and creators can create additional team logins and invite members acros
 - **F1.1** Self-serve signup and workspace creation for both **Agencies** (multi-creator) and **Solo Creators** (single account), requiring minimal or zero manual ops support.
 - **F1.2** Firebase Auth (Google Sign-In + Email/Password for owners, admins, managers, and chatters) verified on the backend into an isolated `httpOnly` CRM session cookie (`crm_session`).
 - **F1.2a** First test: `CRM_ADMIN_ONLY=true` lets only owners and admins open a workspace.
+- **F1.2b** Transactional email through `SMTP_*` (off when SMTP is not configured): password reset, welcome, new sign-in notice, role change, removed from a workspace, and invite/resend-invite links.
 - **F1.3** Same PostgreSQL (Neon) as the Chatbot; every CRM table starts with `crm_` (`crm_users`, `crm_workspaces`, `crm_workspace_members`, `crm_workspace_invites`, `crm_creator_assignments`, …).
 - **F1.4** Automatic creator provisioning: adding a new creator under a connected agency automatically registers them in the CRM (and linked `OmniOFM-Chatbot` workspace).
 

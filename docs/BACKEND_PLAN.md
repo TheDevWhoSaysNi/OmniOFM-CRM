@@ -22,6 +22,7 @@ apps/api/            (single Go package, split by file; split into packages only
   main.go            config, server, routes
   middleware.go      headers, CSRF origin check, rate limit, body limit, JSON helpers
   auth.go            Firebase verify, sessions, requireUser
+  notify.go          SMTP notification emails (no-op when SMTP is not set)
   workspaces.go      /me, workspaces, requireMember, requireRole
   migrations/        001_init.sql, ... (embedded, applied on startup)
 ```
@@ -85,6 +86,11 @@ Out of scope (per `PRODUCT_BOUNDARIES.md`): LLM auto-reply, heat scoring, per-me
 - Security headers: HSTS, `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`. HTTPS only in prod.
 - Audit log table `crm_audit_log` for logins, role changes, connection changes, vault deletes.
 
+**Email notifications (SMTP)**
+- One gate: `SMTP_HOST` and `SMTP_USER` must be set. If either is empty, no notification email is sent and requests behave exactly as before.
+- Emails: password reset, welcome (new account), new sign-in (time, IP, method), role change / ownership transfer, removed from a workspace, invite and resend invite.
+- Sent in the background, at most 5 in flight; a mail failure is logged and never blocks or fails the request. `SMTP_FROM` falls back to `SMTP_USER`.
+
 **Checks**
 - Go tests for: cross-workspace access denied, chatter scoping, role guards, CSRF rejection. Run `govulncheck` + `gosec` before release.
 
@@ -117,7 +123,7 @@ All 8 phases have backend routes + integration tests (`./run.sh test`). Things t
 | Fanvue connect | Add `FANVUE_REDIRECT_URI` (`http://localhost:4001/oauth/fanvue/callback` locally, `https://crm.omniofm.com/oauth/fanvue/callback` prod) to the Fanvue app in Fanvue Builder |
 | Fanvue live messages | Fanvue webhook → `POST /webhooks/fanvue` + `FANVUE_WEBHOOK_SECRET`. Without it, inbox syncs every 2 min + on open |
 | Chatbot link | Same `CHATBOT_SERVICE_TOKEN` on CRM and chatbot (`apps/creator`), chatbot restarted |
-| Invite emails | Pick an email provider; links are copied manually for now |
+| Invite emails | Sent automatically once `SMTP_*` is set (links are still shown in the UI). Empty SMTP = off |
 | Vault media in chat | Fanvue media upload flow not wired: sending vault items returns "not supported yet" |
 | Per-chat bot pause | Stored in CRM only; chatbot has no per-chat pause endpoint yet (it pauses on human replies itself) |
 | CRM plan billing | Not decided (Ryan); billing page shows chatbot credits only |
