@@ -4,6 +4,7 @@ import { use, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Loader2 } from "lucide-react"
+import { toast } from "sonner"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -112,7 +113,15 @@ export default function InvitePage({ params }: { params: Promise<{ token: string
             <CardContent className="text-sm text-muted-foreground">
               Verify your email first: open the verification link we sent to {invite.email}, then sign in again.
             </CardContent>
-            <CardFooter><Button className="w-full" onClick={() => switchAccount("login")}>I&apos;ve verified — sign in again</Button></CardFooter>
+            <CardFooter className="flex-col gap-2">
+              <Button className="w-full" onClick={() => switchAccount("login")}>I&apos;ve verified — sign in again</Button>
+              <Button className="w-full" variant="ghost" disabled={busy} onClick={async () => {
+                setBusy(true)
+                try { await api("/auth/verify/send", { method: "POST" }); toast.success("Verification email sent. Check your inbox.") }
+                catch { toast.error("Could not send. Try again in a minute.") }
+                setBusy(false)
+              }}>Send the verification email again</Button>
+            </CardFooter>
           </>
         ) : (
           <CardFooter className="flex-col gap-2">

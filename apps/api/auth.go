@@ -283,7 +283,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, nil, &userID, "auth.register", map[string]any{"provider": "password"})
-	s.welcomeMail(in.Name, in.Email)
+	s.sendVerification(r, userID, in.Name, in.Email) // welcome + verify link in one email
 	s.issueSession(w, r, userID)
 }
 

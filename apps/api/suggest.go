@@ -293,7 +293,7 @@ func openRouterCall(ctx context.Context, model, system, user string, temp float6
 		"temperature": temp,
 		"max_tokens":  2000,                              // some free models think first; a small limit cuts the answer off
 		"reasoning":   map[string]bool{"enabled": false}, // thinking adds ~15s; plain replies don't need it
-		"usage":       map[string]bool{"include": true}, // OpenRouter returns tokens and cost
+		"usage":       map[string]bool{"include": true},  // OpenRouter returns tokens and cost
 		"messages":    []map[string]string{{"role": "system", "content": system}, {"role": "user", "content": user}},
 	})
 	wait := 20 * time.Second // the web proxy gives up at ~30s; a rate-limited model fails fast

@@ -186,6 +186,7 @@ func (s *Server) routes() http.Handler {
 			r.Post("/auth/login", s.login)
 			r.Post("/auth/forgot", s.forgotPassword)
 			r.Post("/auth/reset", s.resetPassword)
+			r.Post("/auth/verify", s.verifyEmail)
 			r.Post("/auth/logout", s.logout)
 			r.Get("/invites/{token}", s.getInvite)
 			r.Post("/invites/{token}/decline", s.declineInvite)
@@ -195,6 +196,7 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
+			r.With(limitBody(1<<20), rateLimit(10, 5)).Post("/auth/verify/send", s.resendVerification)
 			// Platform super admin (SUPER_ADMIN_EMAILS): all workspaces, not tied to a workspace role.
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(s.requireSuperAdmin, limitBody(1<<20))
