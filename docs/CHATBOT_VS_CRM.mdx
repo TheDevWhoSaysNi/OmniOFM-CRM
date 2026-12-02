@@ -10,6 +10,8 @@ Ryan's words: *"Chatbot is a chatbot."* It just chats for the creator or agency,
 
 Based on Ryan's messages of 2026-11-26 and decisions of 2026-11-27. See [`PRODUCT_BOUNDARIES.md`](./PRODUCT_BOUNDARIES.md) for the full pilot rules.
 
+**Updated 2026-12-03:** the CRM now has optional AI assist for chatters (reply ideas, fan memory; off by default) and a platform-owner AI usage page at `/admin/ai` that logs every CRM AI call — model, tokens, cost, full prompt and answer (text deleted after 14 days). The bot's own AI calls stay in the Chatbot.
+
 ---
 
 ## OmniOFM Chatbot: the agent
@@ -29,8 +31,8 @@ Based on Ryan's messages of 2026-11-26 and decisions of 2026-11-27. See [`PRODUC
 |---|---|
 | **Job** | A team of human chatters works every fan and creator from one place (Infloww / CreatorHero style) |
 | **Who** | Agency staff: owner, admin, management, members (chatters) |
-| **Runs the AI** | No. It calls the Chatbot API to see the bot, pause it or take over |
-| **Adds** | One inbox for many creators and platforms, vault and pay-to-view, scripts, mass messages, creator assignment per chatter, roles, shifts, fan spend and notes |
+| **Runs the AI** | No auto-replies. Optional AI assist for chatters (reply ideas, fan memory) is off by default and every call is logged |
+| **Adds** | One inbox for many creators and platforms, vault and pay-to-view, scripts, mass messages, creator assignment per chatter, roles, shifts, fan spend and notes; platform-owner AI usage page (`/admin/ai`) |
 | **Other bots** | Can connect other bots later (webhook bot connection) |
 
 ---
@@ -40,6 +42,7 @@ Based on Ryan's messages of 2026-11-26 and decisions of 2026-11-27. See [`PRODUC
 | Feature | Chatbot | CRM |
 |---|---|---|
 | AI auto-replies | ✅ Runs it | ❌ Uses the Chatbot API |
+| AI assist for chatters (reply ideas, fan memory) | ❌ | ✅ optional, off by default; every call logged for the platform owner |
 | Bot settings (persona, heat, spend) | ✅ | ❌ |
 | See what the bot is doing | ✅ | ✅ via API |
 | Pause bot per fan (until resumed / for a set time) | ✅ | ✅ via API, synced |
@@ -148,6 +151,7 @@ Rules run before the AI, so these always reach a human (`ruleHandoffReason` in `
 | CRM look and workflow matching Infloww / CreatorHero / Fanvue agency chat | A login or screen recording from Ryan |
 | What "very customizable" means for the CRM | Ryan |
 | One creator roster shared by both apps (auto-add) | Build after the shared team |
+| Workspace-level AI usage page (workspace admins) | Endpoints exist (`/w/{ws}/ai/*`) but must be scoped to one workspace first |
 | Other bots in the CRM | Webhook bot connection exists; real adapters later |
 
 ## Next steps (Ryan's order)

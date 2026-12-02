@@ -112,6 +112,7 @@ Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace
 | **Guardrails:** check every idea before the chatter sees it (no meetups/calls, no AI admission, no made-up prices/links, persona Never rules, under-18 → warning + "needs human") | ⬜ Dec 3 plan |
 | **Cost limits:** cache ideas per chat and last message, daily AI call limit per workspace, AI call count on Billing | ⬜ Dec 3 plan |
 | Background jobs on Vercel may stop early; reliable on the VPS | ⬜ with the VPS move |
+| **AI call log:** every CRM AI call (model, tokens, cost, latency, error, full prompt and answer) is stored in `crm_ai_calls` and readable by the platform owner at `/admin/ai` | ✅ Dec 3 |
 
 ## Phase 4: Bot control (with the Chatbot)
 
@@ -166,6 +167,22 @@ Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace
 | Installable PWA, optional Chrome extension | ⬜ |
 | Deploy `crm.omniofm.com` on the VPS | ⬜ |
 | Next competitor parity items (Multi-chat split view, Script sequences/branches, Golden Ratio, Chatter attribution, Audit Logs UI, Auto-welcome/PPV follow-ups, Spend-tiered campaigns) | ⬜ planned |
+
+## Phase 8: Platform super admin (Dec 3)
+
+One page for the platform owner, outside any workspace: **`/admin/ai`**. Access is by email only — list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is **not** a workspace role and gives no workspace powers. Open it by URL; there is no menu link yet. API: `GET /api/crm/admin/ai/{usage,filters,calls,calls/{id}}`.
+
+| Feature | Status |
+|---|---|
+| Every CRM AI call logged to `crm_ai_calls`: workspace, user (or background job), creator, chat, type, model, tokens in/out, cost, duration, error, and the full system/user prompt and answer | ✅ |
+| Totals for 24 h, 7 days and 30 days: calls, tokens, cost, error count | ✅ |
+| Breakdowns by user, workspace, type, model and creator, plus a calls-per-day chart | ✅ |
+| Filters: workspace, user (including "background job"), model, type, date from/to, and "Errors only" | ✅ |
+| Click a call for the full prompt, answer, cost, duration and chat id | ✅ |
+| **Refresh button** reloads totals, breakdowns, filter choices and the call list in place | ✅ Dec 3 |
+| Prompt and answer text wiped after 14 days (numbers, cost and errors stay); prune loop runs every 6 h | ✅ |
+| Compact layout built with shadcn/ui (`Card`, `Table`, `Select`, `Input`, `Badge`, `Sheet`, `Skeleton`) | ✅ Dec 3 |
+| Workspace-level AI usage for workspace admins | 🟡 endpoints exist (`/w/{ws}/ai/*`) but are not scoped to the workspace yet — do not build a page on them until they filter by `workspace_id` |
 
 ---
 

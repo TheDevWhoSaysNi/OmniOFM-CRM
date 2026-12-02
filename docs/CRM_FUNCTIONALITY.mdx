@@ -60,9 +60,10 @@ These replace any older note below that disagrees with them. They apply to the i
 
 - **UI System:** Default **shadcn/ui** (neutral SaaS theme, collapsible sidebar, data tables, sheets, popovers, dialogs, charts) modeled after **Fanvue's agency chat view**, **Infloww**, and **CreatorHero**.
 - **Routes:**
-  - Auth & Invites: `/login`, `/signup`, `/invites/[token]`
+  - Auth & Invites: `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/invites/[token]`
   - Setup: `/crm/new` (create agency or solo creator workspace), `/crm/[ws]/connections` (connect platforms, chatbots, and agency services)
-  - Workspace: `/crm/[ws]` (Overview & Earnings), `/crm/[ws]/inbox` (Unified Chatting UI), `/crm/[ws]/vault`, `/crm/[ws]/campaigns` (Scripts & Mass DMs), `/crm/[ws]/analytics`, `/crm/[ws]/team`, `/crm/[ws]/billing`, `/crm/[ws]/settings`
+  - Workspace: `/crm/[ws]` (Overview & Earnings), `/crm/[ws]/inbox` (Unified Chatting UI), `/crm/[ws]/creators`, `/crm/[ws]/vault`, `/crm/[ws]/campaigns` (Scripts & Mass DMs), `/crm/[ws]/schedule`, `/crm/[ws]/analytics`, `/crm/[ws]/spenders`, `/crm/[ws]/messages-dashboard`, `/crm/[ws]/links`, `/crm/[ws]/team`, `/crm/[ws]/billing`, `/crm/[ws]/tip-credit`, `/crm/[ws]/settings`
+  - Platform super admin (outside a workspace): `/admin/ai` (every AI call, cost, prompt and answer)
 
 ---
 
@@ -147,23 +148,38 @@ Categorized sales scripts (`/` shortcuts inside chat), fan segments (`All`, `Spe
 - **CRM subscription billing:** **On hold** for the pilot (Ryan, 2026-11-27).
 - **Chatbot credits visibility:** When `OmniOFM-Chatbot` is linked, display the agency's live credit balance, usage from the entitlement service, and **usage per creator** (bot replies × `CREDITS_PER_MESSAGE`); agencies are responsible for keeping credits funded.
 
+### F9 — Platform Super Admin: AI Usage (`/admin/ai`)
+One page for the platform owner, outside every workspace. Access is by email only: list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is not a workspace role and gives no workspace powers.
+- **Every CRM AI call is logged:** workspace, user (or background job), creator, chat, type, model, tokens in/out, cost, duration, error, and the full system/user prompt and answer.
+- **Totals** for 24 h, 7 days and 30 days (calls, tokens, cost, errors); **breakdowns** by user, workspace, type, model and creator, plus a calls-per-day chart.
+- **Filters:** workspace, user (including background jobs), model, type, date range, and errors only. Click a call to read its full prompt and answer.
+- **Refresh** reloads totals, breakdowns, filter choices and the call list in place.
+- **Privacy:** prompt and answer text is deleted after 14 days; counts, cost and errors stay. Prune runs every 6 h.
+
 ---
 
 ## 6. Screen Inventory (Default shadcn/ui)
 
 | Route | Purpose | Minimum Role |
 |---|---|---|
-| `/login`, `/signup`, `/invites/[token]` | Firebase auth (Google + Email/Password) & team invite acceptance | Public |
+| `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/invites/[token]` | Firebase auth (Google + Email/Password), password reset & team invite acceptance | Public |
 | `/crm/new` | Self-serve Agency or Solo Creator workspace setup | Signed-in |
 | `/crm/[ws]` | Overview: today's earnings, active chats, handoffs, connected service health | Chatter+ (scoped) |
 | `/crm/[ws]/inbox` | Unified multi-creator chatting UI + bot kill toggle + fan spend panel + Vault/scripts | Chatter+ |
+| `/crm/[ws]/creators` | Creator cards: fans, unread, 7/30-day earnings, assigned chatters, links to Inbox/Vault, AI persona dialog | Chatter+ (persona: Manager+) |
 | `/crm/[ws]/vault` | Media library, tags, conversion stats, purchase-safe previews | Chatter+ (upload: Manager+) |
 | `/crm/[ws]/campaigns` | Saved scripts & mass DM campaigns | Manager+ |
+| `/crm/[ws]/schedule` | Weekly shift roster: who covers which creator and hours | Chatter+ (edit: Manager+) |
 | `/crm/[ws]/analytics` | Earnings across connected platforms/services + chatter shift analytics | Manager+ |
+| `/crm/[ws]/spenders` | Spender report: top fans, spend tiers and buying history | Manager+ |
+| `/crm/[ws]/messages-dashboard` | Message counts, reply speed and conversion per chatter/creator | Manager+ |
+| `/crm/[ws]/links` | Tracking links and their results | Manager+ |
 | `/crm/[ws]/connections` | Connect platforms, chatbots & services (OAuth, API keys, service tokens, webhooks) | Admin+ |
 | `/crm/[ws]/team` | Create logins/invites, assign roles (`Owner/Admin/Management/Member`) & creators | Admin+ |
 | `/crm/[ws]/billing` | CRM plan/seats billing + linked Chatbot credit balance | Owner / Admin |
+| `/crm/[ws]/tip-credit` | Tip-credit overrides sent to the QC bridge | Admin+ |
 | `/crm/[ws]/settings` | Workspace settings, default bot-kill rules & danger zone | Owner / Admin |
+| `/admin/ai` | Platform super admin: every AI call across all workspaces, cost, prompt and answer | `SUPER_ADMIN_EMAILS` (not a workspace role) |
 
 ---
 
