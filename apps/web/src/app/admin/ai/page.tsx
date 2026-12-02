@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -70,17 +70,29 @@ export default function AdminAIPage() {
   const [open, setOpen] = useState<{ call: Call; system: string; user: string; answer: string; conversationId: string } | null>(null)
   const base = "/admin/ai"
   const [denied, setDenied] = useState(false)
-  const [tick, setTick] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
-  const refresh = () => { setRefreshing(true); setTick((n) => n + 1) }
 
-  useEffect(() => { api<Opts>(`${base}/filters`).then(setOpts).catch(() => {}) }, [base, tick])
-  useEffect(() => {
+  const loadUsage = useCallback(() => {
     api<Usage>(`${base}/usage?${qs}`).then(setU).catch(() => setDenied(true)).finally(() => setRefreshing(false))
-  }, [base, qs, tick])
-  useEffect(() => {
+  }, [base, qs])
+  const loadCalls = useCallback(() => {
     api<{ calls: Call[] }>(`${base}/calls?${qs}&errors=${errOnly ? 1 : ""}`).then((d) => setCalls(d.calls)).catch(() => {})
-  }, [base, qs, errOnly, tick])
+  }, [base, qs, errOnly])
+  const loadFilters = () => api<Opts>(`${base}/filters`).then(setOpts).catch(() => {})
+
+  useEffect(() => {
+    loadFilters()
+    loadUsage()
+    loadCalls()
+  }, [base, loadUsage, loadCalls])
+
+  const refresh = () => {
+    setRefreshing(true)
+    setDenied(false)
+    loadFilters()
+    loadUsage()
+    loadCalls()
+  }
 
   async function show(call: Call) {
     const d = await api<{ system: string; user: string; answer: string; conversationId: string }>(`${base}/calls/${call.id}`)
