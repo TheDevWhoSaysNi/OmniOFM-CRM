@@ -3,10 +3,11 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { useSearchParams } from "next/navigation"
-import { Plus, Users } from "lucide-react"
+import { Plus, Sparkles, Users } from "lucide-react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { useWorkspace } from "@/components/workspace-provider"
-import { api } from "@/lib/api"
+import { PersonaDialog } from "@/components/persona-card"
+import { api, roleRank } from "@/lib/api"
 import { initials } from "@/lib/utils"
 import { cn } from "@/lib/utils"
 
@@ -22,6 +23,9 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
   const base = `/crm/${workspace.slug}`
   const [list, setList] = useState<RailCreator[]>([])
   const [unread, setUnread] = useState<Record<string, number>>({})
+  const [persona, setPersona] = useState<{ id: string; name: string } | null>(null) // creator whose AI persona dialog is open
+  const canEdit = roleRank[workspace.role] >= roleRank.management
+  const dialog = <PersonaDialog slug={workspace.slug} creator={persona} canEdit={canEdit} onClose={() => setPersona(null)} />
 
   useEffect(() => {
     api<{ creators: { id: string; displayName: string; handle: string; avatarUrl: string; agency: string }[] }>(`/w/${workspace.slug}/creators`)
@@ -67,9 +71,16 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
             </div>
           )
         })}
+        {active !== "all" && list.some((c) => c.id === active) && (
+          <button type="button" onClick={() => { const c = list.find((x) => x.id === active)!; setPersona({ id: c.id, name: c.name }) }}
+            className="flex w-14 shrink-0 flex-col items-center gap-1 py-1.5 text-[11px] text-muted-foreground">
+            <span className="flex size-10 items-center justify-center rounded-full border text-brand"><Sparkles className="size-4" /></span>Persona
+          </button>
+        )}
         <Link href={`${base}/connections`} title="Add creator" className="flex w-14 shrink-0 flex-col items-center gap-1 py-1.5 text-[11px] text-muted-foreground">
           <span className="flex size-10 items-center justify-center rounded-full border border-dashed"><Plus className="size-4" /></span>Add
         </Link>
+        {dialog}
       </div>
     )
   }
@@ -88,6 +99,13 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
                 <div className="h-px w-10 bg-border" />
                 <span className="w-full truncate text-center text-[9px] font-semibold uppercase tracking-wide text-muted-foreground" title={c.agency}>{c.agency}</span>
               </div>
+            )}
+            <div className="group relative w-full">
+            {c.id !== "all" && (
+              <button type="button" title="AI persona" aria-label={`AI persona for ${c.name}`} onClick={() => setPersona({ id: c.id, name: c.name })}
+                className={cn("absolute top-1 right-0.5 z-10 flex size-5 items-center justify-center rounded-full border bg-background text-brand shadow-sm transition-opacity", isActive ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus:opacity-100")}>
+                <Sparkles className="size-3" />
+              </button>
             )}
             <Link
               href={c.id === "all" ? `${base}/inbox` : `${base}/inbox?creator=${c.id}`}
@@ -109,6 +127,7 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
               </span>
             </Link>
             </div>
+            </div>
           )
         })}
       </div>
@@ -116,6 +135,7 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
         <span className="flex size-10 items-center justify-center rounded-xl border bg-background shadow-sm"><Plus className="size-5" /></span>
         Add
       </Link>
+      {dialog}
     </div>
   )
 }

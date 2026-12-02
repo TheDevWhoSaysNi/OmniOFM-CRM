@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, UserSearch, Plug, Settings, Split, Users,
+  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, UserSearch, Plug, Settings, Split, Star, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -50,6 +50,7 @@ export function AppSidebar({ ws }: { ws: string }) {
     { label: "Workspace", items: [
       { title: "Overview", url: base, icon: LayoutDashboard },
       { title: "Inbox", url: `${base}/inbox`, icon: Inbox, badge: 6 },
+      { title: "Creators", url: `${base}/creators`, icon: Star },
       { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
       { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone },
       { title: "Schedule", url: `${base}/schedule`, icon: CalendarClock },

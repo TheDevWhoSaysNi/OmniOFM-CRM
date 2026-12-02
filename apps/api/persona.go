@@ -62,9 +62,19 @@ func (p Persona) prompt() string {
 	return b.String()
 }
 
-// GET /w/{ws}/creators/{id}/persona
+// GET /w/{ws}/creators/{id}/persona — chatters only for creators assigned to them (same rule as the creator list).
 func (s *Server) getPersona(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, 200, s.creatorPersona(r.Context(), currentMember(r).WorkspaceID, chi.URLParam(r, "id")))
+	m, u := currentMember(r), currentUser(r)
+	id := chi.URLParam(r, "id")
+	var ok bool
+	s.db.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_creators c WHERE c.id=$1 AND c.workspace_id=$2
+		AND ($3 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.creator_id=c.id AND a.user_id=$4)))`,
+		id, m.WorkspaceID, roleRank[m.Role] >= roleRank["management"], u.ID).Scan(&ok)
+	if !ok {
+		fail(w, 404, "creator not found")
+		return
+	}
+	writeJSON(w, 200, s.creatorPersona(r.Context(), m.WorkspaceID, id))
 }
 
 // PUT /w/{ws}/creators/{id}/persona — manager+.
@@ -86,4 +96,45 @@ func (s *Server) putPersona(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, in)
+}
+
+// GET /w/{ws}/creators/stats — per creator: fans, unread chats, earnings (tips + unlocked PPV) in the last 7 and 30 days.
+// Chatters only get their assigned creators.
+func (s *Server) creatorStats(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	rows, err := s.db.Query(r.Context(), `
+		SELECT c.id::text,
+		  (SELECT count(*) FROM crm_conversations v WHERE v.creator_id=c.id),
+		  (SELECT count(*) FROM crm_conversations v WHERE v.creator_id=c.id AND v.unread > 0),
+		  coalesce((SELECT sum(x.tip_cents + CASE WHEN x.unlocked AND x.sender<>'fan' THEN x.price_cents ELSE 0 END)
+		    FROM crm_messages x JOIN crm_conversations v ON v.id=x.conversation_id
+		    WHERE v.creator_id=c.id AND x.created_at > now() - interval '7 days'), 0),
+		  coalesce((SELECT sum(x.tip_cents + CASE WHEN x.unlocked AND x.sender<>'fan' THEN x.price_cents ELSE 0 END)
+		    FROM crm_messages x JOIN crm_conversations v ON v.id=x.conversation_id
+		    WHERE v.creator_id=c.id AND x.created_at > now() - interval '30 days'), 0),
+		  EXISTS (SELECT 1 FROM jsonb_each_text(c.persona) e WHERE e.value <> '') -- any persona field filled in
+		FROM crm_creators c
+		WHERE c.workspace_id=$1 AND ($2 OR EXISTS(SELECT 1 FROM crm_creator_assignments a WHERE a.creator_id=c.id AND a.user_id=$3))`,
+		m.WorkspaceID, roleRank[m.Role] >= roleRank["management"], u.ID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	type stat struct {
+		Fans       int   `json:"fans"`
+		Unread     int   `json:"unread"`
+		Earn7      int64 `json:"earn7Cents"`
+		Earn30     int64 `json:"earn30Cents"`
+		HasPersona bool  `json:"hasPersona"`
+	}
+	out := map[string]stat{}
+	for rows.Next() {
+		var id string
+		var st stat
+		if rows.Scan(&id, &st.Fans, &st.Unread, &st.Earn7, &st.Earn30, &st.HasPersona) == nil {
+			out[id] = st
+		}
+	}
+	rows.Close()
+	writeJSON(w, 200, map[string]any{"stats": out})
 }

@@ -217,6 +217,7 @@ func (s *Server) routes() http.Handler {
 					r.Delete("/members/{userId}", s.removeMember) // own rules inside (self-leave allowed)
 					r.Get("/settings", s.getSettings)
 					r.Get("/creators", s.listCreators)
+					r.Get("/creators/stats", s.creatorStats)
 					r.Get("/creators/{id}/persona", s.getPersona)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
