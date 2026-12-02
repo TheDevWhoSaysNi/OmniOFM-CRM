@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -25,6 +25,25 @@ import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/i
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
+type InboxLayout = { showList: boolean; showFan: boolean; infoClosed: boolean }
+const LAYOUT_STORAGE_KEY = "omni:inbox-layout"
+const DEFAULT_LAYOUT: InboxLayout = { showList: true, showFan: true, infoClosed: true }
+
+function readInboxLayout(): InboxLayout {
+  if (typeof window === "undefined") return DEFAULT_LAYOUT
+  try {
+    const raw = window.localStorage.getItem(LAYOUT_STORAGE_KEY)
+    if (!raw) return DEFAULT_LAYOUT
+    const p = JSON.parse(raw) as Partial<InboxLayout>
+    return {
+      showList: typeof p.showList === "boolean" ? p.showList : DEFAULT_LAYOUT.showList,
+      showFan: typeof p.showFan === "boolean" ? p.showFan : DEFAULT_LAYOUT.showFan,
+      infoClosed: typeof p.infoClosed === "boolean" ? p.infoClosed : DEFAULT_LAYOUT.infoClosed,
+    }
+  } catch {
+    return DEFAULT_LAYOUT
+  }
+}
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[]; fv?: boolean }
 type GifItem = { id: string; format: "GIF" | "WEBP"; title?: string; url: string; width: number; height: number }
 type Lawn = { location: string; age: string; work: string; name: string; birthday?: string; country?: string; tz?: string }
@@ -266,16 +285,28 @@ export function LiveInbox() {
   const [quote, setQuote] = useState("") // quoted reply: the fan message being answered
   const [sending, setSending] = useState(false)
   const [mobileChat, setMobileChat] = useState(false)
-  // Fan info strips above the messages can be collapsed; always closed when a chat opens.
-  const [infoClosed, setInfoClosed] = useState(true)
-  const toggleInfo = () => setInfoClosed((v) => !v)
+  // Layout modifications (panel visibility & fan info strip) persisted as a single JSON object in localStorage.
+  const [layout, setLayout] = useState<InboxLayout>(DEFAULT_LAYOUT)
+  const [layoutLoaded, setLayoutLoaded] = useState(false)
+  useEffect(() => {
+    setLayout(readInboxLayout())
+    setLayoutLoaded(true)
+  }, [])
+  useEffect(() => {
+    if (!layoutLoaded) return
+    try { window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout)) } catch {}
+  }, [layout, layoutLoaded])
+  const { showList, showFan, infoClosed } = layout
+  const updateLayout = useCallback((patch: Partial<InboxLayout> | ((prev: InboxLayout) => Partial<InboxLayout>)) => {
+    setLayout((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }))
+  }, [])
+  const toggleInfo = () => updateLayout((p) => ({ infoClosed: !p.infoClosed }))
   // Hide the phone bottom tabs while a chat is open so the composer has room.
   useEffect(() => {
     if (mobileChat) document.body.dataset.chatOpen = "1"
     else delete document.body.dataset.chatOpen
     return () => { delete document.body.dataset.chatOpen }
   }, [mobileChat])
-  const [showFan, setShowFan] = useState(true)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   // Older history loaded by scrolling up, kept per chat so the 8s refresh (latest 200) doesn't drop it.
@@ -285,7 +316,6 @@ export function LiveInbox() {
   const [loadingOlder, setLoadingOlder] = useState(false)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
-  useEffect(() => { setInfoClosed(true) }, [activeId]) // each chat opens with fan info collapsed
   // AI fan memory (built in the background by the API) for the open chat.
   const [memory, setMemory] = useState<FanMemory | null>(null)
   const loadMemory = useCallback((id: string) => {
@@ -719,7 +749,7 @@ export function LiveInbox() {
     <div className="flex h-[calc(100svh-var(--tabs-h))] min-w-0">
       <CreatorRail />
       {/* Conversation list */}
-      <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
+      <div className={cn("w-full shrink-0 flex-col border-r md:w-72 lg:w-80", mobileChat ? "hidden" : "flex", showList ? "md:flex" : "md:hidden")}>
         {/* List header: search · Inbox + actions · filter chips + smart list */}
         <div className="order-first space-y-2 border-b px-3 pt-2.5 pb-2">
           <div className="flex items-center gap-1.5">
@@ -872,7 +902,25 @@ export function LiveInbox() {
       {/* Chat */}
       <div className={cn("min-w-0 flex-1 flex-col md:flex", mobileChat ? "flex" : "hidden")}>
         {!active ? (
-          <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">Select a conversation</div>
+          <div className="flex flex-1 flex-col">
+            {!showList && (
+              <div className="hidden items-center gap-1.5 border-b px-3 py-2.5 md:flex">
+                <SidebarTrigger className="size-8 shrink-0" />
+                <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label="Show conversation list"
+                  onClick={() => updateLayout({ showList: true })}>
+                  <PanelLeftOpen className="size-4" />
+                </Button>
+                <span className="text-sm font-medium">Inbox</span>
+              </div>
+            )}
+            <div className="flex flex-1 items-center justify-center p-6 text-sm text-muted-foreground">
+              {showList ? "Select a conversation" : (
+                <Button variant="outline" size="sm" onClick={() => updateLayout({ showList: true })}>
+                  <PanelLeftOpen className="mr-1.5 size-4" />Show conversation list
+                </Button>
+              )}
+            </div>
+          </div>
         ) : (
           <>
             {/* Open chats as tabs */}
@@ -898,21 +946,28 @@ export function LiveInbox() {
               </div>
             )}
             {/* Chat header */}
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2.5 md:px-4">
-              <div className="flex min-w-0 items-center gap-2.5">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-2 md:px-4">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
                 <Button variant="ghost" size="icon" className="size-8 shrink-0 md:hidden" aria-label="Back" onClick={() => setMobileChat(false)}><X className="size-4" /></Button>
-                {/* A div, not a button: it contains the Find button, and buttons can't nest. */}
+                {!showList && <SidebarTrigger className="hidden size-8 shrink-0 md:inline-flex" />}
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant={showList ? "secondary" : "ghost"} size="icon" className="hidden size-8 shrink-0 md:inline-flex"
+                    aria-label={showList ? "Hide conversation list" : "Show conversation list"}
+                    onClick={() => updateLayout((p) => ({ showList: !p.showList }))}>
+                    {showList ? <PanelLeftClose className="size-4" /> : <PanelLeftOpen className="size-4" />}
+                  </Button>
+                </TooltipTrigger><TooltipContent>{showList ? "Hide conversation list" : "Show conversation list"}</TooltipContent></Tooltip>
                 <div role="button" tabIndex={0} onClick={openProfile} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openProfile() }} title={`Chatting as ${active.creatorName}`}
-                  className="flex min-w-0 cursor-pointer items-center gap-2.5 text-left xl:cursor-default">
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left xl:cursor-default">
                   <Avatar className="size-9 shrink-0">
                     {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
                     <AvatarFallback className="text-xs font-semibold">{initials(fanLabel(active))}</AvatarFallback>
                   </Avatar>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
                       <span className="truncate text-sm font-semibold tracking-tight">{fanLabel(active)}</span>
                       {active.creatorName && (
-                        <span className="hidden rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-block">
+                        <span className="hidden max-w-28 shrink-0 truncate whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-block">
                           {active.creatorName}
                         </span>
                       )}
@@ -921,22 +976,24 @@ export function LiveInbox() {
                       {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
                       {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
                       {active.lawn?.tz && localTime(active.lawn.tz) && (
-                        <span className="shrink-0">{active.lawn.country ? `${active.lawn.country.replace(/ \(.*\)/, "")} · ` : ""}{localTime(active.lawn.tz)} local</span>
+                        <span className="hidden shrink-0 sm:inline">{active.lawn.country ? `${active.lawn.country.replace(/ \(.*\)/, "")} · ` : ""}{localTime(active.lawn.tz)} local</span>
                       )}
                       {active.online ? (
                         <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
                       ) : active.lastSeenAt ? (
-                        <span className="shrink-0">Seen {ago(active.lastSeenAt)} ago</span>
+                        <span className="hidden shrink-0 sm:inline">Seen {ago(active.lastSeenAt)} ago</span>
                       ) : null}
-                      <button type="button" className={cn("flex shrink-0 items-center gap-1 border-l pl-2 hover:text-foreground", find !== null && "text-foreground")}
-                        onClick={(e) => { e.stopPropagation(); setFind(find === null ? "" : null) }}>
-                        <Search className="size-3" />Find
-                      </button>
                     </div>
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-0.5">
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant={find !== null ? "secondary" : "ghost"} size="icon" className="size-8" aria-label="Find in chat"
+                    onClick={() => setFind(find === null ? "" : null)}>
+                    <Search className="size-4" />
+                  </Button>
+                </TooltipTrigger><TooltipContent>Find in chat</TooltipContent></Tooltip>
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" className="relative size-8" aria-label="Bot settings" onClick={() => setBotSheet(true)}>
                     <Bot className={cn("size-4", active.automationPaused && "text-amber-600 dark:text-amber-300")} />
@@ -956,8 +1013,11 @@ export function LiveInbox() {
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
                 <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-4" /></Button>
-                <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-8 xl:inline-flex" aria-label="Toggle fan panel"
-                  onClick={() => setShowFan(!showFan)}><PanelRight className="size-4" /></Button>
+                <div className="mx-1 hidden h-4 w-px bg-border xl:block" />
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant={showFan ? "secondary" : "ghost"} size="icon" className="hidden size-8 xl:inline-flex" aria-label="Toggle fan panel"
+                    onClick={() => updateLayout((p) => ({ showFan: !p.showFan }))}><PanelRight className="size-4" /></Button>
+                </TooltipTrigger><TooltipContent>{showFan ? "Hide fan panel" : "Show fan panel"}</TooltipContent></Tooltip>
               </div>
             </div>
 
@@ -1001,8 +1061,8 @@ export function LiveInbox() {
               )
             })()}
 
-            {/* Small screens: fan summary on top of the messages (the side panel is hidden below xl) */}
-            <div className={cn("xl:hidden", infoClosed && memory?.aiEnabled && (memory.summary || memory.status === "building") && "hidden")}>
+            {/* Small screens (or when the side panel is collapsed): fan summary on top of the messages */}
+            <div className={cn(showFan && "xl:hidden", infoClosed && memory?.aiEnabled && (memory.summary || memory.status === "building") && "hidden")}>
               <FanSummaryBar name={fanLabel(active)} avatarUrl={active.fanAvatarUrl} insights={active.insights ?? null}
                 totalSpendCents={active.totalSpendCents} tags={active.tags} onOpen={() => setProfileSheet(true)} />
             </div>
@@ -1020,8 +1080,8 @@ export function LiveInbox() {
             )}
 
             {memory?.aiEnabled && (memory.summary || memory.status === "building") && (
-              // AI summary of the fan; click to collapse to one line (also hides the spend bar on small screens).
-              <button type="button" onClick={toggleInfo} title={infoClosed ? "Show fan info" : "Hide fan info"} className="flex w-full items-start gap-2 border-b bg-brand/5 px-4 py-2 text-left text-xs">
+              // AI summary of the fan; hidden on xl+ when the side panel is open (since AI memory is shown there).
+              <button type="button" onClick={toggleInfo} title={infoClosed ? "Show fan info" : "Hide fan info"} className={cn("flex w-full items-start gap-2 border-b bg-brand/5 px-4 py-2 text-left text-xs", showFan && "xl:hidden")}>
                 <Sparkles className="mt-0.5 size-3.5 shrink-0 text-brand" />
                 <div className={cn("min-w-0 flex-1", infoClosed && "truncate")}>
                   {memory.summary
@@ -1404,14 +1464,18 @@ function FanPanel({ conv, msgs, onPatch, memory, onMemory, sheet, open, onOpenCh
     <>
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-5 p-4">
-          <div className="flex flex-col items-center gap-2 text-center">
-            <Avatar className="size-16">
-              {conv.fanAvatarUrl && <AvatarImage src={conv.fanAvatarUrl} alt="" />}
-              <AvatarFallback className="text-lg">{initials(fanLabel(conv))}</AvatarFallback>
-            </Avatar>
-            <div className="font-semibold">{fanLabel(conv)}</div>
-            {conv.fanHandle && <div className="text-xs text-muted-foreground">@{conv.fanHandle}</div>}
-            <div className="flex flex-wrap justify-center gap-1">
+          <div className={cn("flex flex-col gap-2", sheet ? "items-center text-center" : "items-start")}>
+            {sheet && (
+              <>
+                <Avatar className="size-16">
+                  {conv.fanAvatarUrl && <AvatarImage src={conv.fanAvatarUrl} alt="" />}
+                  <AvatarFallback className="text-lg">{initials(fanLabel(conv))}</AvatarFallback>
+                </Avatar>
+                <div className="font-semibold">{fanLabel(conv)}</div>
+                {conv.fanHandle && <div className="text-xs text-muted-foreground">@{conv.fanHandle}</div>}
+              </>
+            )}
+            <div className={cn("flex flex-wrap gap-1", sheet && "justify-center")}>
               {conv.tags.map((t) => (
                 <Badge key={t} variant="secondary" className="cursor-pointer" title="Click to remove"
                   onClick={() => onPatch({ tags: conv.tags.filter((x) => x !== t) })}>{t} ×</Badge>
