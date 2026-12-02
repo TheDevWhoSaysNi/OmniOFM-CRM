@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import { RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -22,46 +23,39 @@ const ALL = "all"
 const usd = (m: number) => `$${(m / 1e6).toFixed(m > 1e6 ? 2 : 4)}`
 const num = (n: number) => n.toLocaleString()
 
-function StatCard({ label, t }: { label: string; t?: Tot }) {
+function Total({ label, t }: { label: string; t?: Tot }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardDescription>{label}</CardDescription>
-        <CardTitle className="font-data text-2xl">
-          {t ? num(t.Calls) : <Skeleton className="h-7 w-16" />}
-          <span className="text-xs font-normal text-muted-foreground"> calls</span>
-        </CardTitle>
-        <CardAction>
-          {t && t.Errors > 0 ? <Badge variant="destructive">{t.Errors} errors</Badge> : t ? <Badge variant="secondary">OK</Badge> : null}
-        </CardAction>
-      </CardHeader>
-      <CardContent className="text-xs text-muted-foreground">
-        {t ? `${num(t.TokensIn + t.TokensOut)} tokens · ${usd(t.CostMicro)}` : <Skeleton className="h-4 w-32" />}
-      </CardContent>
-    </Card>
+    <div className="px-3 py-2">
+      <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        {label}
+        {t && t.Errors > 0 && <Badge variant="destructive" className="h-4 px-1 text-[10px]">{t.Errors} error{t.Errors === 1 ? "" : "s"}</Badge>}
+      </div>
+      <div className="font-data text-lg leading-tight font-semibold">
+        {t ? num(t.Calls) : <Skeleton className="my-1 h-5 w-10" />} <span className="text-[11px] font-normal text-muted-foreground">calls</span>
+      </div>
+      <div className="text-[11px] text-muted-foreground">
+        {t ? `${num(t.TokensIn + t.TokensOut)} tok · ${usd(t.CostMicro)}` : <Skeleton className="h-3 w-24" />}
+      </div>
+    </div>
   )
 }
 
-function Breakdown({ title, rows, range }: { title: string; rows: Grp[]; range: string }) {
+function Group({ title, rows }: { title: string; rows: Grp[] }) {
   const calls = rows.reduce((sum, r) => sum + r.calls, 0)
   return (
-    <Card className="gap-0 py-0">
-      <CardHeader className="border-b py-3">
-        <CardTitle>{title}</CardTitle>
-        <CardDescription className="text-xs">{range}</CardDescription>
-        <CardAction><Badge variant="outline" className="font-data">{num(calls)} calls</Badge></CardAction>
-      </CardHeader>
-      <CardContent className="divide-y p-0">
-        {rows.length === 0 ? (
-          <p className="p-3 text-xs text-muted-foreground">No calls yet</p>
-        ) : rows.map((r) => (
-          <div key={r.key} className="flex items-center justify-between gap-2 px-4 py-1.5 text-xs">
-            <span className="truncate">{r.key}</span>
-            <span className="shrink-0 font-data tabular-nums text-muted-foreground">{num(r.calls)} · {num(r.tokens)} tok · {usd(r.costMicro)}</span>
-          </div>
-        ))}
-      </CardContent>
-    </Card>
+    <div className="min-w-0">
+      <div className="mb-1 flex items-baseline justify-between gap-2">
+        <span className="text-xs font-medium">{title}</span>
+        <span className="font-data text-[11px] text-muted-foreground">{num(calls)}</span>
+      </div>
+      {rows.length === 0 ? <p className="text-[11px] text-muted-foreground">No calls</p> : rows.slice(0, 6).map((r) => (
+        <div key={r.key} className="flex items-baseline justify-between gap-2 text-[11px] leading-5">
+          <span className="truncate" title={r.key}>{r.key}</span>
+          <span className="shrink-0 font-data tabular-nums text-muted-foreground">{num(r.calls)} · {usd(r.costMicro)}</span>
+        </div>
+      ))}
+      {rows.length > 6 && <div className="text-[11px] text-muted-foreground">+{rows.length - 6} more</div>}
+    </div>
   )
 }
 
@@ -76,12 +70,17 @@ export default function AdminAIPage() {
   const [open, setOpen] = useState<{ call: Call; system: string; user: string; answer: string; conversationId: string } | null>(null)
   const base = "/admin/ai"
   const [denied, setDenied] = useState(false)
+  const [tick, setTick] = useState(0)
+  const [refreshing, setRefreshing] = useState(false)
+  const refresh = () => { setRefreshing(true); setTick((n) => n + 1) }
 
-  useEffect(() => { api<Opts>(`${base}/filters`).then(setOpts).catch(() => {}) }, [base])
-  useEffect(() => { api<Usage>(`${base}/usage?${qs}`).then(setU).catch(() => setDenied(true)) }, [base, qs])
+  useEffect(() => { api<Opts>(`${base}/filters`).then(setOpts).catch(() => {}) }, [base, tick])
+  useEffect(() => {
+    api<Usage>(`${base}/usage?${qs}`).then(setU).catch(() => setDenied(true)).finally(() => setRefreshing(false))
+  }, [base, qs, tick])
   useEffect(() => {
     api<{ calls: Call[] }>(`${base}/calls?${qs}&errors=${errOnly ? 1 : ""}`).then((d) => setCalls(d.calls)).catch(() => {})
-  }, [base, qs, errOnly])
+  }, [base, qs, errOnly, tick])
 
   async function show(call: Call) {
     const d = await api<{ system: string; user: string; answer: string; conversationId: string }>(`${base}/calls/${call.id}`)
@@ -104,117 +103,132 @@ export default function AdminAIPage() {
 
   return (
     <>
-      <header className="border-b px-4 py-3">
-        <h1 className="font-display text-base font-bold">Super admin · AI usage</h1>
-        <p className="text-xs text-muted-foreground">Every AI call across all workspaces: tokens, cost, prompt and answer</p>
+      <header className="border-b px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <h1 className="font-display text-base font-bold">Super admin · AI usage</h1>
+            <p className="text-xs text-muted-foreground">All workspaces: tokens, cost, prompt and answer</p>
+          </div>
+          <Button size="sm" variant="outline" className="h-7 gap-1.5 px-2 text-xs" onClick={refresh} disabled={refreshing}>
+            <RefreshCw className={refreshing ? "size-3.5 animate-spin" : "size-3.5"} />
+            Refresh
+          </Button>
+        </div>
       </header>
-      <div className="p-4">
+      <div className="p-3">
         {denied ? (
           <Card className="border-dashed">
-            <CardContent className="py-8 text-center text-sm text-muted-foreground">Super admin only.</CardContent>
+            <CardContent className="py-6 text-center text-sm text-muted-foreground">Super admin only.</CardContent>
           </Card>
         ) : !u ? (
-          <div className="grid gap-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <StatCard label="Last 24 hours" /><StatCard label="7 days" /><StatCard label="30 days" />
-            </div>
-            <Card><CardContent className="py-6"><Skeleton className="h-16 w-full" /></CardContent></Card>
+          <div className="grid gap-3">
+            <Card><CardContent className="grid grid-cols-3 divide-x"><Total label="Last 24 hours" /><Total label="7 days" /><Total label="30 days" /></CardContent></Card>
+            <Skeleton className="h-40 w-full" />
           </div>
         ) : (
-          <div className="grid gap-4">
-            <div className="grid gap-3 sm:grid-cols-3">
-              <StatCard label="Last 24 hours" t={u.today} />
-              <StatCard label="7 days" t={u.week} />
-              <StatCard label="30 days" t={u.month} />
+          <div className="grid gap-3">
+            <div className="grid gap-3 lg:grid-cols-3">
+              <Card className="gap-0 py-0 lg:col-span-2">
+                <CardHeader className="border-b py-2">
+                  <CardTitle>Totals</CardTitle>
+                  <CardDescription className="text-xs">{range}</CardDescription>
+                </CardHeader>
+                <CardContent className="grid grid-cols-3 divide-x p-0">
+                  <Total label="Last 24 hours" t={u.today} />
+                  <Total label="7 days" t={u.week} />
+                  <Total label="30 days" t={u.month} />
+                </CardContent>
+              </Card>
+              <Card className="gap-0 py-0">
+                <CardHeader className="border-b py-2">
+                  <CardTitle>Calls per day</CardTitle>
+                  <CardDescription className="text-xs">{range}</CardDescription>
+                </CardHeader>
+                <CardContent className="py-2">
+                  {u.byDay.length === 0 ? <p className="text-[11px] text-muted-foreground">No calls yet</p> : (
+                    <div className="flex h-12 items-end gap-0.5">
+                      {u.byDay.map((d) => (
+                        <div key={d.key} title={`${d.key}: ${d.calls}`} className="flex-1 rounded-sm bg-brand" style={{ height: `${Math.max(6, (d.calls / max) * 100)}%` }} />
+                      ))}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
             </div>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Calls per day</CardTitle>
-                <CardDescription>{range}</CardDescription>
+            <Card className="gap-0 py-0">
+              <CardHeader className="border-b py-2">
+                <CardTitle>Breakdown</CardTitle>
+                <CardDescription className="text-xs">{range} · top 6 each</CardDescription>
               </CardHeader>
-              <CardContent>
-                {u.byDay.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No calls yet</p>
-                ) : (
-                  <div className="flex h-20 items-end gap-1">
-                    {u.byDay.map((d) => (
-                      <div key={d.key} title={`${d.key}: ${d.calls}`} className="flex-1 rounded-sm bg-brand" style={{ height: `${Math.max(6, (d.calls / max) * 100)}%` }} />
-                    ))}
-                  </div>
-                )}
+              <CardContent className="grid gap-x-4 gap-y-3 py-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+                <Group title="By user" rows={u.byUser} />
+                <Group title="By workspace" rows={u.byWorkspace} />
+                <Group title="By type" rows={u.byKind} />
+                <Group title="By model" rows={u.byModel} />
+                <Group title="By creator" rows={u.byCreator} />
               </CardContent>
             </Card>
 
-            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-              <Breakdown title="By user" rows={u.byUser} range={range} />
-              <Breakdown title="By workspace" rows={u.byWorkspace} range={range} />
-              <Breakdown title="By type" rows={u.byKind} range={range} />
-              <Breakdown title="By model" rows={u.byModel} range={range} />
-              <Breakdown title="By creator" rows={u.byCreator} range={range} />
-            </div>
-
-            <Card>
-              <CardHeader className="border-b">
-                <CardTitle>Recent calls</CardTitle>
-                <CardDescription>Click a row for the full prompt, answer and cost</CardDescription>
+            <Card className="gap-0 py-0">
+              <CardHeader className="border-b py-2">
+                <CardTitle>Calls</CardTitle>
+                <CardDescription className="text-xs">Click a row for the full prompt, answer and cost</CardDescription>
                 <CardAction><Badge variant="outline" className="font-data">{num(calls.length)}</Badge></CardAction>
               </CardHeader>
-              <CardContent className="p-0">
-                <div className="flex flex-wrap items-center gap-2 border-b p-3">
-                  <Input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className="h-8 w-36" aria-label="From" />
-                  <span className="text-xs text-muted-foreground">to</span>
-                  <Input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className="h-8 w-36" aria-label="To" />
-                  {selects.map((s) => (
-                    <Select key={s.key} value={f[s.key] || ALL} onValueChange={set(s.key)}>
-                      <SelectTrigger size="sm" className="max-w-44" aria-label={s.label}>
-                        <SelectValue placeholder={s.label} />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value={ALL}>{s.label}</SelectItem>
-                        {s.items.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  ))}
-                  <Button size="sm" variant={errOnly ? "default" : "outline"} onClick={() => setErrOnly(!errOnly)}>Errors only</Button>
-                  {(!Object.values(f).every((v) => !v) || errOnly) && <Button size="sm" variant="ghost" onClick={clear}>Clear</Button>}
-                </div>
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        {["Time", "Workspace", "Who", "Type", "Creator", "Model", "Tokens", "Cost", "Sec", "Status"].map((h) => (
-                          <TableHead key={h}>{h}</TableHead>
-                        ))}
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {calls.map((c) => (
-                        <TableRow key={c.id} className="cursor-pointer" onClick={() => show(c)}>
-                          <TableCell className="whitespace-nowrap">{new Date(c.at).toLocaleString()}</TableCell>
-                          <TableCell>{c.workspace}</TableCell>
-                          <TableCell>{c.user || "Background job"}</TableCell>
-                          <TableCell>{c.kind}</TableCell>
-                          <TableCell>{c.creator || "–"}</TableCell>
-                          <TableCell className="max-w-40 truncate">{c.model}</TableCell>
-                          <TableCell className="font-data tabular-nums">{num(c.tokensIn)} / {num(c.tokensOut)}</TableCell>
-                          <TableCell className="font-data tabular-nums">{usd(c.costMicro)}</TableCell>
-                          <TableCell className="font-data tabular-nums">{(c.ms / 1000).toFixed(1)}</TableCell>
-                          <TableCell>{c.error ? <Badge variant="destructive">Error</Badge> : <Badge variant="outline">OK</Badge>}</TableCell>
-                        </TableRow>
+              <CardContent className="flex flex-wrap items-center gap-1.5 border-b px-3 py-2">
+                <Input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className="h-7 w-32 px-1.5 text-xs" aria-label="From" />
+                <span className="text-[11px] text-muted-foreground">to</span>
+                <Input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className="h-7 w-32 px-1.5 text-xs" aria-label="To" />
+                {selects.map((s) => (
+                  <Select key={s.key} value={f[s.key] || ALL} onValueChange={set(s.key)}>
+                    <SelectTrigger size="sm" className="h-7 max-w-40 px-2 text-xs" aria-label={s.label}>
+                      <SelectValue placeholder={s.label} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={ALL}>{s.label}</SelectItem>
+                      {s.items.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                ))}
+                <Button size="sm" variant={errOnly ? "default" : "outline"} className="h-7 px-2 text-xs" onClick={() => setErrOnly(!errOnly)}>Errors only</Button>
+                {(!Object.values(f).every((v) => !v) || errOnly) && <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={clear}>Clear</Button>}
+              </CardContent>
+              <CardContent className="overflow-x-auto p-0 [&_td]:py-1 [&_th]:h-7">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      {["Time", "Workspace", "Who", "Type", "Creator", "Model", "Tokens", "Cost", "Sec", "Status"].map((h) => (
+                        <TableHead key={h} className="text-[11px]">{h}</TableHead>
                       ))}
-                      {calls.length === 0 && (
-                        <TableRow>
-                          <TableCell colSpan={10} className="py-6 text-center text-muted-foreground">No calls yet</TableCell>
-                        </TableRow>
-                      )}
-                    </TableBody>
-                  </Table>
-                </div>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {calls.map((c) => (
+                      <TableRow key={c.id} className="cursor-pointer" onClick={() => show(c)}>
+                        <TableCell className="text-xs whitespace-nowrap">{new Date(c.at).toLocaleString()}</TableCell>
+                        <TableCell className="text-xs">{c.workspace}</TableCell>
+                        <TableCell className="text-xs">{c.user || "Background job"}</TableCell>
+                        <TableCell className="text-xs">{c.kind}</TableCell>
+                        <TableCell className="text-xs">{c.creator || "–"}</TableCell>
+                        <TableCell className="max-w-40 truncate text-xs">{c.model}</TableCell>
+                        <TableCell className="font-data text-xs tabular-nums">{num(c.tokensIn)} / {num(c.tokensOut)}</TableCell>
+                        <TableCell className="font-data text-xs tabular-nums">{usd(c.costMicro)}</TableCell>
+                        <TableCell className="font-data text-xs tabular-nums">{(c.ms / 1000).toFixed(1)}</TableCell>
+                        <TableCell><Badge variant={c.error ? "destructive" : "outline"} className="h-4 px-1 text-[10px]">{c.error ? "Error" : "OK"}</Badge></TableCell>
+                      </TableRow>
+                    ))}
+                    {calls.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={10} className="py-6 text-center text-xs text-muted-foreground">No calls yet</TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
               </CardContent>
               {calls.length >= 50 && (
-                <CardContent className="flex justify-center pb-4">
-                  <Button variant="outline" size="sm" onClick={more}>Load more</Button>
+                <CardContent className="flex justify-center py-2">
+                  <Button variant="outline" size="sm" className="h-7 text-xs" onClick={more}>Load more</Button>
                 </CardContent>
               )}
             </Card>
