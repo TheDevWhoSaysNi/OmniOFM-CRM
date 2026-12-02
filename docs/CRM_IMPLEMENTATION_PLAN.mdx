@@ -80,7 +80,11 @@ From Ryan's chatter workflow. **Reply speed is the #1 driver of sales.**
 | **Auto-tag Content-Only** (spent $20+, 3 or fewer fan messages) and **Quick Buyer** (2+ PPV bought, little chat) | ✅ default rules, every 2 min, never removed automatically (Dec 1) |
 | **Auto-tag Ghost:** subscribed but silent for X days | ✅ default 7 days (`ghostDays` setting) |
 | **Shift hand-over note** for the next shift | ✅ notes button in the inbox |
-| Emoji, quoted replies, `/` script shortcuts in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
+| Emoji, quoted replies, `/` script shortcuts (`{name}`/`{nickname}`) in the composer | ✅ emoji picker, Reply on fan messages, `/` + Enter/Tab |
+| Priority sort, fan country & local time, open chat tabs, collapsible conversation list (`md+`) | ✅ Dec 2–3 |
+| **Voice notes & audio upload** in composer (`MediaRecorder` + MP3/M4A/WAV/OGG/WEBM upload to Fanvue) | 🟡 built Dec 3 (`go build` + `tsc` pass; needs live send test) |
+| **Message Guard** in composer (highlights risky/off-platform words, optional send block) | ✅ Dec 3 |
+| **Collapsible sidebar groups** (`Workspace`, `Content & Outreach`, `Insights & Reports`, `Manage`) | ✅ Dec 3 |
 | Translate a message or the draft (self-hosted LibreTranslate, no Google because chats are 18+) | 🟡 built; needs the LibreTranslate server (`docs/TODO.md`) |
 
 ## Phase 3b: AI assist for chatters (Dec 2)
@@ -149,10 +153,11 @@ Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace
 
 | Feature | Status |
 |---|---|
-| Look and workflow like Infloww / CreatorHero / Fanvue chat | ⬜ needs a login or recording from Ryan |
-| "Very customizable" (layouts, filters, tags, quick replies?) | ⬜ needs Ryan's definition |
+| Look and workflow like Infloww / CreatorHero / Fanvue chat | 🟡 creator rail, spend rings, open chat tabs, collapsible panels, cleaned-up header built; multi-chat split view still to do |
+| "Very customizable" (layouts, filters, tags, quick replies) | ✅ Dec 3 — Display & Chat popover (density, font size, timestamps, panel widths, visibility toggles, send shortcut, auto-focus, sound chime, Message Guard) + all inbox/tab/filter states persisted as a single JSON in `localStorage` |
 | Installable PWA, optional Chrome extension | ⬜ |
 | Deploy `crm.omniofm.com` on the VPS | ⬜ |
+| Next competitor parity items (Multi-chat split view, Script sequences/branches, Golden Ratio, Chatter attribution, Audit Logs UI, Auto-welcome/PPV follow-ups, Spend-tiered campaigns) | ⬜ planned |
 
 ---
 
