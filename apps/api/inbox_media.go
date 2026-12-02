@@ -75,18 +75,24 @@ func (s *Server) uploadChatMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var mediaType string
-	switch http.DetectContentType(data[:min(len(data), 512)]) {
+	sniffed := http.DetectContentType(data[:min(len(data), 512)])
+	declared := strings.ToLower(strings.Split(hdr.Header.Get("Content-Type"), ";")[0])
+	switch sniffed {
 	case "image/jpeg", "image/png", "image/webp", "image/gif":
 		mediaType = "image"
 	case "video/mp4", "video/quicktime":
 		mediaType = "video"
+	case "audio/mpeg", "audio/mp4", "audio/wav", "audio/wave", "audio/ogg":
+		mediaType = "audio"
 	default:
-		// MOV/MP4 are sometimes sniffed as octet-stream: fall back to the declared type.
-		switch hdr.Header.Get("Content-Type") {
-		case "video/mp4", "video/quicktime":
+		// MOV/MP4/M4A/WEBM are sometimes sniffed as octet-stream or application/ogg: fall back to the declared type.
+		switch {
+		case declared == "video/mp4" || declared == "video/quicktime":
 			mediaType = "video"
+		case strings.HasPrefix(declared, "audio/"):
+			mediaType = "audio"
 		default:
-			fail(w, 400, "only JPG, PNG, WebP, GIF, MP4 or MOV files")
+			fail(w, 400, "only JPG, PNG, WebP, GIF, MP4, MOV or audio (MP3, M4A, WAV, OGG, WEBM) files")
 			return
 		}
 	}

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Reply, ScanEye, SlidersHorizontal, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Reply, ScanEye, ShieldAlert, SlidersHorizontal, Square, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -52,6 +52,8 @@ type InboxLayout = {
   showHeaderMeta: boolean
   showListMeta: boolean
   soundEnabled: boolean
+  guardEnabled: boolean
+  guardBlock: boolean
 }
 const layoutKey = (slug: string) => `omni:inbox-layout:${slug}`
 const DEFAULT_LAYOUT: InboxLayout = {
@@ -78,6 +80,19 @@ const DEFAULT_LAYOUT: InboxLayout = {
   showHeaderMeta: true,
   showListMeta: true,
   soundEnabled: false,
+  guardEnabled: true,
+  guardBlock: false,
+}
+
+const GUARD_WORDS = [
+  "cashapp", "cash app", "venmo", "paypal", "zelle", "telegram", "whatsapp",
+  "snapchat", "kik", "meet up", "meetup", "escort", "underage", "minor",
+]
+
+function findGuardHits(text: string): string[] {
+  if (!text.trim()) return []
+  const lower = text.toLowerCase()
+  return GUARD_WORDS.filter((w) => new RegExp(`\\b${w.replace(/\s+/g, "\\s+")}\\b`, "i").test(lower))
 }
 
 const isWidth = (v: unknown): v is PanelWidth => v === "narrow" || v === "default" || v === "wide"
@@ -112,6 +127,8 @@ function readInboxLayout(slug: string): InboxLayout {
       showHeaderMeta: typeof p.showHeaderMeta === "boolean" ? p.showHeaderMeta : DEFAULT_LAYOUT.showHeaderMeta,
       showListMeta: typeof p.showListMeta === "boolean" ? p.showListMeta : DEFAULT_LAYOUT.showListMeta,
       soundEnabled: typeof p.soundEnabled === "boolean" ? p.soundEnabled : DEFAULT_LAYOUT.soundEnabled,
+      guardEnabled: typeof p.guardEnabled === "boolean" ? p.guardEnabled : DEFAULT_LAYOUT.guardEnabled,
+      guardBlock: typeof p.guardBlock === "boolean" ? p.guardBlock : DEFAULT_LAYOUT.guardBlock,
     }
   } catch {
     return DEFAULT_LAYOUT
@@ -312,7 +329,7 @@ export function LiveInbox() {
   const {
     showList, showFan, showCreatorRail, infoClosed, tab, listTab, sort, smartList, panelTab, openTabs, activeId,
     density, fontSize, timestamps, listWidth, fanWidth, showQuickEmoji, sendOnEnter, autoFocusComposer,
-    showOpenTabs, showHeaderMeta, showListMeta, soundEnabled,
+    showOpenTabs, showHeaderMeta, showListMeta, soundEnabled, guardEnabled, guardBlock,
   } = layout
   const soundRef = useRef(soundEnabled)
   soundRef.current = soundEnabled
@@ -724,16 +741,73 @@ export function LiveInbox() {
     setPendPrice("")
   }
   // Device file: just preview it; it is uploaded to Fanvue when Send is pressed.
+  const [recording, setRecording] = useState(false)
+  const [recSec, setRecSec] = useState(0)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const recStreamRef = useRef<MediaStream | null>(null)
+  const recTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const recCancelRef = useRef(false)
+
+  function stopRecording(cancel = false) {
+    recCancelRef.current = cancel
+    if (recTimerRef.current) { clearInterval(recTimerRef.current); recTimerRef.current = null }
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop()
+    }
+    recStreamRef.current?.getTracks().forEach((t) => t.stop())
+    recStreamRef.current = null
+    setRecording(false)
+    setRecSec(0)
+  }
+
+  async function startRecording() {
+    if (recording) { stopRecording(false); return }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      return void toast.error("Voice recording is not supported in this browser")
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((m) => MediaRecorder.isTypeSupported(m))
+      const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream)
+      const chunks: BlobPart[] = []
+      recCancelRef.current = false
+      rec.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data) }
+      rec.onstop = () => {
+        if (recCancelRef.current || chunks.length === 0) return
+        const baseMime = (rec.mimeType || "audio/webm").split(";")[0]
+        const ext = baseMime.includes("mp4") ? "m4a" : baseMime.includes("ogg") ? "ogg" : "webm"
+        const file = new File([new Blob(chunks, { type: baseMime })], `voice-note-${Date.now()}.${ext}`, { type: baseMime })
+        pickFile(file)
+      }
+      recorderRef.current = rec
+      recStreamRef.current = stream
+      rec.start()
+      setRecording(true)
+      setRecSec(0)
+      recTimerRef.current = setInterval(() => setRecSec((s) => s + 1), 1000)
+    } catch {
+      toast.error("Microphone permission denied")
+    }
+  }
+  useEffect(() => () => { stopRecording(true) }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   function pickFile(f: File) {
-    if (!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|quicktime))$/.test(f.type)) return void toast.error("Only JPG, PNG, WebP, GIF, MP4 or MOV files")
+    if (!/^(image\/(jpeg|png|webp|gif)|video\/(mp4|quicktime)|audio\/(mpeg|mp3|mp4|x-m4a|wav|wave|x-wav|ogg|webm))$/.test(f.type)) {
+      return void toast.error("Only JPG, PNG, WebP, GIF, MP4, MOV or audio (MP3, M4A, WAV, OGG, WEBM) files")
+    }
     if (f.size > 100 * 1024 * 1024) return void toast.error("File is over 100 MB")
     clearPending()
     setPend({ kind: "file", file: f, url: URL.createObjectURL(f) })
   }
   useEffect(() => { clearPending() }, [activeId]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const guardHits = guardEnabled ? findGuardHits(text) : []
+
   async function send() {
     if (!active || (!text.trim() && !pend && !pendGif) || sending) return
+    if (guardEnabled && guardBlock && guardHits.length > 0) {
+      return void toast.error(`Message Guard blocked risky word(s): ${guardHits.join(", ")}`)
+    }
     const targetId = active.id
     const gif = pendGif
     const cents = pend && pendPrice.trim() ? Math.round(Number(pendPrice) * 100) : 0
@@ -1153,7 +1227,7 @@ export function LiveInbox() {
                           showQuickEmoji: DEFAULT_LAYOUT.showQuickEmoji, sendOnEnter: DEFAULT_LAYOUT.sendOnEnter,
                           autoFocusComposer: DEFAULT_LAYOUT.autoFocusComposer, showOpenTabs: DEFAULT_LAYOUT.showOpenTabs,
                           showHeaderMeta: DEFAULT_LAYOUT.showHeaderMeta, showListMeta: DEFAULT_LAYOUT.showListMeta,
-                          soundEnabled: DEFAULT_LAYOUT.soundEnabled,
+                          soundEnabled: DEFAULT_LAYOUT.soundEnabled, guardEnabled: DEFAULT_LAYOUT.guardEnabled, guardBlock: DEFAULT_LAYOUT.guardBlock,
                         })}>Reset</button>
                     </div>
                     <div className="space-y-1.5">
@@ -1212,6 +1286,8 @@ export function LiveInbox() {
                         ["sendOnEnter", "Enter to send (else Cmd/Ctrl+Enter)", sendOnEnter],
                         ["autoFocusComposer", "Auto-focus composer", autoFocusComposer],
                         ["soundEnabled", "New message chime", soundEnabled],
+                        ["guardEnabled", "Message Guard warnings", guardEnabled],
+                        ["guardBlock", "Block risky messages", guardBlock],
                       ] as const).map(([key, label, val]) => (
                         <label key={key} className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-muted/50">
                           <span>{label}</span>
@@ -1436,7 +1512,9 @@ export function LiveInbox() {
                 <div className="mb-2 flex flex-wrap items-center gap-2.5 rounded-lg border bg-muted/40 px-2 py-2">
                   <div className="flex -space-x-2">
                     {pendGif && /* eslint-disable-next-line @next/next/no-img-element */ <img src={pendGif.url} alt={pendGif.title || "GIF"} className="h-14 w-20 rounded-md object-cover" />}
-                    {pend?.kind === "file" && (pend.file.type.startsWith("video/")
+                    {pend?.kind === "file" && (pend.file.type.startsWith("audio/")
+                      ? <audio src={pend.url} controls className="h-9 w-52 max-w-full" />
+                      : pend.file.type.startsWith("video/")
                       ? <video src={pend.url} className="size-14 rounded-md object-cover" muted />
                       : /* eslint-disable-next-line @next/next/no-img-element */ <img src={pend.url} alt="Selected" className="size-14 rounded-md object-cover" />)}
                     {pend?.kind === "vault" && pend.items.slice(0, 4).map((i) => (
@@ -1449,7 +1527,7 @@ export function LiveInbox() {
                   </div>
                   <span className="min-w-[120px] flex-1 text-[13px] text-muted-foreground">
                     {pendGif ? "GIF ready. Your text is optional."
-                      : pend?.kind === "file" ? `${pend.file.type.startsWith("video/") ? "Video" : "Photo"} ready. Your text goes with it.`
+                      : pend?.kind === "file" ? `${pend.file.type.startsWith("audio/") ? "Voice / audio" : pend.file.type.startsWith("video/") ? "Video" : "Photo"} ready. Your text goes with it.`
                       : `${pend?.kind === "vault" && pend.items.length > 1 ? `${pend.items.length} items` : "Media"} from Vault ready. Your text goes with it.`}
                   </span>
                   {pend && (
@@ -1460,6 +1538,14 @@ export function LiveInbox() {
                     </label>
                   )}
                   <Button variant="ghost" size="icon" className="size-8" aria-label="Remove attachment" onClick={clearPending}><X className="size-4" /></Button>
+                </div>
+              )}
+              {guardHits.length > 0 && (
+                <div className="mb-2 flex items-center gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs text-amber-800 dark:text-amber-200">
+                  <ShieldAlert className="size-3.5 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <strong>Message Guard:</strong> risky word{guardHits.length > 1 ? "s" : ""} detected ({guardHits.join(", ")}).{guardBlock ? " Sending is blocked." : ""}
+                  </span>
                 </div>
               )}
               <Textarea
@@ -1509,11 +1595,24 @@ export function LiveInbox() {
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label="Attach from Vault" onClick={() => setVaultOpen(true)}><ImageIcon /></Button>
                 </TooltipTrigger><TooltipContent>Attach from Vault (PPV)</TooltipContent></Tooltip>
-                <input ref={fileRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime"
+                <input ref={fileRef} type="file" hidden accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,audio/mpeg,audio/mp4,audio/wav,audio/ogg,audio/webm,.mp3,.m4a,.wav,.ogg,.webm"
                   onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) pickFile(f) }} />
                 <Tooltip><TooltipTrigger asChild>
                   <Button variant="ghost" size="icon" aria-label="Attach file" onClick={() => fileRef.current?.click()}><Paperclip /></Button>
-                </TooltipTrigger><TooltipContent>Attach a photo or video from your device</TooltipContent></Tooltip>
+                </TooltipTrigger><TooltipContent>Attach photo, video, or audio</TooltipContent></Tooltip>
+                <Tooltip><TooltipTrigger asChild>
+                  <Button variant={recording ? "destructive" : "ghost"} size="icon" aria-label={recording ? "Stop recording" : "Record voice note"}
+                    onClick={() => void startRecording()}>
+                    {recording ? <Square className="size-4 fill-current" /> : <Mic />}
+                  </Button>
+                </TooltipTrigger><TooltipContent>{recording ? "Stop & attach voice note" : "Record voice note"}</TooltipContent></Tooltip>
+                {recording && (
+                  <div className="flex items-center gap-1.5 rounded-md bg-destructive/10 px-2 py-1 text-xs font-medium text-destructive">
+                    <span className="size-2 animate-pulse rounded-full bg-destructive" />
+                    <span className="font-data">{Math.floor(recSec / 60)}:{String(recSec % 60).padStart(2, "0")}</span>
+                    <button type="button" className="ml-1 underline" onClick={() => stopRecording(true)}>Cancel</button>
+                  </div>
+                )}
                 <Popover open={gifOpen} onOpenChange={setGifOpen}>
                   <PopoverTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label="Send GIF" title="Send GIF">
