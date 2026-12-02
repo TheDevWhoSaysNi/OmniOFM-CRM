@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { TwoFactorCard } from "@/components/two-factor-card"
+import { PersonaCard } from "@/components/persona-card"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 
@@ -180,6 +181,8 @@ export default function SettingsPage() {
             </CardContent>
             {isAdmin && <CardFooter><Button onClick={saveRules} disabled={savingRules}>Save automation rules</Button></CardFooter>}
           </Card>
+
+          <PersonaCard slug={workspace.slug} canEdit={roleRank[workspace.role] >= roleRank.management} />
 
           {<TwoFactorCard />}
 

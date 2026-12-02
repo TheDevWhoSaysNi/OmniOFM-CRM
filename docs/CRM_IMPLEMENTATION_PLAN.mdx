@@ -11,7 +11,7 @@ Sources: Ryan's messages (2026-11-26), pilot decisions (2026-11-27), chatter wor
 
 ## What the CRM is
 
-Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run the bot's auto-reply AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later. Since Dec 2 it has optional **AI assist for chatters** (reply ideas, fan memory; see Phase 3b), off by default and waiting on Ryan's OK.
+Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizable, powerful chatting workspace for agencies and creators, like **Infloww**, **CreatorHero** and **Fanvue's own agency chat**. It does **not** run the bot's auto-reply AI. It uses the OmniOFM Chatbot through its API, and can connect other bots later. Since Dec 2 it has optional **AI assist for chatters** (reply ideas with reply types, creator persona, fan memory; see Phase 3b), off by default and waiting on Ryan's OK.
 
 ---
 
@@ -96,15 +96,21 @@ Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace
 | **AI features toggle** in Settings (admins), off by default; the 💡 button is hidden and the API returns 403 when off | ✅ tested live |
 | **💡 Reply ideas:** 3 suggestions in the creator's style; the chatter picks one to edit, nothing is sent automatically | ✅ tested live |
 | Prompt gets: the last 30 messages, the full fan profile (spend, tags, LAWN, notes, Fanvue note, PPV ladder, insights), the AI memory, and up to 3 real chats that made money (15 messages before each sale) | ✅ |
-| **AI memory per fan:** a background loop reads each chat once in groups of 200 and keeps facts (name, location, age, work, family, likes, buying, warnings, other) | ✅ tested live on 11 chats |
-| Never reads a message twice (cursor moves only after a save); updates after 5 new fan messages; 3 chats per minute, top spenders first | ✅ tested: ready memories unchanged on later runs |
+| **💡 Reply types:** Any, Casual, Re-engage, Ask for tip, Flirty, Upsell PPV; the picked goal wins over style rules, never over safety rules (no meetups, calls, made-up prices or links) | ✅ Dec 2, all 5 tested live |
+| **Creator persona** in Settings (age, location, timezone, personality, content she sells, pet names, Always/Never rules; managers edit, migration 025); used by reply ideas and fan memory | ✅ Dec 2, tested live. Free models still break Never rules sometimes (3 of 9 ideas) → guardrails |
+| **AI memory per fan:** facts (name, location, age, work, family, likes, buying, warnings, other) from the **whole chat history**, in groups sized to ~50k tokens per AI call (up to 20 calls per job) | ✅ tested live: 856-message chat read in one call |
+| **Runs when a chat is opened** (no every-minute loop): new memory, still building, or older than 10 min with new messages → background job on the server; one job per chat; keeps running if the tab is closed | ✅ tested live |
+| Never skips or re-reads a message: bookmark is the message save order (`seq`, migration 024), so late-synced messages are still read | ✅ tested with a late test message |
+| "AI is reading this chat…" / "Updating…" spinner in the chat while the job runs; page re-checks every 5 s | ✅ seen live |
 | Facts only from what the fan said (no CRM data, no handles as names, no guessed warnings) | ✅ prompt fixed after a test showed invented warnings |
 | Chatter can edit a fact; it is locked ("set by team") and the AI never changes it; the summary is rewritten from the facts | ✅ tested live |
 | **1-line summary + warnings** in a strip at the top of the chat, and an AI memory card in the fan panel with ↻ Rebuild | ✅ |
 | **Online/offline history** (DB trigger on `fan_online`) and **usual active hours** from sessions and message times | ✅ |
 | Free models (Gemma 4 31B, Nemotron 3.5 Lightning) are often rate-limited and sometimes miss facts; a paid model needs Ryan's OK | ⬜ waiting on Ryan |
 | Replace the OpenRouter key (it was shared in chat) before production | ⬜ |
-| Quiet fans with 1–4 new messages are not re-read until they send more (option: also update after 1 hour) | ⬜ open |
+| **Guardrails:** check every idea before the chatter sees it (no meetups/calls, no AI admission, no made-up prices/links, persona Never rules, under-18 → warning + "needs human") | ⬜ Dec 3 plan |
+| **Cost limits:** cache ideas per chat and last message, daily AI call limit per workspace, AI call count on Billing | ⬜ Dec 3 plan |
+| Background jobs on Vercel may stop early; reliable on the VPS | ⬜ with the VPS move |
 
 ## Phase 4: Bot control (with the Chatbot)
 
@@ -155,6 +161,7 @@ Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace
 |---|---|
 | Look and workflow like Infloww / CreatorHero / Fanvue chat | 🟡 creator rail, spend rings, open chat tabs, collapsible panels, cleaned-up header built; multi-chat split view still to do |
 | "Very customizable" (layouts, filters, tags, quick replies) | ✅ Dec 3 — Display & Chat popover (density, font size, timestamps, panel widths, visibility toggles, send shortcut, auto-focus, sound chime, Message Guard) + all inbox/tab/filter states persisted as a single JSON in `localStorage` |
+| **Phone layout:** bottom tabs (Home, Inbox, Vault, Analytics, Settings), hidden while a chat is open; Vault fits small screens; Messages/Notifications under the search on phones; fan info collapsed by default | ✅ Dec 2 |
 | Installable PWA, optional Chrome extension | ⬜ |
 | Deploy `crm.omniofm.com` on the VPS | ⬜ |
 | Next competitor parity items (Multi-chat split view, Script sequences/branches, Golden Ratio, Chatter attribution, Audit Logs UI, Auto-welcome/PPV follow-ups, Spend-tiered campaigns) | ⬜ planned |

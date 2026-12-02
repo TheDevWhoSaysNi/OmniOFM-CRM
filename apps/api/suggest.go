@@ -225,6 +225,10 @@ Be warm and flirty and build a personal connection. Stay in character. If the fa
 Never promise to meet in person or do calls. Do not invent prices or links. Do not beg for tips or repeat the same line. Build the connection first; tease paid content only when the mood is right.
 Reply in the fan's language.
 Return ONLY a JSON array of 3 different reply options (strings), nothing else.`
+	if who := s.creatorPersona(ctx, currentMember(r).WorkspaceID, c.CreatorID).prompt(); who != "" {
+		// Persona set by the team in Settings: stay true to it; its NEVER rules win over everything else.
+		system += "\nWho " + creator + " is (stay true to this, never contradict it, and follow ALWAYS/NEVER strictly; they win over the style of the example chats, even if the creator wrote differently there):\n" + who
+	}
 	if goal := replyTypes[r.URL.Query().Get("type")]; goal != "" {
 		// The chatter picked a goal on the 💡 button: it wins over "build the connection first" and "do not beg for
 		// tips", but never over the meet-up, call, price and link rules.

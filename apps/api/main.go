@@ -217,6 +217,7 @@ func (s *Server) routes() http.Handler {
 					r.Delete("/members/{userId}", s.removeMember) // own rules inside (self-leave allowed)
 					r.Get("/settings", s.getSettings)
 					r.Get("/creators", s.listCreators)
+					r.Get("/creators/{id}/persona", s.getPersona)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
 					r.Get("/conversations/{id}/extras", s.fanExtras)
@@ -246,6 +247,7 @@ func (s *Server) routes() http.Handler {
 					r.Group(func(r chi.Router) {
 						r.Use(requireRole("management"))
 						r.Put("/creators/{id}/assignments", s.setAssignments)
+						r.Put("/creators/{id}/persona", s.putPersona)
 						r.Get("/vault/fanvue", s.listFanvueLibrary)
 						r.Get("/vault/fanvue/folders", s.listFanvueFolders)
 						r.Patch("/vault/fanvue/{mediaId}", s.updateFanvueMedia)

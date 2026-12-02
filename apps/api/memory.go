@@ -220,6 +220,11 @@ Fields: name, location, age, work, family, likes, buying (what he bought or refu
 Each value is short: a few words or a short comma list.
 Also write "summary": ONE line (max 25 words) a chatter can read in 3 seconds, about him as a person.
 Return ONLY JSON: {"facts": {"name": "", "location": "", ...}, "summary": "..."}.`
+	if who := s.creatorPersona(ctx, wsID, c.CreatorID).prompt(); who != "" {
+		// Knowing who the creator is stops her own details (city, age, content) being saved as the fan's.
+		system += "\nThe creator (NOT the fan) is " + firstNonEmpty(c.CreatorName, "the creator") + ":\n" + who +
+			"Never save the creator's details as facts about the fan."
+	}
 	cur, _ := json.Marshal(mem.Facts)
 	user := "Profile so far:\n" + string(cur) + "\nSummary so far: " + mem.Summary +
 		"\n\nNew messages (oldest first):\n" + strings.Join(lines, "\n")
