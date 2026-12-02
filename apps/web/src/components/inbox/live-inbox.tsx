@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelLeftClose, PanelLeftOpen, PanelRight, Paperclip, Reply, ScanEye, SlidersHorizontal, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -27,9 +27,11 @@ import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/con
 type Ladder = { lastBoughtCents: number; nextCents: number; boughtCount: number }
 type PanelTab = "insights" | "sales" | "notes"
 type ListTab = "messages" | "notifications"
+type PanelWidth = "narrow" | "default" | "wide"
 type InboxLayout = {
   showList: boolean
   showFan: boolean
+  showCreatorRail: boolean
   infoClosed: boolean
   tab: string
   listTab: ListTab
@@ -38,11 +40,24 @@ type InboxLayout = {
   panelTab: PanelTab
   openTabs: string[]
   activeId: string | null
+  density: "compact" | "comfortable"
+  fontSize: "sm" | "md" | "lg"
+  timestamps: "always" | "hover"
+  listWidth: PanelWidth
+  fanWidth: PanelWidth
+  showQuickEmoji: boolean
+  sendOnEnter: boolean
+  autoFocusComposer: boolean
+  showOpenTabs: boolean
+  showHeaderMeta: boolean
+  showListMeta: boolean
+  soundEnabled: boolean
 }
 const layoutKey = (slug: string) => `omni:inbox-layout:${slug}`
 const DEFAULT_LAYOUT: InboxLayout = {
   showList: true,
   showFan: true,
+  showCreatorRail: true,
   infoClosed: true,
   tab: "all",
   listTab: "messages",
@@ -51,7 +66,21 @@ const DEFAULT_LAYOUT: InboxLayout = {
   panelTab: "insights",
   openTabs: [],
   activeId: null,
+  density: "comfortable",
+  fontSize: "md",
+  timestamps: "always",
+  listWidth: "default",
+  fanWidth: "default",
+  showQuickEmoji: true,
+  sendOnEnter: true,
+  autoFocusComposer: false,
+  showOpenTabs: true,
+  showHeaderMeta: true,
+  showListMeta: true,
+  soundEnabled: false,
 }
+
+const isWidth = (v: unknown): v is PanelWidth => v === "narrow" || v === "default" || v === "wide"
 
 function readInboxLayout(slug: string): InboxLayout {
   if (typeof window === "undefined") return DEFAULT_LAYOUT
@@ -62,6 +91,7 @@ function readInboxLayout(slug: string): InboxLayout {
     return {
       showList: typeof p.showList === "boolean" ? p.showList : DEFAULT_LAYOUT.showList,
       showFan: typeof p.showFan === "boolean" ? p.showFan : DEFAULT_LAYOUT.showFan,
+      showCreatorRail: typeof p.showCreatorRail === "boolean" ? p.showCreatorRail : DEFAULT_LAYOUT.showCreatorRail,
       infoClosed: typeof p.infoClosed === "boolean" ? p.infoClosed : DEFAULT_LAYOUT.infoClosed,
       tab: typeof p.tab === "string" ? p.tab : DEFAULT_LAYOUT.tab,
       listTab: p.listTab === "messages" || p.listTab === "notifications" ? p.listTab : DEFAULT_LAYOUT.listTab,
@@ -70,10 +100,43 @@ function readInboxLayout(slug: string): InboxLayout {
       panelTab: p.panelTab === "insights" || p.panelTab === "sales" || p.panelTab === "notes" ? p.panelTab : DEFAULT_LAYOUT.panelTab,
       openTabs: Array.isArray(p.openTabs) ? p.openTabs.filter((x): x is string => typeof x === "string").slice(-8) : DEFAULT_LAYOUT.openTabs,
       activeId: typeof p.activeId === "string" ? p.activeId : DEFAULT_LAYOUT.activeId,
+      density: p.density === "compact" || p.density === "comfortable" ? p.density : DEFAULT_LAYOUT.density,
+      fontSize: p.fontSize === "sm" || p.fontSize === "md" || p.fontSize === "lg" ? p.fontSize : DEFAULT_LAYOUT.fontSize,
+      timestamps: p.timestamps === "always" || p.timestamps === "hover" ? p.timestamps : DEFAULT_LAYOUT.timestamps,
+      listWidth: isWidth(p.listWidth) ? p.listWidth : DEFAULT_LAYOUT.listWidth,
+      fanWidth: isWidth(p.fanWidth) ? p.fanWidth : DEFAULT_LAYOUT.fanWidth,
+      showQuickEmoji: typeof p.showQuickEmoji === "boolean" ? p.showQuickEmoji : DEFAULT_LAYOUT.showQuickEmoji,
+      sendOnEnter: typeof p.sendOnEnter === "boolean" ? p.sendOnEnter : DEFAULT_LAYOUT.sendOnEnter,
+      autoFocusComposer: typeof p.autoFocusComposer === "boolean" ? p.autoFocusComposer : DEFAULT_LAYOUT.autoFocusComposer,
+      showOpenTabs: typeof p.showOpenTabs === "boolean" ? p.showOpenTabs : DEFAULT_LAYOUT.showOpenTabs,
+      showHeaderMeta: typeof p.showHeaderMeta === "boolean" ? p.showHeaderMeta : DEFAULT_LAYOUT.showHeaderMeta,
+      showListMeta: typeof p.showListMeta === "boolean" ? p.showListMeta : DEFAULT_LAYOUT.showListMeta,
+      soundEnabled: typeof p.soundEnabled === "boolean" ? p.soundEnabled : DEFAULT_LAYOUT.soundEnabled,
     }
   } catch {
     return DEFAULT_LAYOUT
   }
+}
+
+function playChime() {
+  if (typeof window === "undefined") return
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+    if (!AudioCtx) return
+    const ctx = new AudioCtx()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = "sine"
+    osc.frequency.setValueAtTime(660, ctx.currentTime)
+    osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.08)
+    gain.gain.setValueAtTime(0.06, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18)
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.19)
+    setTimeout(() => void ctx.close().catch(() => {}), 300)
+  } catch {}
 }
 type VaultAsset = { id: string; creatorId: string | null; title: string; mediaType: string; priceCents: number; url: string; tags: string[]; fv?: boolean }
 type GifItem = { id: string; format: "GIF" | "WEBP"; title?: string; url: string; width: number; height: number }
@@ -246,7 +309,15 @@ export function LiveInbox() {
   const updateLayout = useCallback((patch: Partial<InboxLayout> | ((prev: InboxLayout) => Partial<InboxLayout>)) => {
     setLayout((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }))
   }, [])
-  const { showList, showFan, infoClosed, tab, listTab, sort, smartList, panelTab, openTabs, activeId } = layout
+  const {
+    showList, showFan, showCreatorRail, infoClosed, tab, listTab, sort, smartList, panelTab, openTabs, activeId,
+    density, fontSize, timestamps, listWidth, fanWidth, showQuickEmoji, sendOnEnter, autoFocusComposer,
+    showOpenTabs, showHeaderMeta, showListMeta, soundEnabled,
+  } = layout
+  const soundRef = useRef(soundEnabled)
+  soundRef.current = soundEnabled
+  const autoFocusRef = useRef(autoFocusComposer)
+  autoFocusRef.current = autoFocusComposer
   const setTab = (v: string) => updateLayout({ tab: v })
   const setListTab = (v: ListTab) => updateLayout({ listTab: v })
   const setSort = (v: string) => updateLayout({ sort: v })
@@ -471,6 +542,7 @@ export function LiveInbox() {
           return
         }
         void loadList()
+        if (soundRef.current && ev.type === "message") playChime()
         if (activeRef.current && (!ev.id || ev.id === activeRef.current)) {
           void loadChat(activeRef.current, true)
         }
@@ -571,6 +643,7 @@ export function LiveInbox() {
       rows.map((c) => (c.id === id ? { ...c, unread: 0 } : c)),
     )
     void loadChat(id, Boolean(cachedMsgs?.length))
+    if (autoFocusRef.current) setTimeout(() => inRef.current?.focus(), 0)
   }
 
   // Open the saved conversation (or the first conversation by default) once layout & list load.
@@ -787,11 +860,13 @@ export function LiveInbox() {
       : new Date(b.lastMessageAt ?? 0).getTime() - new Date(a.lastMessageAt ?? 0).getTime())
   const subsCount = (list ?? []).filter((c) => c.insights?.status === "subscriber").length
 
+  const listWidthCls = listWidth === "narrow" ? "md:w-64" : listWidth === "wide" ? "md:w-80 lg:w-96" : "md:w-72 lg:w-80"
+
   return (
     <div className="flex h-[calc(100svh-var(--tabs-h))] min-w-0">
-      <CreatorRail />
+      {showCreatorRail && <CreatorRail />}
       {/* Conversation list */}
-      <div className={cn("w-full shrink-0 flex-col border-r md:w-72 lg:w-80", mobileChat ? "hidden" : "flex", showList ? "md:flex" : "md:hidden")}>
+      <div className={cn("w-full shrink-0 flex-col border-r", listWidthCls, mobileChat ? "hidden" : "flex", showList ? "md:flex" : "md:hidden")}>
         {/* List header: search · Inbox + actions · filter chips + smart list */}
         <div className="order-first space-y-2 border-b px-3 pt-2.5 pb-2">
           <div className="flex items-center gap-1.5">
@@ -859,17 +934,21 @@ export function LiveInbox() {
               {shown.map((c) => (
                 <button key={c.id} onClick={() => open(c.id)}
                   className={cn("flex w-full gap-3 border-b px-3 py-3 text-left transition hover:bg-muted/50", c.id === activeId && "bg-muted")}>
-                  <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
-                    onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
-                    <SpendRing cents={c.totalSpendCents} maxCents={maxSpend} online={c.online} insights={c.insights} />
-                  </div>
+                  {showListMeta && (
+                    <div role="button" aria-label="Fan profile" className="flex w-14 shrink-0 cursor-pointer flex-col items-center gap-1"
+                      onClick={(e) => { e.stopPropagation(); open(c.id); openProfile() }}>
+                      <SpendRing cents={c.totalSpendCents} maxCents={maxSpend} online={c.online} insights={c.insights} />
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
-                      <SubscribedPill insights={c.insights} />
+                      {showListMeta && <SubscribedPill insights={c.insights} />}
                       <span className={cn("truncate text-sm", c.unread > 0 ? "font-semibold" : "font-medium")}>{fanLabel(c)}</span>
-                      <span className="ml-auto flex shrink-0 items-center gap-1">
-                        <LastSpendPill insights={c.insights} />
-                      </span>
+                      {showListMeta && (
+                        <span className="ml-auto flex shrink-0 items-center gap-1">
+                          <LastSpendPill insights={c.insights} />
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1.5">
                       <p className={cn("flex min-w-0 flex-1 items-center gap-1 truncate text-xs", c.unread > 0 ? "font-medium text-foreground" : "text-muted-foreground")}>
@@ -883,11 +962,13 @@ export function LiveInbox() {
                         ? <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-brand font-data text-[10px] text-brand-foreground">{c.unread}</span>
                         : c.lastSender !== "fan" && c.lastMessage && <CheckCheck className="size-3.5 shrink-0 text-sky-500" aria-label="Sent" />}
                     </div>
-                    <div className="mt-1 flex items-center gap-1.5">
-                      <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
-                      {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
-                      {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
-                    </div>
+                    {showListMeta && (
+                      <div className="mt-1 flex items-center gap-1.5">
+                        <span className="truncate text-[11px] text-muted-foreground">{c.creatorName.split(" ")[0]}</span>
+                        {c.tags.includes("Whale") && <Badge className="h-4 bg-amber-500 px-1 text-[10px] text-white">Whale</Badge>}
+                        {(c.needsHuman || c.automationPaused) && <Badge variant="destructive" className="h-4 px-1 text-[10px]">Human</Badge>}
+                      </div>
+                    )}
                   </div>
                 </button>
               ))}
@@ -966,7 +1047,7 @@ export function LiveInbox() {
         ) : (
           <>
             {/* Open chats as tabs */}
-            {openTabs.length > 1 && (
+            {showOpenTabs && openTabs.length > 1 && (
               <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b bg-muted/30 px-2 py-1 [scrollbar-width:none]">
                 {openTabs.map((id) => {
                   const c = list?.find((x) => x.id === id)
@@ -1008,7 +1089,7 @@ export function LiveInbox() {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-sm font-semibold tracking-tight">{fanLabel(active)}</span>
-                      {active.creatorName && (
+                      {showHeaderMeta && active.creatorName && (
                         <span className="hidden max-w-28 shrink-0 truncate whitespace-nowrap rounded-md bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground sm:inline-block">
                           {active.creatorName}
                         </span>
@@ -1017,12 +1098,12 @@ export function LiveInbox() {
                     <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
                       {active.fanHandle && <span className="truncate">@{active.fanHandle}</span>}
                       {whoReplies(active) && <span className="truncate font-medium text-brand">· {whoReplies(active)} is replying…</span>}
-                      {active.lawn?.tz && localTime(active.lawn.tz) && (
+                      {showHeaderMeta && active.lawn?.tz && localTime(active.lawn.tz) && (
                         <span className="hidden shrink-0 sm:inline">{active.lawn.country ? `${active.lawn.country.replace(/ \(.*\)/, "")} · ` : ""}{localTime(active.lawn.tz)} local</span>
                       )}
                       {active.online ? (
                         <span className="flex shrink-0 items-center gap-1"><span className="size-1.5 rounded-full bg-emerald-500" />Available now</span>
-                      ) : active.lastSeenAt ? (
+                      ) : showHeaderMeta && active.lastSeenAt ? (
                         <span className="hidden shrink-0 sm:inline">Seen {ago(active.lastSeenAt)} ago</span>
                       ) : null}
                     </div>
@@ -1054,6 +1135,93 @@ export function LiveInbox() {
                     <Star className={cn("size-4", active.tags.includes("Favorite") && "fill-amber-400 text-amber-400")} />
                   </Button>
                 </TooltipTrigger><TooltipContent>{active.tags.includes("Favorite") ? "Remove from favorites" : "Add to favorites"}</TooltipContent></Tooltip>
+                <Popover>
+                  <Tooltip><TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                      <Button variant="ghost" size="icon" className="size-8" aria-label="Chat display settings">
+                        <SlidersHorizontal className="size-4" />
+                      </Button>
+                    </PopoverTrigger>
+                  </TooltipTrigger><TooltipContent>Display &amp; chat settings</TooltipContent></Tooltip>
+                  <PopoverContent align="end" className="w-72 space-y-3 p-3 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold">Display &amp; Chat</span>
+                      <button type="button" className="text-[11px] text-muted-foreground hover:text-foreground"
+                        onClick={() => updateLayout({
+                          density: DEFAULT_LAYOUT.density, fontSize: DEFAULT_LAYOUT.fontSize, timestamps: DEFAULT_LAYOUT.timestamps,
+                          listWidth: DEFAULT_LAYOUT.listWidth, fanWidth: DEFAULT_LAYOUT.fanWidth, showCreatorRail: DEFAULT_LAYOUT.showCreatorRail,
+                          showQuickEmoji: DEFAULT_LAYOUT.showQuickEmoji, sendOnEnter: DEFAULT_LAYOUT.sendOnEnter,
+                          autoFocusComposer: DEFAULT_LAYOUT.autoFocusComposer, showOpenTabs: DEFAULT_LAYOUT.showOpenTabs,
+                          showHeaderMeta: DEFAULT_LAYOUT.showHeaderMeta, showListMeta: DEFAULT_LAYOUT.showListMeta,
+                          soundEnabled: DEFAULT_LAYOUT.soundEnabled,
+                        })}>Reset</button>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-muted-foreground">Density</div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {(["compact", "comfortable"] as const).map((v) => (
+                          <button key={v} type="button" onClick={() => updateLayout({ density: v })}
+                            className={cn("rounded-md border py-1 capitalize", density === v ? "border-foreground bg-muted font-medium" : "text-muted-foreground hover:bg-muted/50")}>{v}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-muted-foreground">Message text size</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {([["sm", "Small"], ["md", "Default"], ["lg", "Large"]] as const).map(([v, label]) => (
+                          <button key={v} type="button" onClick={() => updateLayout({ fontSize: v })}
+                            className={cn("rounded-md border py-1", fontSize === v ? "border-foreground bg-muted font-medium" : "text-muted-foreground hover:bg-muted/50")}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-medium text-muted-foreground">Timestamps</div>
+                      <div className="grid grid-cols-2 gap-1">
+                        {([["always", "Always"], ["hover", "On hover"]] as const).map(([v, label]) => (
+                          <button key={v} type="button" onClick={() => updateLayout({ timestamps: v })}
+                            className={cn("rounded-md border py-1", timestamps === v ? "border-foreground bg-muted font-medium" : "text-muted-foreground hover:bg-muted/50")}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="hidden space-y-1.5 md:block">
+                      <div className="text-[11px] font-medium text-muted-foreground">Inbox list width</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {([["narrow", "Narrow"], ["default", "Default"], ["wide", "Wide"]] as const).map(([v, label]) => (
+                          <button key={v} type="button" onClick={() => updateLayout({ listWidth: v })}
+                            className={cn("rounded-md border py-1", listWidth === v ? "border-foreground bg-muted font-medium" : "text-muted-foreground hover:bg-muted/50")}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="hidden space-y-1.5 xl:block">
+                      <div className="text-[11px] font-medium text-muted-foreground">Fan panel width</div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {([["narrow", "Narrow"], ["default", "Default"], ["wide", "Wide"]] as const).map(([v, label]) => (
+                          <button key={v} type="button" onClick={() => updateLayout({ fanWidth: v })}
+                            className={cn("rounded-md border py-1", fanWidth === v ? "border-foreground bg-muted font-medium" : "text-muted-foreground hover:bg-muted/50")}>{label}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <Separator />
+                    <div className="space-y-1.5">
+                      {([
+                        ["showCreatorRail", "Show creator rail", showCreatorRail],
+                        ["showOpenTabs", "Show open chat tabs", showOpenTabs],
+                        ["showHeaderMeta", "Show header badges & time", showHeaderMeta],
+                        ["showListMeta", "Show list spend & tags", showListMeta],
+                        ["showQuickEmoji", "Show quick emoji bar", showQuickEmoji],
+                        ["sendOnEnter", "Enter to send (else Cmd/Ctrl+Enter)", sendOnEnter],
+                        ["autoFocusComposer", "Auto-focus composer", autoFocusComposer],
+                        ["soundEnabled", "New message chime", soundEnabled],
+                      ] as const).map(([key, label, val]) => (
+                        <label key={key} className="flex cursor-pointer items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-muted/50">
+                          <span>{label}</span>
+                          <input type="checkbox" className="accent-brand" checked={val}
+                            onChange={(e) => updateLayout({ [key]: e.target.checked })} />
+                        </label>
+                      ))}
+                    </div>
+                  </PopoverContent>
+                </Popover>
                 <Button variant="ghost" size="icon" className="size-8 xl:hidden" aria-label="Fan profile" onClick={openProfile}><UserRound className="size-4" /></Button>
                 <div className="mx-1 hidden h-4 w-px bg-border xl:block" />
                 <Tooltip><TooltipTrigger asChild>
@@ -1142,7 +1310,7 @@ export function LiveInbox() {
             )}
 
             <ScrollArea className="min-h-0 flex-1 bg-muted/20">
-              <div className="flex flex-col gap-3 p-4">
+              <div className={cn("flex flex-col", density === "compact" ? "gap-1.5 p-3" : "gap-3 p-4")}>
                 {msgs.length > 0 && !find?.trim() && (
                   <div ref={topRef} className="flex h-6 items-center justify-center text-xs text-muted-foreground">
                     {loadingOlder ? <Loader2 className="size-4 animate-spin" /> : hasOlder ? "" : "Start of conversation"}
@@ -1162,7 +1330,7 @@ export function LiveInbox() {
                   // Fan avatar next to the last message of a run from the fan.
                   const lastOfRun = !mine && (arr[i + 1]?.sender !== "fan")
                   return (
-                    <div key={m.id} className={cn("flex max-w-[80%] items-end gap-2", mine ? "ml-auto flex-row-reverse" : "")}>
+                    <div key={m.id} className={cn("group flex max-w-[80%] items-end gap-2", mine ? "ml-auto flex-row-reverse" : "")}>
                     {!mine && (
                       <Avatar className={cn("size-7 shrink-0", !lastOfRun && "invisible")}>
                         {active.fanAvatarUrl && <AvatarImage src={active.fanAvatarUrl} alt="" />}
@@ -1191,7 +1359,9 @@ export function LiveInbox() {
                         </div>
                       )}
                       {m.text && (
-                        <div className={cn("whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm",
+                        <div className={cn("whitespace-pre-wrap rounded-2xl",
+                          density === "compact" ? "px-3 py-1.5" : "px-3.5 py-2",
+                          fontSize === "sm" ? "text-xs" : fontSize === "lg" ? "text-[15px]" : "text-sm",
                           mine ? "rounded-br-sm bg-primary text-primary-foreground" : "rounded-bl-sm border bg-background",
                           m.sender === "bot" && "border border-brand/30 bg-brand/10 text-foreground")}>
                           {m.text}
@@ -1204,7 +1374,8 @@ export function LiveInbox() {
                         </Badge>
                       )}
                       {tipLine}
-                      <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <span className={cn("flex items-center gap-1 text-[11px] text-muted-foreground transition-opacity",
+                        timestamps === "hover" && "opacity-0 group-hover:opacity-100")}>
                         {m.sender === "bot" && <><Bot className="size-3" /> Bot ·</>}
                         {m.sender === "chatter" && m.sentByName && <>{m.sentByName} ·</>}
                         {clock(m.createdAt)}
@@ -1239,7 +1410,7 @@ export function LiveInbox() {
               )}
               {/* Quick emoji row + Scripts (Infloww-style) */}
               <div className="mb-2 flex items-center gap-0.5">
-                {EMOJI_GROUPS[0].items.slice(0, 7).map(([em]) => (
+                {showQuickEmoji && EMOJI_GROUPS[0].items.slice(0, 7).map(([em]) => (
                   <button key={em} type="button" className="rounded-md p-1 text-base hover:bg-muted" onClick={() => insertEmoji(em)}>{em}</button>
                 ))}
                 <Popover>
@@ -1308,7 +1479,8 @@ export function LiveInbox() {
                 onKeyDown={(e) => {
                   // "/" shortcut open: Enter or Tab drops in the first matching script instead of sending.
                   if (scriptMatches.length > 0 && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey))) { e.preventDefault(); setText(fillScript(scriptMatches[0].body)); return }
-                  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
+                  if (sendOnEnter && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send() }
+                  else if (!sendOnEnter && e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send() }
                 }}
               />
               <div className="mt-2 flex items-center gap-1">
@@ -1421,7 +1593,9 @@ export function LiveInbox() {
                     </div>
                   </PopoverContent>
                 </Popover>
-                <span className="ml-2 hidden text-xs text-muted-foreground md:inline">Enter to send · Shift+Enter for new line</span>
+                <span className="ml-2 hidden text-xs text-muted-foreground md:inline">
+                  {sendOnEnter ? "Enter to send · Shift+Enter for new line" : "Cmd/Ctrl+Enter to send · Enter for new line"}
+                </span>
                 <Button className="ml-auto bg-brand text-brand-foreground hover:bg-brand/90" onClick={() => send()} disabled={sending || (!text.trim() && !pend && !pendGif)}>
                   {sending ? <Loader2 className="animate-spin" /> : <Send />} {sending && pend?.kind === "file" ? "Uploading…" : "Send"}
                 </Button>
@@ -1441,8 +1615,8 @@ export function LiveInbox() {
             setVaultOpen(false)
           }} />
       )}
-      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} panelTab={panelTab} onPanelTabChange={setPanelTab} />}
-      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} panelTab={panelTab} onPanelTabChange={setPanelTab} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
+      {showFan && active && <FanPanel key={active.id} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} panelTab={panelTab} onPanelTabChange={setPanelTab} width={fanWidth} />}
+      {active && <FanPanel key={`sheet-${active.id}`} conv={active} msgs={msgs} onPatch={patch} memory={memory} onMemory={setMemory} panelTab={panelTab} onPanelTabChange={setPanelTab} width={fanWidth} sheet open={profileSheet} onOpenChange={setProfileSheet} />}
 
       <Dialog open={!!previewUrl} onOpenChange={(open) => { if (!open) setPreviewUrl(null) }}>
         <DialogContent className="max-w-4xl overflow-hidden bg-background p-2 sm:max-w-4xl">
@@ -1457,10 +1631,10 @@ export function LiveInbox() {
   )
 }
 
-function FanPanel({ conv, msgs, onPatch, memory, onMemory, panelTab, onPanelTabChange, sheet, open, onOpenChange }: {
+function FanPanel({ conv, msgs, onPatch, memory, onMemory, panelTab, onPanelTabChange, width = "default", sheet, open, onOpenChange }: {
   conv: Conv; msgs: Msg[]; onPatch: (body: Record<string, unknown>, ok?: string) => void
   memory: FanMemory | null; onMemory: (m: FanMemory) => void
-  panelTab: PanelTab; onPanelTabChange: (t: PanelTab) => void
+  panelTab: PanelTab; onPanelTabChange: (t: PanelTab) => void; width?: PanelWidth
   sheet?: boolean; open?: boolean; onOpenChange?: (o: boolean) => void
 }) {
   const setPanelTab = onPanelTabChange
@@ -1678,8 +1852,9 @@ function FanPanel({ conv, msgs, onPatch, memory, onMemory, panelTab, onPanelTabC
       </Sheet>
     )
   }
+  const widthCls = width === "narrow" ? "w-72" : width === "wide" ? "w-96" : "w-80"
   return (
-    <aside className="hidden w-80 shrink-0 flex-col border-l xl:flex">
+    <aside className={cn("hidden shrink-0 flex-col border-l xl:flex", widthCls)}>
       <div className="flex h-[57px] shrink-0 items-center border-b px-4 text-sm font-semibold">Spender insights</div>
       {Body}
     </aside>
