@@ -46,9 +46,19 @@ func logAICall(ctx context.Context, model, system, user, answer string, in, out 
 		m.ws, m.kind, nz(m.creator), nz(m.conv), nz(m.user), model, in, out, int64(cost*1e6), int(took.Milliseconds()), e, system, user, answer)
 }
 
-// GET /w/{ws}/ai/usage — totals for today / 7 / 30 days, plus per model, creator and day.
+// aiWhere is the shared filter (alias a): workspace, user ("system" = background job), model, type, from/to dates.
+const aiWhere = `($1='' OR a.workspace_id::text=$1) AND ($2='' OR a.user_id::text=$2 OR ($2='system' AND a.user_id IS NULL))
+	AND ($3='' OR a.model=$3) AND ($4='' OR a.kind=$4) AND ($5='' OR a.created_at >= $5::date) AND ($6='' OR a.created_at < $6::date + 1)`
+
+func aiArgs(r *http.Request) []any {
+	q := r.URL.Query()
+	return []any{q.Get("ws"), q.Get("user"), q.Get("model"), q.Get("kind"), q.Get("from"), q.Get("to")}
+}
+
+// GET /admin/ai/usage — cards for 24h / 7d / 30d (other filters apply), and breakdowns for the chosen dates (default 30 days).
 func (s *Server) aiUsage(w http.ResponseWriter, r *http.Request) {
-	ws := r.URL.Query().Get("ws") // workspace id; empty = all workspaces
+	args := aiArgs(r)
+	noDates := append(append([]any{}, args[:4]...), "", "")
 	type tot struct {
 		Calls, TokensIn, TokensOut, Errors int
 		CostMicro                          int64
@@ -56,44 +66,75 @@ func (s *Server) aiUsage(w http.ResponseWriter, r *http.Request) {
 	get := func(iv string) tot {
 		var t tot
 		s.db.QueryRow(r.Context(), `SELECT count(*), coalesce(sum(tokens_in),0), coalesce(sum(tokens_out),0), count(*) FILTER (WHERE error<>''), coalesce(sum(cost_micro),0)
-			FROM crm_ai_calls WHERE ($1='' OR workspace_id::text=$1) AND created_at > now() - $2::interval`, ws, iv).Scan(&t.Calls, &t.TokensIn, &t.TokensOut, &t.Errors, &t.CostMicro)
+			FROM crm_ai_calls a WHERE `+aiWhere+` AND a.created_at > now() - $7::interval`, append(noDates, iv)...).Scan(&t.Calls, &t.TokensIn, &t.TokensOut, &t.Errors, &t.CostMicro)
 		return t
 	}
-	group := func(q string) []map[string]any {
+	rng := append([]any{}, args...)
+	if rng[4] == "" {
+		rng[4] = time.Now().AddDate(0, 0, -30).Format("2006-01-02")
+	}
+	group := func(sel, order string) []map[string]any {
 		out := []map[string]any{}
-		rows, err := s.db.Query(r.Context(), q, ws)
+		rows, err := s.db.Query(r.Context(), `SELECT `+sel+`, count(*), coalesce(sum(tokens_in+tokens_out),0)::int, coalesce(sum(cost_micro),0)::bigint, count(*) FILTER (WHERE error<>'')
+			FROM crm_ai_calls a WHERE `+aiWhere+` GROUP BY 1 ORDER BY `+order, rng...)
 		if err != nil {
 			return out
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var k string
-			var n, tk int
+			var n, tk, er int
 			var c int64
-			if rows.Scan(&k, &n, &tk, &c) == nil {
-				out = append(out, map[string]any{"key": k, "calls": n, "tokens": tk, "costMicro": c})
+			if rows.Scan(&k, &n, &tk, &c, &er) == nil {
+				out = append(out, map[string]any{"key": k, "calls": n, "tokens": tk, "costMicro": c, "errors": er})
 			}
 		}
 		return out
 	}
-	const agg = `count(*), coalesce(sum(tokens_in+tokens_out),0)::int, coalesce(sum(cost_micro),0)::bigint FROM crm_ai_calls a `
 	writeJSON(w, 200, map[string]any{
 		"today": get("1 day"), "week": get("7 days"), "month": get("30 days"),
-		"byModel":   group(`SELECT model, ` + agg + `WHERE ($1='' OR workspace_id::text=$1) AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC`),
-		"byKind":    group(`SELECT kind, ` + agg + `WHERE ($1='' OR workspace_id::text=$1) AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC`),
-		"byCreator": group(`SELECT coalesce((SELECT coalesce(nullif(display_name,''),handle) FROM crm_creators c WHERE c.id=a.creator_id),'—'), ` + agg + `WHERE ($1='' OR workspace_id::text=$1) AND created_at > now() - interval '30 days' GROUP BY 1 ORDER BY 2 DESC`),
-		"byDay":     group(`SELECT to_char(created_at::date,'MM-DD'), ` + agg + `WHERE ($1='' OR workspace_id::text=$1) AND created_at > now() - interval '14 days' GROUP BY created_at::date, 1 ORDER BY created_at::date`),
+		"byModel":     group(`a.model`, `2 DESC`),
+		"byKind":      group(`a.kind`, `2 DESC`),
+		"byCreator":   group(`coalesce((SELECT coalesce(nullif(display_name,''),handle) FROM crm_creators c WHERE c.id=a.creator_id),'—')`, `2 DESC`),
+		"byUser":      group(`coalesce((SELECT coalesce(nullif(name,''),email) FROM crm_users u WHERE u.id=a.user_id),'Background job')`, `2 DESC`),
+		"byWorkspace": group(`coalesce((SELECT name FROM crm_workspaces w WHERE w.id=a.workspace_id),'—')`, `2 DESC`),
+		"byDay":       group(`to_char(a.created_at::date,'MM-DD')`, `1`),
 	})
 }
 
-// GET /w/{ws}/ai/calls?kind=&errors=1&before=id — latest calls without the prompt text.
+// GET /admin/ai/filters — choices for the filter bar.
+func (s *Server) aiFilters(w http.ResponseWriter, r *http.Request) {
+	pairs := func(q string) []map[string]string {
+		out := []map[string]string{}
+		rows, err := s.db.Query(r.Context(), q)
+		if err != nil {
+			return out
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a, b string
+			if rows.Scan(&a, &b) == nil {
+				out = append(out, map[string]string{"id": a, "name": b})
+			}
+		}
+		return out
+	}
+	writeJSON(w, 200, map[string]any{
+		"workspaces": pairs(`SELECT id::text, name FROM crm_workspaces WHERE id IN (SELECT workspace_id FROM crm_ai_calls) ORDER BY name`),
+		"users":      pairs(`SELECT id::text, coalesce(nullif(name,''),email) FROM crm_users WHERE id IN (SELECT user_id FROM crm_ai_calls) ORDER BY 2`),
+		"models":     pairs(`SELECT DISTINCT model, model FROM crm_ai_calls WHERE model<>'' ORDER BY 1`),
+	})
+}
+
+// GET /admin/ai/calls?…filters&errors=1&before=id — latest calls without the prompt text.
 func (s *Server) aiCalls(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	rows, err := s.db.Query(r.Context(), `SELECT a.id, a.created_at, a.kind, coalesce(nullif(c.display_name,''),c.handle,''), coalesce(u.name,''), (SELECT name FROM crm_workspaces w WHERE w.id=a.workspace_id), a.model, a.tokens_in, a.tokens_out, a.cost_micro, a.ms, a.error
+	args := append(aiArgs(r), q.Get("errors"), before)
+	rows, err := s.db.Query(r.Context(), `SELECT a.id, a.created_at, a.kind, coalesce(nullif(c.display_name,''),c.handle,''), coalesce(nullif(u.name,''),u.email,''), (SELECT name FROM crm_workspaces w WHERE w.id=a.workspace_id), a.model, a.tokens_in, a.tokens_out, a.cost_micro, a.ms, a.error
 		FROM crm_ai_calls a LEFT JOIN crm_creators c ON c.id=a.creator_id LEFT JOIN crm_users u ON u.id=a.user_id
-		WHERE ($1='' OR a.workspace_id::text=$1) AND ($2='' OR a.kind=$2) AND ($3='' OR a.error<>'') AND ($4=0 OR a.id<$4)
-		ORDER BY a.id DESC LIMIT 50`, q.Get("ws"), q.Get("kind"), q.Get("errors"), before)
+		WHERE `+aiWhere+` AND ($7='' OR a.error<>'') AND ($8=0 OR a.id<$8)
+		ORDER BY a.id DESC LIMIT 50`, args...)
 	if err != nil {
 		serverError(w, r, err)
 		return

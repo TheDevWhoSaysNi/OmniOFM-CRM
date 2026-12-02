@@ -199,6 +199,7 @@ func (s *Server) routes() http.Handler {
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(s.requireSuperAdmin, limitBody(1<<20))
 				r.Get("/ai/usage", s.aiUsage)
+				r.Get("/ai/filters", s.aiFilters)
 				r.Get("/ai/calls", s.aiCalls)
 				r.Get("/ai/calls/{id}", s.aiCall)
 			})
