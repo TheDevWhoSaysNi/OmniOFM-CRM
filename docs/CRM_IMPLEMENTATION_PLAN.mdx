@@ -170,7 +170,7 @@ Off by default. Needs `OPENROUTER_API_KEY` **and** "AI features" on in workspace
 
 ## Phase 8: Platform super admin (Dec 3)
 
-One page for the platform owner, outside any workspace: **`/admin/ai`**. Access is by email only — list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is **not** a workspace role and gives no workspace powers. Open it by URL; there is no menu link yet. API: `GET /api/crm/admin/ai/{usage,filters,calls,calls/{id}}`.
+One area for the platform owner, outside any workspace: **`/admin/ai`** (AI usage) and **`/admin/audit`** (audit log), with tabs in the admin layout. Access is by email only — list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is **not** a workspace role and gives no workspace powers. Super admins reach it from the CRM account menu → **Super admin**. API: `GET /api/crm/admin/ai/{usage,filters,calls,calls/{id}}` and `GET /api/crm/admin/audit[/filters]`; `/me` returns `superAdmin` for the menu item.
 
 | Feature | Status |
 |---|---|
@@ -182,7 +182,9 @@ One page for the platform owner, outside any workspace: **`/admin/ai`**. Access 
 | **Refresh button** reloads totals, breakdowns, filter choices and the call list in place | ✅ Dec 3 |
 | Prompt and answer text wiped after 14 days (numbers, cost and errors stay); prune loop runs every 6 h | ✅ |
 | Compact layout built with shadcn/ui (`Card`, `Table`, `Select`, `Input`, `Badge`, `Sheet`, `Skeleton`) | ✅ Dec 3 |
-| Workspace-level AI usage for workspace admins | 🟡 endpoints exist (`/w/{ws}/ai/*`) but are not scoped to the workspace yet — do not build a page on them until they filter by `workspace_id` |
+| **Audit log** at `/admin/audit`: every login, invite, role change, connection and vault action with workspace, user, IP and JSON detail; filters by workspace/user/action, refresh and load more | ✅ Dec 3 |
+| Admin layout tabs (AI usage / Audit log) shared by both super-admin pages | ✅ Dec 3 |
+| Workspace-level AI usage for workspace admins | ⬜ not exposed — the AI routes live only under `/admin`; add workspace-scoped routes before building a page |
 
 ---
 

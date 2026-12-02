@@ -50,9 +50,24 @@ func logAICall(ctx context.Context, model, system, user, answer string, in, out 
 const aiWhere = `($1='' OR a.workspace_id::text=$1) AND ($2='' OR a.user_id::text=$2 OR ($2='system' AND a.user_id IS NULL))
 	AND ($3='' OR a.model=$3) AND ($4='' OR a.kind=$4) AND ($5='' OR a.created_at >= $5::date) AND ($6='' OR a.created_at < $6::date + 1)`
 
+// memberOrNil returns the workspace member when the request runs inside /w/{ws}, else nil.
+func memberOrNil(r *http.Request) *Member {
+	m, _ := r.Context().Value(memberKey).(*Member)
+	return m
+}
+
+// aiWs is the workspace filter to enforce: the member's workspace on /w/{ws}/ai/* routes,
+// or the ?ws= choice on the super-admin /admin/ai/* routes.
+func aiWs(r *http.Request) string {
+	if m := memberOrNil(r); m != nil {
+		return m.WorkspaceID
+	}
+	return r.URL.Query().Get("ws")
+}
+
 func aiArgs(r *http.Request) []any {
 	q := r.URL.Query()
-	return []any{q.Get("ws"), q.Get("user"), q.Get("model"), q.Get("kind"), q.Get("from"), q.Get("to")}
+	return []any{aiWs(r), q.Get("user"), q.Get("model"), q.Get("kind"), q.Get("from"), q.Get("to")}
 }
 
 // GET /admin/ai/usage — cards for 24h / 7d / 30d (other filters apply), and breakdowns for the chosen dates (default 30 days).
@@ -102,11 +117,12 @@ func (s *Server) aiUsage(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// GET /admin/ai/filters — choices for the filter bar.
+// GET /admin/ai/filters — choices for the filter bar. A workspace member only sees their workspace.
 func (s *Server) aiFilters(w http.ResponseWriter, r *http.Request) {
+	ws := aiWs(r)
 	pairs := func(q string) []map[string]string {
 		out := []map[string]string{}
-		rows, err := s.db.Query(r.Context(), q)
+		rows, err := s.db.Query(r.Context(), q, ws)
 		if err != nil {
 			return out
 		}
@@ -120,9 +136,9 @@ func (s *Server) aiFilters(w http.ResponseWriter, r *http.Request) {
 		return out
 	}
 	writeJSON(w, 200, map[string]any{
-		"workspaces": pairs(`SELECT id::text, name FROM crm_workspaces WHERE id IN (SELECT workspace_id FROM crm_ai_calls) ORDER BY name`),
-		"users":      pairs(`SELECT id::text, coalesce(nullif(name,''),email) FROM crm_users WHERE id IN (SELECT user_id FROM crm_ai_calls) ORDER BY 2`),
-		"models":     pairs(`SELECT DISTINCT model, model FROM crm_ai_calls WHERE model<>'' ORDER BY 1`),
+		"workspaces": pairs(`SELECT id::text, name FROM crm_workspaces WHERE ($1='' OR id::text=$1) AND id IN (SELECT workspace_id FROM crm_ai_calls) ORDER BY name`),
+		"users":      pairs(`SELECT id::text, coalesce(nullif(name,''),email) FROM crm_users WHERE id IN (SELECT user_id FROM crm_ai_calls WHERE ($1='' OR workspace_id::text=$1)) ORDER BY 2`),
+		"models":     pairs(`SELECT DISTINCT model, model FROM crm_ai_calls WHERE model<>'' AND ($1='' OR workspace_id::text=$1) ORDER BY 1`),
 	})
 }
 
@@ -154,12 +170,22 @@ func (s *Server) aiCalls(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"calls": out})
 }
 
-// GET /w/{ws}/ai/calls/{id} — one call with the full prompt and answer.
+// GET /admin/ai/calls/{id} — one call with the full prompt and answer. A workspace member can
+// only read calls that belong to their workspace.
 func (s *Server) aiCall(w http.ResponseWriter, r *http.Request) {
-	var sys, usr, ans, conv string
-	err := s.db.QueryRow(r.Context(), `SELECT prompt_system, prompt_user, answer, coalesce(conversation_id::text,'') FROM crm_ai_calls WHERE id=$1`,
-		chi.URLParam(r, "id")).Scan(&sys, &usr, &ans, &conv)
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
 	if err != nil {
+		fail(w, 404, "not found")
+		return
+	}
+	q := `SELECT prompt_system, prompt_user, answer, coalesce(conversation_id::text,'') FROM crm_ai_calls WHERE id=$1`
+	args := []any{id}
+	if m := memberOrNil(r); m != nil {
+		q += ` AND workspace_id=$2`
+		args = append(args, m.WorkspaceID)
+	}
+	var sys, usr, ans, conv string
+	if err := s.db.QueryRow(r.Context(), q, args...).Scan(&sys, &usr, &ans, &conv); err != nil {
 		fail(w, 404, "not found")
 		return
 	}
@@ -174,16 +200,23 @@ func (s *Server) pruneAICalls() {
 	}
 }
 
-// superAdmin: platform owners listed in SUPER_ADMIN_EMAILS (comma separated). Not a workspace role.
+// isSuperAdmin: platform owners listed in SUPER_ADMIN_EMAILS (comma separated). Not a workspace role.
+func isSuperAdmin(email string) bool {
+	email = strings.ToLower(email)
+	for _, e := range strings.Split(os.Getenv("SUPER_ADMIN_EMAILS"), ",") {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" && e == email {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) requireSuperAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		email := strings.ToLower(currentUser(r).Email)
-		for _, e := range strings.Split(os.Getenv("SUPER_ADMIN_EMAILS"), ",") {
-			if e = strings.ToLower(strings.TrimSpace(e)); e != "" && e == email {
-				next.ServeHTTP(w, r)
-				return
-			}
+		if !isSuperAdmin(currentUser(r).Email) {
+			fail(w, 403, "super admin only")
+			return
 		}
-		fail(w, 403, "super admin only")
+		next.ServeHTTP(w, r)
 	})
 }

@@ -3,7 +3,7 @@
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import {
-  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, UserSearch, Plug, Settings, Split, Star, Users,
+  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, ShieldCheck, UserSearch, Plug, Settings, Split, Star, Users,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -22,7 +22,7 @@ import { useChatbotCredits } from "@/hooks/use-credits"
 export function AppSidebar({ ws }: { ws: string }) {
   const pathname = usePathname()
   const router = useRouter()
-  const { user, workspace, workspaces, reload } = useWorkspace()
+  const { user, workspace, workspaces, superAdmin, reload } = useWorkspace()
   const credits = useChatbotCredits()
   const toggleShift = async () => {
     await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !workspace.onShift } }).catch(() => {})
@@ -179,6 +179,9 @@ export function AppSidebar({ ws }: { ws: string }) {
                 <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
+                {superAdmin && (
+                  <DropdownMenuItem asChild><Link href="/admin/ai"><ShieldCheck /> Super admin</Link></DropdownMenuItem>
+                )}
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={logout}><LogOut /> Log out</DropdownMenuItem>
               </DropdownMenuContent>

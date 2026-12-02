@@ -63,7 +63,7 @@ These replace any older note below that disagrees with them. They apply to the i
   - Auth & Invites: `/login`, `/signup`, `/forgot-password`, `/reset-password`, `/invites/[token]`
   - Setup: `/crm/new` (create agency or solo creator workspace), `/crm/[ws]/connections` (connect platforms, chatbots, and agency services)
   - Workspace: `/crm/[ws]` (Overview & Earnings), `/crm/[ws]/inbox` (Unified Chatting UI), `/crm/[ws]/creators`, `/crm/[ws]/vault`, `/crm/[ws]/campaigns` (Scripts & Mass DMs), `/crm/[ws]/schedule`, `/crm/[ws]/analytics`, `/crm/[ws]/spenders`, `/crm/[ws]/messages-dashboard`, `/crm/[ws]/links`, `/crm/[ws]/team`, `/crm/[ws]/billing`, `/crm/[ws]/tip-credit`, `/crm/[ws]/settings`
-  - Platform super admin (outside a workspace): `/admin/ai` (every AI call, cost, prompt and answer)
+  - Platform super admin (outside a workspace): `/admin/ai` (every AI call, cost, prompt and answer) and `/admin/audit` (logins, invites, roles, connections, vault)
 
 ---
 
@@ -148,13 +148,20 @@ Categorized sales scripts (`/` shortcuts inside chat), fan segments (`All`, `Spe
 - **CRM subscription billing:** **On hold** for the pilot (Ryan, 2026-11-27).
 - **Chatbot credits visibility:** When `OmniOFM-Chatbot` is linked, display the agency's live credit balance, usage from the entitlement service, and **usage per creator** (bot replies × `CREDITS_PER_MESSAGE`); agencies are responsible for keeping credits funded.
 
-### F9 — Platform Super Admin: AI Usage (`/admin/ai`)
-One page for the platform owner, outside every workspace. Access is by email only: list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is not a workspace role and gives no workspace powers.
+### F9 — Platform Super Admin: AI Usage & Audit (`/admin/ai`, `/admin/audit`)
+One area for the platform owner, outside every workspace. Access is by email only: list the owner in `SUPER_ADMIN_EMAILS` (comma separated) in `apps/api/.env`. It is not a workspace role and gives no workspace powers. Reach it from the CRM account menu → **Super admin** (shown only when `/me` reports `superAdmin`).
+
+**AI usage (`/admin/ai`)**
 - **Every CRM AI call is logged:** workspace, user (or background job), creator, chat, type, model, tokens in/out, cost, duration, error, and the full system/user prompt and answer.
 - **Totals** for 24 h, 7 days and 30 days (calls, tokens, cost, errors); **breakdowns** by user, workspace, type, model and creator, plus a calls-per-day chart.
 - **Filters:** workspace, user (including background jobs), model, type, date range, and errors only. Click a call to read its full prompt and answer.
 - **Refresh** reloads totals, breakdowns, filter choices and the call list in place.
 - **Privacy:** prompt and answer text is deleted after 14 days; counts, cost and errors stay. Prune runs every 6 h.
+
+**Audit log (`/admin/audit`)**
+- Reads `crm_audit_log`: logins, 2FA, invites, role changes, connection changes, vault uploads/deletes, tip overrides, billing checkout and workspace create/delete, with workspace, user, IP and JSON detail.
+- Filters by workspace, user and action; click a row for the full detail; refresh and load more.
+- Read-only by design — audit rows are never edited or deleted from the UI.
 
 ---
 
@@ -180,6 +187,7 @@ One page for the platform owner, outside every workspace. Access is by email onl
 | `/crm/[ws]/tip-credit` | Tip-credit overrides sent to the QC bridge | Admin+ |
 | `/crm/[ws]/settings` | Workspace settings, default bot-kill rules & danger zone | Owner / Admin |
 | `/admin/ai` | Platform super admin: every AI call across all workspaces, cost, prompt and answer | `SUPER_ADMIN_EMAILS` (not a workspace role) |
+| `/admin/audit` | Platform super admin: read-only audit trail (logins, invites, roles, connections, vault) with filters | `SUPER_ADMIN_EMAILS` (not a workspace role) |
 
 ---
 

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button"
 import { api, ApiError, type User, type Workspace } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
 
-type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; reload: () => void }
+type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; superAdmin: boolean; reload: () => void }
 
 const WorkspaceContext = createContext<Ctx | null>(null)
 export function useWorkspace() {
@@ -49,7 +49,7 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
     const load = async () => {
       const fetchBoth = () =>
         Promise.all([
-          api<{ user: User; workspaces: Workspace[] }>("/me", { signal: ctrl.signal }),
+          api<{ user: User; workspaces: Workspace[]; superAdmin?: boolean }>("/me", { signal: ctrl.signal }),
           api<Workspace>(`/w/${encodeURIComponent(ws)}`, { signal: ctrl.signal }),
         ])
       try {
@@ -66,7 +66,7 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
     load()
       .then(([me, workspace]) => {
         if (ctrl.signal.aborted) return
-        setState({ status: "ready", ws, ctx: { user: me.user, workspaces: me.workspaces, workspace } })
+        setState({ status: "ready", ws, ctx: { user: me.user, workspaces: me.workspaces, superAdmin: !!me.superAdmin, workspace } })
       })
       .catch(async (e) => {
         if (ctrl.signal.aborted) return

@@ -202,6 +202,8 @@ func (s *Server) routes() http.Handler {
 				r.Get("/ai/filters", s.aiFilters)
 				r.Get("/ai/calls", s.aiCalls)
 				r.Get("/ai/calls/{id}", s.aiCall)
+				r.Get("/audit", s.auditList)
+				r.Get("/audit/filters", s.auditFilters)
 			})
 			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/setup", s.twoFASetup)
 			r.With(limitBody(1<<20), rateLimit(20, 10)).Post("/me/2fa/enable", s.twoFAEnable)
