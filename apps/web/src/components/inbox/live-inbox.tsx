@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
+import { AlertTriangle, ArrowDownUp, Bell, BellOff, Bot, Cake, CheckCheck, ChevronDown, Copy, DollarSign, FileText, Image as ImageIcon, Languages, Lightbulb, Loader2, MessageSquare, Mic, PanelRight, Paperclip, Reply, ScanEye, UserRound, Search, Send, Smile, Sparkles, Star, StickyNote, Tag, X } from "lucide-react"
 import { toast } from "sonner"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
@@ -266,6 +266,15 @@ export function LiveInbox() {
   const [quote, setQuote] = useState("") // quoted reply: the fan message being answered
   const [sending, setSending] = useState(false)
   const [mobileChat, setMobileChat] = useState(false)
+  // Fan info strips above the messages can be collapsed; always closed when a chat opens.
+  const [infoClosed, setInfoClosed] = useState(true)
+  const toggleInfo = () => setInfoClosed((v) => !v)
+  // Hide the phone bottom tabs while a chat is open so the composer has room.
+  useEffect(() => {
+    if (mobileChat) document.body.dataset.chatOpen = "1"
+    else delete document.body.dataset.chatOpen
+    return () => { delete document.body.dataset.chatOpen }
+  }, [mobileChat])
   const [showFan, setShowFan] = useState(true)
   const [previewUrl, setPreviewUrl] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -276,6 +285,7 @@ export function LiveInbox() {
   const [loadingOlder, setLoadingOlder] = useState(false)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
+  useEffect(() => { setInfoClosed(true) }, [activeId]) // each chat opens with fan info collapsed
   // AI fan memory (built in the background by the API) for the open chat.
   const [memory, setMemory] = useState<FanMemory | null>(null)
   const loadMemory = useCallback((id: string) => {
@@ -706,12 +716,12 @@ export function LiveInbox() {
   const subsCount = (list ?? []).filter((c) => c.insights?.status === "subscriber").length
 
   return (
-    <div className="flex h-svh min-w-0">
+    <div className="flex h-[calc(100svh-var(--tabs-h))] min-w-0">
       <CreatorRail />
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r md:flex md:w-72 lg:w-80", mobileChat ? "hidden" : "flex")}>
         {/* List header: search · Inbox + actions · filter chips + smart list */}
-        <div className="space-y-2 border-b px-3 pt-2.5 pb-2">
+        <div className="order-first space-y-2 border-b px-3 pt-2.5 pb-2">
           <div className="flex items-center gap-1.5">
             <SidebarTrigger className="size-8 shrink-0" />
             <div className="relative min-w-0 flex-1">
@@ -840,7 +850,8 @@ export function LiveInbox() {
             })()
           )}
         </ScrollArea>
-        <div className="grid shrink-0 grid-cols-2 gap-1 border-t p-1.5">
+        {/* On phones these sit at the top so they don't stack on the app's bottom tabs */}
+        <div className="order-first grid shrink-0 grid-cols-2 gap-1 border-b p-1.5 md:order-none md:border-t md:border-b-0">
           <button type="button" onClick={() => setListTab("messages")}
             className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
               listTab === "messages" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
@@ -991,7 +1002,7 @@ export function LiveInbox() {
             })()}
 
             {/* Small screens: fan summary on top of the messages (the side panel is hidden below xl) */}
-            <div className="xl:hidden">
+            <div className={cn("xl:hidden", infoClosed && memory?.aiEnabled && (memory.summary || memory.status === "building") && "hidden")}>
               <FanSummaryBar name={fanLabel(active)} avatarUrl={active.fanAvatarUrl} insights={active.insights ?? null}
                 totalSpendCents={active.totalSpendCents} tags={active.tags} onOpen={() => setProfileSheet(true)} />
             </div>
@@ -1009,17 +1020,18 @@ export function LiveInbox() {
             )}
 
             {memory?.aiEnabled && (memory.summary || memory.status === "building") && (
-              // AI summary of the fan, always visible above the messages.
-              <div className="flex items-start gap-2 border-b bg-brand/5 px-4 py-2 text-xs">
+              // AI summary of the fan; click to collapse to one line (also hides the spend bar on small screens).
+              <button type="button" onClick={toggleInfo} title={infoClosed ? "Show fan info" : "Hide fan info"} className="flex w-full items-start gap-2 border-b bg-brand/5 px-4 py-2 text-left text-xs">
                 <Sparkles className="mt-0.5 size-3.5 shrink-0 text-brand" />
-                <div className="min-w-0 flex-1">
+                <div className={cn("min-w-0 flex-1", infoClosed && "truncate")}>
                   {memory.summary
                     ? <span>{memory.summary}</span>
                     : <span className="text-muted-foreground">AI is reading this chat…</span>}
                   {memory.activeHours && <span className="text-muted-foreground"> · Usually active {memory.activeHours}</span>}
-                  {memory.facts.warnings && <div className="mt-0.5 text-amber-700 dark:text-amber-300">⚠ {memory.facts.warnings}</div>}
+                  {memory.facts.warnings && !infoClosed && <div className="mt-0.5 text-amber-700 dark:text-amber-300">⚠ {memory.facts.warnings}</div>}
                 </div>
-              </div>
+                <ChevronDown className={cn("mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform", !infoClosed && "rotate-180")} />
+              </button>
             )}
             {warning && (
               <div className="flex items-center gap-2 border-b bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">

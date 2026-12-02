@@ -149,3 +149,9 @@
 .font-data { font-family: var(--font-data), ui-monospace, monospace; font-variant-numeric: tabular-nums; }
 @keyframes feed-in { from { transform: translateY(-6px); opacity: .4 } to { transform: none; opacity: 1 } }
 @media (prefers-reduced-motion: reduce) { .landing * { animation: none !important; } }
+
+/* Phone bottom tabs: height reserved under the page; 0 on desktop and while a chat is open */
+:root { --tabs-h: calc(3.5rem + env(safe-area-inset-bottom)); }
+@media (min-width: 768px) { :root { --tabs-h: 0px; } }
+body[data-chat-open] { --tabs-h: 0px; }
+body[data-chat-open] .bottom-tabs { display: none; }

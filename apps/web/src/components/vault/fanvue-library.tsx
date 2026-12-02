@@ -63,7 +63,7 @@ export function FanvueLibrary({ base, creatorId, label, type, usage, folder, que
       {error && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">{error}{!/reconnect/i.test(error) && ". If this creator was connected before the vault update, reconnect it on the Connections page."}</div>}
       {!error && !loading && shown.length === 0 && <p className="text-center text-sm text-muted-foreground">Nothing else in {label}&apos;s Fanvue vault matches.</p>}
       {shown.length > 0 && <div className="text-sm font-medium text-muted-foreground">On Fanvue · {label}</div>}
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
         {shown.map((it) => (
           <Card key={it.id} className="gap-0 overflow-hidden py-0">
             <div className="relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-muted">
@@ -75,7 +75,7 @@ export function FanvueLibrary({ base, creatorId, label, type, usage, folder, que
               <Badge variant="secondary" className="absolute top-2 left-2 capitalize">{it.mediaType === "document" ? "PDF" : it.mediaType}</Badge>
               {it.priceCents > 0 && <Badge className="absolute top-2 right-2">${(it.priceCents / 100).toFixed(2)}</Badge>}
             </div>
-            <div className="flex items-center justify-between gap-2 p-3">
+            <div className="flex min-w-0 items-center justify-between gap-2 p-2 sm:p-3">
               <span className="truncate text-sm font-medium">{it.name || "Untitled"}</span>
               <span className="flex shrink-0">
                 <Button variant="ghost" size="icon" className="size-7" onClick={() => setEditing(it)}><Pencil /></Button>

@@ -187,42 +187,42 @@ export default function VaultPage() {
       </PageHeader>
       <PageBody>
         <div className="flex flex-wrap items-center gap-2">
-          <Tabs value={type} onValueChange={setType}><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="image">Photos</TabsTrigger><TabsTrigger value="video">Videos</TabsTrigger><TabsTrigger value="audio">Audio</TabsTrigger><TabsTrigger value="document">PDF</TabsTrigger></TabsList></Tabs>
+          <Tabs value={type} onValueChange={setType} className="w-full overflow-x-auto sm:w-auto"><TabsList><TabsTrigger value="all">All</TabsTrigger><TabsTrigger value="image">Photos</TabsTrigger><TabsTrigger value="video">Videos</TabsTrigger><TabsTrigger value="audio">Audio</TabsTrigger><TabsTrigger value="document">PDF</TabsTrigger></TabsList></Tabs>
           {(
             <Select value={creator} onValueChange={setCreator}>
-              <SelectTrigger className="w-44"><SelectValue /></SelectTrigger>
+              <SelectTrigger className="min-w-0 flex-1 sm:w-44 sm:flex-none"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="all">All creators</SelectItem>{creators.map((c) => <SelectItem key={c.id} value={c.id}>{c.displayName}</SelectItem>)}</SelectContent>
             </Select>
           )}
           {showFanvue && (
             <>
               <Select value={usage} onValueChange={setUsage}>
-                <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none"><SelectValue /></SelectTrigger>
                 <SelectContent>{USAGE.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}</SelectContent>
               </Select>
               {creator !== "all" && (
                 <Select value={folder} onValueChange={setFolder}>
-                  <SelectTrigger className="w-36"><SelectValue /></SelectTrigger>
+                  <SelectTrigger className="min-w-0 flex-1 sm:w-36 sm:flex-none"><SelectValue /></SelectTrigger>
                   <SelectContent><SelectItem value="all">All folders</SelectItem>{folders.map((f) => <SelectItem key={f} value={f}>{f}</SelectItem>)}</SelectContent>
                 </Select>
               )}
             </>
           )}
-          <div className="relative ml-auto">
+          <div className="relative w-full sm:ml-auto sm:w-64">
             <Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" />
-            <Input placeholder="Search by tag or title" className="w-64 pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input placeholder="Search by tag or title" className="w-full pl-8" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
         </div>
         {!storage && <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm">Media storage (Cloudflare R2) isn&apos;t configured on the server, so uploads are disabled.</div>}
-        <div className="flex items-center gap-2 rounded-lg border bg-muted/40 px-4 py-3 text-sm text-muted-foreground">
-          <Lock className="size-4" /> Chatters can preview media but can&apos;t download raw files. Preview links expire after 5 minutes.
+        <div className="flex items-start gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground sm:items-center sm:px-4 sm:py-3 sm:text-sm">
+          <Lock className="mt-0.5 size-4 shrink-0 sm:mt-0" /> Chatters can preview media but can&apos;t download raw files. Preview links expire after 5 minutes.
         </div>
         {fanvueOnly ? null : loading ? (
           <Loader2 className="mx-auto size-5 animate-spin text-muted-foreground" />
         ) : shown.length === 0 ? (
           showFanvue && fanvueCreators.length > 0 ? null : <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">{assets.length ? "Nothing matches your filters." : "No media yet."}</p>
         ) : (
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 md:grid-cols-3 xl:grid-cols-4">
             {shown.map((v, i) => (
               <Card key={v.id} className="group gap-0 overflow-hidden py-0">
                 <div className={`relative flex aspect-[4/3] items-center justify-center overflow-hidden bg-gradient-to-br ${gradients[i % gradients.length]}`} {...noSave}>
@@ -243,9 +243,9 @@ export default function VaultPage() {
                   {(v.creatorId || v.onFanvue) && <Badge variant="outline" className="absolute bottom-2 left-2 bg-background/80">{v.onFanvue ? "On Fanvue" : "Syncing…"}</Badge>}
                   {v.priceCents > 0 && <Badge className="absolute top-2 right-2">${(v.priceCents / 100).toFixed(2)}</Badge>}
                 </div>
-                <div className="space-y-2 p-3">
+                <div className="min-w-0 space-y-2 p-2 sm:p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-medium">{v.title}</span>
+                    <span className="min-w-0 truncate text-sm font-medium sm:text-base">{v.title}</span>
                     {canManage && (
                       <div className="flex shrink-0 gap-0.5">
                         <Button size="icon" variant="ghost" className="size-7" onClick={() => setEditing(v)}><Pencil /></Button>
