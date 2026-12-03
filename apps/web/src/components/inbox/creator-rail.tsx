@@ -45,7 +45,7 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
 
   if (variant === "row") {
     return (
-      <div className="-mx-3 flex items-start gap-1 overflow-x-auto px-3 pb-1 [scrollbar-width:none] md:hidden">
+      <div className="-mx-3 flex items-start gap-1 overflow-x-auto px-3 [scrollbar-width:none] md:hidden">
         {items.map((c, i) => {
           const isActive = active === c.id
           const count = c.id === "all" ? total : unread[c.id] ?? 0
