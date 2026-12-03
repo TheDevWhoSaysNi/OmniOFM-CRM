@@ -2,6 +2,7 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
+import type { ElementType } from "react"
 import {
   BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, ShieldCheck, UserSearch, Plug, Settings, Split, Star, Users,
 } from "lucide-react"
@@ -21,6 +22,8 @@ import { clearInboxCache } from "@/lib/inbox-cache"
 import { useWorkspace } from "@/components/workspace-provider"
 import { useChatbotCredits } from "@/hooks/use-credits"
 
+type NavItem = { title: string; url: string; icon: ElementType; min?: "management" | "admin"; badge?: number }
+
 export function AppSidebar({ ws }: { ws: string }) {
   const pathname = usePathname()
   const router = useRouter()
@@ -37,39 +40,39 @@ export function AppSidebar({ ws }: { ws: string }) {
   }
   const base = `/crm/${ws}`
   const subRoute = pathname.startsWith(base) ? pathname.slice(base.length) : ""
+  // Pages a role can't use are hidden from the nav; direct URLs still show the page's own notice.
+  const routeMin: [string, "management" | "admin"][] = [
+    ["/campaigns", "management"], ["/analytics", "management"],
+    ["/messages-dashboard", "management"], ["/spenders", "management"], ["/links", "management"],
+    ["/connections", "admin"], ["/billing", "admin"], ["/tip-credit", "admin"],
+  ]
   const workspaceHref = (target: typeof workspace) => {
     const rank = roleRank[target.role] ?? 0
-    if (subRoute.startsWith("/tip-credit") && rank < roleRank.admin) return `/crm/${target.slug}`
-    if (
-      (subRoute.startsWith("/messages-dashboard") || subRoute.startsWith("/spenders") || subRoute.startsWith("/links")) &&
-      rank < roleRank.management
-    ) {
-      return `/crm/${target.slug}`
-    }
-    return `/crm/${target.slug}${subRoute}`
+    const blocked = routeMin.some(([path, min]) => subRoute.startsWith(path) && rank < roleRank[min])
+    return blocked ? `/crm/${target.slug}` : `/crm/${target.slug}${subRoute}`
   }
+  const rank = roleRank[workspace.role] ?? 0
+  const visible = (list: NavItem[]) => list.filter((i) => !i.min || rank >= roleRank[i.min])
   const groups = [
-    { label: "Workspace", items: [
+    { label: "Workspace", items: visible([
       { title: "Overview", url: base, icon: LayoutDashboard },
       { title: "Inbox", url: `${base}/inbox`, icon: Inbox, badge: 6 },
       { title: "Creators", url: `${base}/creators`, icon: Star },
       { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
-      { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone },
+      { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone, min: "management" },
       { title: "Schedule", url: `${base}/schedule`, icon: CalendarClock },
-      { title: "Analytics", url: `${base}/analytics`, icon: BarChart3 },
-      ...(roleRank[workspace.role] >= roleRank.management ? [
-        { title: "Message dashboard", url: `${base}/messages-dashboard`, icon: MessagesSquare },
-        { title: "Spender report", url: `${base}/spenders`, icon: UserSearch },
-        { title: "Tracking links", url: `${base}/links`, icon: Link2 },
-      ] : []),
-    ]},
-    { label: "Manage", items: [
-      { title: "Connections", url: `${base}/connections`, icon: Plug },
+      { title: "Analytics", url: `${base}/analytics`, icon: BarChart3, min: "management" },
+      { title: "Message dashboard", url: `${base}/messages-dashboard`, icon: MessagesSquare, min: "management" },
+      { title: "Spender report", url: `${base}/spenders`, icon: UserSearch, min: "management" },
+      { title: "Tracking links", url: `${base}/links`, icon: Link2, min: "management" },
+    ])},
+    { label: "Manage", items: visible([
+      { title: "Connections", url: `${base}/connections`, icon: Plug, min: "admin" },
       { title: "Team", url: `${base}/team`, icon: Users },
-      { title: "Billing", url: `${base}/billing`, icon: CreditCard },
-      ...(roleRank[workspace.role] >= roleRank.admin ? [{ title: "Tip credit", url: `${base}/tip-credit`, icon: Split }] : []),
+      { title: "Billing", url: `${base}/billing`, icon: CreditCard, min: "admin" },
+      { title: "Tip credit", url: `${base}/tip-credit`, icon: Split, min: "admin" },
       { title: "Settings", url: `${base}/settings`, icon: Settings },
-    ]},
+    ])},
   ]
 
   return (
