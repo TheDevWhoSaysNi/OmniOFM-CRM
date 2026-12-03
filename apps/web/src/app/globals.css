@@ -142,8 +142,30 @@
   --l-line: #dfe2de;
   --l-accent: #e0407b;
   --l-money: #138a4f;
+  /* Text/line color used on top of --l-ink (inverts in dark mode) */
+  --l-on-ink: #ffffff;
+  --l-on-ink-soft: rgba(255, 255, 255, 0.65);
+  --l-on-ink-line: rgba(255, 255, 255, 0.2);
+  /* Full-width contrast bands stay dark in both modes */
+  --l-band: #121413;
+  --l-band-fg: #ffffff;
+  --l-band-fg-soft: rgba(255, 255, 255, 0.65);
+  --l-band-line: rgba(255, 255, 255, 0.2);
   background: var(--l-bg);
   color: var(--l-ink);
+}
+.dark .landing {
+  --l-bg: oklch(0.16 0.005 160);
+  --l-surface: oklch(0.21 0.006 160);
+  --l-ink: oklch(0.96 0.003 150);
+  --l-muted: oklch(0.72 0.008 160);
+  --l-line: oklch(1 0 0 / 12%);
+  --l-accent: oklch(0.72 0.18 0);
+  --l-money: oklch(0.75 0.14 155);
+  --l-on-ink: oklch(0.18 0.006 160);
+  --l-on-ink-soft: oklch(0.18 0.006 160 / 65%);
+  --l-on-ink-line: oklch(0.18 0.006 160 / 20%);
+  --l-band: oklch(0.21 0.006 160);
 }
 .font-display { font-family: var(--font-display), ui-sans-serif, system-ui, sans-serif; }
 .font-data { font-family: var(--font-data), ui-monospace, monospace; font-variant-numeric: tabular-nums; }

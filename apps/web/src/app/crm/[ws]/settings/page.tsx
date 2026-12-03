@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { TwoFactorCard } from "@/components/two-factor-card"
+import { ThemePicker } from "@/components/theme-toggle"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 
@@ -114,6 +115,11 @@ export default function SettingsPage() {
       <PageHeader title="Settings" />
       <PageBody>
         <div className="mx-auto grid w-full max-w-3xl gap-6">
+          <Card>
+            <CardHeader><CardTitle>Appearance</CardTitle><CardDescription>Pick a theme for this browser. System follows your device setting.</CardDescription></CardHeader>
+            <CardContent><ThemePicker /></CardContent>
+          </Card>
+
           <Card>
             <CardHeader><CardTitle>Workspace</CardTitle><CardDescription>Agency or solo creator mode, URL and timezone.</CardDescription></CardHeader>
             <CardContent className="grid gap-4">

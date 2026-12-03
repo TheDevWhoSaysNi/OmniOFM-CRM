@@ -1456,7 +1456,7 @@ export function LiveInbox() {
                         </div>
                       )}
                       {m.priceCents > 0 && (
-                        <Badge variant="outline" className={cn("text-xs", m.unlocked ? "border-emerald-500/40 text-emerald-700" : "text-muted-foreground")}>
+                        <Badge variant="outline" className={cn("text-xs", m.unlocked ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
                           Pay-to-view {money(m.priceCents)} · {m.unlocked ? "Unlocked" : "Not unlocked"}
                         </Badge>
                       )}

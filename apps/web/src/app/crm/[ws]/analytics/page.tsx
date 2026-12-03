@@ -158,7 +158,7 @@ export default function AnalyticsPage() {
                         <TableCell>{c.messages.toLocaleString()}<Delta now={c.messages} prev={c.prevMessages} /></TableCell>
                         <TableCell>{duration(c.avgReplySec)}<Delta now={c.avgReplySec} prev={c.prevAvgReplySec} lowerIsBetter /></TableCell>
                         <TableCell>{c.hours.toFixed(1)}h<Delta now={c.hours} prev={c.prevHours} /></TableCell>
-                        <TableCell className="text-right">{c.onShift && <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700">On shift</Badge>}</TableCell>
+                        <TableCell className="text-right">{c.onShift && <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">On shift</Badge>}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

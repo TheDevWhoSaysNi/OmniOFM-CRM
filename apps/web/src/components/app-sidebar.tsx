@@ -10,8 +10,10 @@ import {
   SidebarMenuButton, SidebarMenuItem, SidebarRail,
 } from "@/components/ui/sidebar"
 import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuSub,
+  DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { ThemeMenuItems, ThemeToggle } from "@/components/theme-toggle"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { initials } from "@/lib/utils"
 import { api, roleLabel, roleRank } from "@/lib/api"
@@ -142,6 +144,10 @@ export function AppSidebar({ ws }: { ws: string }) {
         ))}
       </SidebarContent>
       <SidebarFooter>
+        <div className="flex items-center justify-between px-2 group-data-[collapsible=icon]:hidden">
+          <span className="text-xs text-muted-foreground">Theme</span>
+          <ThemeToggle className="size-7" />
+        </div>
         {credits !== null && (
           <>
             <Link href={`${base}/billing`} className="mx-1 rounded-lg border bg-sidebar-accent/40 p-3 hover:bg-sidebar-accent group-data-[collapsible=icon]:hidden">
@@ -179,6 +185,10 @@ export function AppSidebar({ ws }: { ws: string }) {
                 <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Theme</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="w-36"><ThemeMenuItems /></DropdownMenuSubContent>
+                </DropdownMenuSub>
                 {superAdmin && (
                   <DropdownMenuItem asChild><Link href="/admin/ai"><ShieldCheck /> Super admin</Link></DropdownMenuItem>
                 )}
