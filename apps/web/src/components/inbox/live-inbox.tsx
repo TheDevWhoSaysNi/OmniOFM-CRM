@@ -980,7 +980,7 @@ export function LiveInbox() {
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
           {/* Phones: the creator row and filters scroll away with the list; md+ keeps them pinned */}
           <div className="md:sticky md:top-0 md:z-10 md:bg-background">
-            <div className="space-y-1.5 border-b px-3 pt-1.5 pb-1.5 md:space-y-2 md:pt-2 md:pb-2">
+            <div className="space-y-1.5 border-b px-3 pt-2 pb-1.5 md:space-y-2 md:pt-2 md:pb-2">
               {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
               <CreatorRail variant="row" />
               <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
