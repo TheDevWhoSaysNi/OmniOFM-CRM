@@ -953,22 +953,22 @@ export function LiveInbox() {
       {showCreatorRail && <CreatorRail />}
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r", listWidthCls, mobileChat ? "hidden" : "flex", showList ? "md:flex" : "md:hidden")}>
-        {/* List header: search · Inbox + actions · filter chips + smart list */}
-        <div className="order-first space-y-2 border-b px-3 pt-2.5 pb-2">
-          <div className="flex items-center gap-1.5">
-            <SidebarTrigger className="size-8 shrink-0" />
-            <div className="relative min-w-0 flex-1">
-              <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
-              <Input placeholder="Search fans…" className="h-8 rounded-lg border-0 bg-muted pl-8 text-xs shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+        {/* List header: phones get one compact row (menu · search · sort · split · notes); md+ keeps the search row above the Inbox title */}
+        <div className="order-first space-y-1.5 border-b px-3 pt-2 pb-1.5 md:space-y-2 md:pt-2.5 md:pb-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 md:basis-full">
+              <SidebarTrigger className="size-8 shrink-0" />
+              <div className="relative min-w-0 flex-1">
+                <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+                <Input placeholder="Search fans…" className="h-8 rounded-lg border-0 bg-muted pl-8 text-xs shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-1 px-0.5">
-            <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
+            <h1 className="sr-only font-display text-lg font-bold tracking-tight md:not-sr-only">Inbox</h1>
             <span title={streaming ? "Live updates connected" : "Background sync active"}
-              className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+              className={cn("hidden size-1.5 shrink-0 rounded-full md:block", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
             <Select value={sort} onValueChange={setSort}>
-              <SelectTrigger size="sm" className="ml-auto h-7 gap-1 border-0 bg-muted px-2 text-xs shadow-none" aria-label="Sort chats">
-                <ArrowDownUp className="size-3" /><SelectValue />
+              <SelectTrigger size="sm" className="h-8 shrink-0 gap-1 border-0 bg-muted px-2 text-xs shadow-none md:ml-auto md:h-7" aria-label="Sort chats">
+                <ArrowDownUp className="size-3" /><span className="hidden md:inline"><SelectValue /></span>
               </SelectTrigger>
               <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
             </Select>
@@ -1090,14 +1090,14 @@ export function LiveInbox() {
           )}
         </ScrollArea>
         {/* On phones these sit at the top so they don't stack on the app's bottom tabs */}
-        <div className="order-first grid shrink-0 grid-cols-2 gap-1 border-b p-1.5 md:order-none md:border-t md:border-b-0">
+        <div className="order-first grid shrink-0 grid-cols-2 gap-1 border-b p-1 md:order-none md:border-t md:border-b-0 md:p-1.5">
           <button type="button" onClick={() => setListTab("messages")}
-            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
+            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1 text-xs font-medium transition-colors md:py-1.5",
               listTab === "messages" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
             <MessageSquare className="size-3.5" />Messages
           </button>
           <button type="button" onClick={() => setListTab("notifications")}
-            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
+            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1 text-xs font-medium transition-colors md:py-1.5",
               listTab === "notifications" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
             <Bell className="size-3.5" />Notifications
             {(() => {
