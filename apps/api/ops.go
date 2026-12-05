@@ -431,6 +431,59 @@ func (s *Server) setShift(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"onShift": in.On})
 }
 
+type ChatterShift struct {
+	ID          string     `json:"id"`
+	UserID      string     `json:"userId"`
+	UserName    string     `json:"userName"`
+	UserEmail   string     `json:"userEmail"`
+	Role        string     `json:"role"`
+	StartedAt   time.Time  `json:"startedAt"`
+	EndedAt     *time.Time `json:"endedAt"`
+	DurationSec int        `json:"durationSec"`
+}
+
+// GET /w/{ws}/shifts?days=30 — clock-in/out shift history (management+ sees all; member sees own).
+func (s *Server) listShifts(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	days := 30
+	switch r.URL.Query().Get("days") {
+	case "7":
+		days = 7
+	case "90":
+		days = 90
+	case "365":
+		days = 365
+	}
+	since := time.Now().AddDate(0, 0, -days)
+	onlySelf := m.Role == "member"
+
+	rows, err := s.db.Query(r.Context(), `
+		SELECT sh.id, sh.user_id, coalesce(NULLIF(u.name,''), u.email), u.email, coalesce(mb.role, 'member'),
+		  sh.started_at, sh.ended_at,
+		  greatest(0, extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at))::int
+		FROM crm_chatter_shifts sh
+		JOIN crm_users u ON u.id = sh.user_id
+		LEFT JOIN crm_workspace_members mb ON mb.workspace_id = sh.workspace_id AND mb.user_id = sh.user_id
+		WHERE sh.workspace_id=$1
+		  AND (sh.started_at >= $2 OR sh.ended_at IS NULL)
+		  AND ($3::boolean = false OR sh.user_id = $4)
+		ORDER BY sh.started_at DESC
+		LIMIT 200`, m.WorkspaceID, since, onlySelf, u.ID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	shifts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ChatterShift, error) {
+		var x ChatterShift
+		return x, row.Scan(&x.ID, &x.UserID, &x.UserName, &x.UserEmail, &x.Role, &x.StartedAt, &x.EndedAt, &x.DurationSec)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"shifts": shifts})
+}
+
 // ---- Analytics / overview ----
 
 // GET /w/{ws}/analytics?days=30 — manager+.

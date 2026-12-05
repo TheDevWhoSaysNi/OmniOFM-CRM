@@ -255,6 +255,7 @@ func (s *Server) routes() http.Handler {
 					r.Put("/conversations/{id}/memory", s.putMemory)
 					r.Post("/conversations/{id}/memory/rebuild", s.rebuildMemory)
 					r.Post("/shift", s.setShift)
+					r.Get("/shifts", s.listShifts)
 					r.Get("/schedule", s.listSchedule)
 					r.Get("/shift-notes", s.listShiftNotes)
 					r.Post("/shift-notes", s.addShiftNote)
