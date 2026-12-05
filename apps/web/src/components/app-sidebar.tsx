@@ -2,10 +2,11 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import type { ElementType } from "react"
+import { useState, type ElementType } from "react"
 import {
-  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, ShieldCheck, UserSearch, Plug, Split, Star,
+  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, Clock, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Palette, Plus, Settings, ShieldCheck, UserSearch, Plug, Split, Star, Users,
 } from "lucide-react"
+import { toast } from "sonner"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
   SidebarMenuButton, SidebarMenuItem, SidebarRail,
@@ -29,9 +30,20 @@ export function AppSidebar({ ws }: { ws: string }) {
   const router = useRouter()
   const { user, workspace, workspaces, superAdmin, reload } = useWorkspace()
   const credits = useChatbotCredits()
+  const [shiftPending, setShiftPending] = useState(false)
   const toggleShift = async () => {
-    await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !workspace.onShift } }).catch(() => {})
-    reload()
+    if (shiftPending) return
+    const next = !workspace.onShift
+    setShiftPending(true)
+    try {
+      await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: next } })
+      reload()
+      toast.success(next ? "Clocked in — shift started" : "Clocked out — shift ended")
+    } catch {
+      toast.error("Could not update shift")
+    } finally {
+      setShiftPending(false)
+    }
   }
   const logout = async () => {
     clearInboxCache()
@@ -172,17 +184,22 @@ export function AppSidebar({ ws }: { ws: string }) {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <SidebarMenuButton size="lg">
-                  <Avatar className="size-8 rounded-lg"><AvatarFallback className="rounded-lg">{initials(user.name || user.email)}</AvatarFallback></Avatar>
+                  <div className="relative">
+                    <Avatar className="size-8 rounded-lg"><AvatarFallback className="rounded-lg">{initials(user.name || user.email)}</AvatarFallback></Avatar>
+                    {workspace.onShift && (
+                      <span title="On shift" className="absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full bg-emerald-500 ring-2 ring-sidebar" />
+                    )}
+                  </div>
                   <div className="grid flex-1 text-left text-sm leading-tight">
                     <span className="truncate font-medium">{user.name || user.email}</span>
-                    <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                    <span className="truncate text-xs text-muted-foreground">{workspace.onShift ? "On shift" : user.email}</span>
                   </div>
                   <ChevronsUpDown className="ml-auto" />
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
-              <DropdownMenuContent side="top" align="start" className="w-56">
+              <DropdownMenuContent side="top" align="start" className="w-60">
                 <DropdownMenuLabel className="p-0 font-normal">
-                  <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
+                  <div className="flex items-center gap-2 px-1.5 py-1.5 text-left text-sm">
                     <Avatar className="size-8 rounded-lg"><AvatarFallback className="rounded-lg">{initials(user.name || user.email)}</AvatarFallback></Avatar>
                     <div className="grid flex-1 text-left text-sm leading-tight">
                       <span className="truncate font-medium">{user.name || user.email}</span>
@@ -191,14 +208,24 @@ export function AppSidebar({ ws }: { ws: string }) {
                   </div>
                 </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
-                <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
-                <DropdownMenuItem asChild><Link href={`${base}/team`}>Team</Link></DropdownMenuItem>
+                <DropdownMenuItem onSelect={toggleShift} disabled={shiftPending} className="justify-between">
+                  <span className="flex items-center gap-2">
+                    <Clock className={workspace.onShift ? "text-emerald-500" : undefined} />
+                    <span>{workspace.onShift ? "Clock out" : "Clock in"}</span>
+                  </span>
+                  <span className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${workspace.onShift ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400" : "bg-muted text-muted-foreground"}`}>
+                    <span className={`size-1.5 rounded-full ${workspace.onShift ? "bg-emerald-500" : "bg-muted-foreground/60"}`} />
+                    {workspace.onShift ? "On shift" : "Off shift"}
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem asChild><Link href={`${base}/settings`}><Settings /> Settings</Link></DropdownMenuItem>
+                <DropdownMenuItem asChild><Link href={`${base}/team`}><Users /> Team</Link></DropdownMenuItem>
                 {rank >= roleRank.admin && (
-                  <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
+                  <DropdownMenuItem asChild><Link href={`${base}/billing`}><CreditCard /> Billing</Link></DropdownMenuItem>
                 )}
                 <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Theme</DropdownMenuSubTrigger>
+                  <DropdownMenuSubTrigger><Palette /> Theme</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="w-36"><ThemeMenuItems /></DropdownMenuSubContent>
                 </DropdownMenuSub>
                 {superAdmin && (
