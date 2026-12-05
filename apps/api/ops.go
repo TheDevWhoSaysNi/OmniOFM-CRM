@@ -424,11 +424,52 @@ func (s *Server) setShift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.On {
-		s.db.Exec(r.Context(), `INSERT INTO crm_chatter_shifts(workspace_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, m.WorkspaceID, u.ID)
+		s.db.Exec(r.Context(), `INSERT INTO crm_chatter_shifts(workspace_id,user_id,last_active_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING`, m.WorkspaceID, u.ID)
 	} else {
 		s.db.Exec(r.Context(), `UPDATE crm_chatter_shifts SET ended_at=now() WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL`, m.WorkspaceID, u.ID)
 	}
 	writeJSON(w, 200, map[string]any{"onShift": in.On})
+}
+
+// POST /w/{ws}/shift/ping — the web app calls this while the chatter is really using it (mouse, keys).
+// onShift:false means there is no open shift (for example it was closed for inactivity), so the app refreshes its state.
+func (s *Server) shiftPing(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	tag, _ := s.db.Exec(r.Context(), `UPDATE crm_chatter_shifts SET last_active_at=now() WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL`, m.WorkspaceID, u.ID)
+	writeJSON(w, 200, map[string]any{"onShift": tag.RowsAffected() > 0})
+}
+
+// idleClockOutMinutes: with no activity for this long, the shift is closed at the last active moment (idle time is not counted).
+const idleClockOutMinutes = 10
+
+func (s *Server) idleShiftLoop(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			rows, err := s.db.Query(ctx, `UPDATE crm_chatter_shifts SET ended_at=coalesce(last_active_at, started_at)
+				WHERE ended_at IS NULL AND coalesce(last_active_at, started_at) < now() - make_interval(mins => $1)
+				RETURNING workspace_id::text, user_id::text`, idleClockOutMinutes)
+			if err != nil {
+				continue
+			}
+			type who struct{ ws, user string }
+			var closed []who
+			for rows.Next() {
+				var x who
+				if rows.Scan(&x.ws, &x.user) == nil {
+					closed = append(closed, x)
+				}
+			}
+			rows.Close()
+			for _, x := range closed {
+				s.notify(x.ws, x.user, "shift", "Clocked out for inactivity", fmt.Sprintf("You had no activity for %d minutes, so your shift was ended at your last activity. Clock in again to continue.", idleClockOutMinutes), "/schedule")
+			}
+		}
+	}
 }
 
 type ChatterShift struct {

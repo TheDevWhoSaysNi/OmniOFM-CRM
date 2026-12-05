@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
-import { useState, type ElementType } from "react"
+import { useEffect, useRef, useState, type ElementType } from "react"
 import {
   BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, Clock, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Palette, Plus, Settings, ShieldCheck, UserSearch, Plug, Split, Star, Users,
 } from "lucide-react"
@@ -45,6 +45,25 @@ export function AppSidebar({ ws }: { ws: string }) {
       setShiftPending(false)
     }
   }
+  // While on shift, tell the server once a minute if the chatter really used the app (mouse, keys, scroll).
+  // The server closes the shift after 10 idle minutes, at the last activity. onShift:false means that happened.
+  const activeRef = useRef(false)
+  useEffect(() => {
+    if (!workspace.onShift) return
+    const mark = () => { activeRef.current = true }
+    const events = ["mousemove", "keydown", "click", "scroll", "touchstart"] as const
+    events.forEach((e) => window.addEventListener(e, mark, { passive: true }))
+    activeRef.current = true
+    const t = setInterval(async () => {
+      if (!activeRef.current) return
+      activeRef.current = false
+      try {
+        const r = await api<{ onShift: boolean }>(`/w/${workspace.slug}/shift/ping`, { method: "POST" })
+        if (!r.onShift) { toast.info("You were clocked out after 10 minutes without activity"); reload() }
+      } catch {}
+    }, 60_000)
+    return () => { events.forEach((e) => window.removeEventListener(e, mark)); clearInterval(t) }
+  }, [workspace.onShift, workspace.slug, reload])
   const logout = async () => {
     clearInboxCache()
     await api("/auth/logout", { method: "POST" }).catch(() => {})
