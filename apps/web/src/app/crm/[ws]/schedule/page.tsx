@@ -35,6 +35,15 @@ const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", 
 const SHORT_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 const WEEK_ORDER = [1, 2, 3, 4, 5, 6, 0]
 
+const weekDateLabel = (weekday: number) => {
+  const now = new Date()
+  const today = now.getDay()
+  const diffToMon = today === 0 ? -6 : 1 - today
+  const offset = weekday === 0 ? 6 : weekday - 1
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diffToMon + offset)
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+}
+
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`
 const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m }
 const slotHours = (startMin: number, endMin: number) => {
@@ -446,7 +455,7 @@ export default function SchedulePage() {
                               : "border-border bg-background text-muted-foreground hover:bg-muted"
                           }`}
                         >
-                          {SHORT_DAYS[d]}
+                          {SHORT_DAYS[d]} <span className={active ? "opacity-85" : "text-muted-foreground/80"}>· {weekDateLabel(d)}</span>
                         </button>
                       )
                     })}
@@ -496,6 +505,7 @@ export default function SchedulePage() {
                         <TableCell>
                           <div className="flex items-center gap-2 font-medium">
                             <span>{DAYS[s.weekday]}</span>
+                            <span className="text-xs font-normal text-muted-foreground">{weekDateLabel(s.weekday)}</span>
                             {s.weekday === today && (
                               <Badge className="h-4 bg-brand px-1.5 text-[10px] text-brand-foreground">Today</Badge>
                             )}
