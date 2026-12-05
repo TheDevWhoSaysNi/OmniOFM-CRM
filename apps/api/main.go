@@ -40,6 +40,7 @@ type Config struct {
 	ChatbotToken  string
 
 	DiscordWebhook string // DISCORD_HANDOFF_WEBHOOK_URL: pilot handoff alerts (Ryan, 2026-11-27)
+	QCWebhook      string // DISCORD_QC_WEBHOOK_URL: missed PPV follow-up and unattended new-subscriber alerts
 
 	EntitlementURL string
 	AdminOnly      bool // CRM_ADMIN_ONLY=true: first test, only owners and admins can open a workspace (Ryan, 2026-11-27)
@@ -73,6 +74,7 @@ func loadConfig() Config {
 		ChatbotWebURL:       strings.TrimRight(os.Getenv("CHATBOT_WEB_URL"), "/"),
 		ChatbotToken:        os.Getenv("CHATBOT_SERVICE_TOKEN"),
 		DiscordWebhook:      os.Getenv("DISCORD_HANDOFF_WEBHOOK_URL"),
+		QCWebhook:           os.Getenv("DISCORD_QC_WEBHOOK_URL"),
 		EntitlementURL:      os.Getenv("ENTITLEMENT_SERVICE_URL"),
 		AdminOnly:           os.Getenv("CRM_ADMIN_ONLY") == "true",
 		EntitlementKey:      os.Getenv("ENTITLEMENT_API_KEY"),
@@ -139,6 +141,7 @@ func main() {
 	go s.autoTagLoop(ctx)
 	go s.campaignLoop(ctx)
 	go s.idleShiftLoop(ctx)
+	go s.qcLoop(ctx)
 	go s.pruneAICalls()
 
 	srv := &http.Server{

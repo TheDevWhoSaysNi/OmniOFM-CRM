@@ -100,7 +100,7 @@ export default function MessagesDashboardPage() {
                           <TableCell><Link href={`/crm/${workspace.slug}/inbox?c=${x.conversationId}`} className="hover:underline">{x.fan}</Link></TableCell>
                           <TableCell className="space-x-1">
                             {x.followedUp ? <Badge variant="outline">Followed up{x.followedBy ? ` by ${x.followedBy}` : ""}</Badge> : <Badge variant="destructive">No follow-up</Badge>}
-                            {x.seen && !x.fanReplied && <Badge variant="outline">Seen, no reply</Badge>}
+                            {x.seen && !x.fanReplied && <Badge variant="outline">Viewed welcome message, no reply</Badge>}
                             {x.fanReplied && <Badge variant="outline">Replied</Badge>}
                           </TableCell>
                         </TableRow>

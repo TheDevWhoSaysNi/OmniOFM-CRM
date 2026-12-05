@@ -648,12 +648,14 @@ func (s *Server) fetchMessagesPage(ctx context.Context, convID string, page int)
 		}
 		price := int64(num(sub(sub(m, "pricing"), "USD"), "price"))
 		unlocked := str(m, "purchasedAt") != ""
-		// Fanvue is the source of truth: refresh media/unlock state on every fetch.
-		batch.Queue(`INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents,price_cents,media_uuids,media_type,gif_url,unlocked,created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		fanRead, _ := m["isRead"].(bool) // Fanvue: the recipient read this message (only meaningful on our outbound messages)
+		// Fanvue is the source of truth: refresh media/unlock state on every fetch. A message never goes back to unread.
+		batch.Queue(`INSERT INTO crm_messages(workspace_id,conversation_id,external_id,sender,text,tip_cents,price_cents,media_uuids,media_type,gif_url,unlocked,created_at,fan_read)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 			ON CONFLICT (conversation_id,external_id) DO UPDATE SET media_uuids=$8, media_type=$9, gif_url=$10, unlocked=$11, price_cents=$7,
+			  fan_read=crm_messages.fan_read OR $13,
 			  text=CASE WHEN crm_messages.text='[media]' THEN $5 ELSE crm_messages.text END`,
-			wsID, convID, str(m, "uuid"), sender, str(m, "text"), tip, price, mediaIDs, mediaType, gif, unlocked, fanvueTime(m))
+			wsID, convID, str(m, "uuid"), sender, str(m, "text"), tip, price, mediaIDs, mediaType, gif, unlocked, fanvueTime(m), fanRead)
 	}
 	if batch.Len() == 0 {
 		return false, nil
@@ -831,6 +833,11 @@ func (s *Server) fanvueWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	typ := str(ev, "type")
+	if typ == "creator.message.read_by_fan" {
+		s.fanReadReceipt(r.Context(), ev)
+		w.WriteHeader(200)
+		return
+	}
 	if typ != "creator.message.received" && typ != "creator.message.sent" {
 		w.WriteHeader(200)
 		return
@@ -878,6 +885,37 @@ func (s *Server) fanvueWebhook(w http.ResponseWriter, r *http.Request) {
 		s.hub.publish(c.ws, event{Type: "message", ID: convID})
 	}
 	w.WriteHeader(200)
+}
+
+// fanReadReceipt: the fan read our messages (creator.message.read_by_fan). Marks every outbound message up to read_at as read,
+// so the QC dashboard knows exactly when a new subscriber viewed the welcome message.
+func (s *Server) fanReadReceipt(ctx context.Context, ev obj) {
+	d := sub(ev, "data")
+	creatorExt, fanExt := str(sub(d, "creator"), "uuid"), str(sub(d, "fan"), "uuid")
+	if creatorExt == "" || fanExt == "" {
+		return
+	}
+	readAt := time.Now()
+	if t, err := time.Parse(time.RFC3339, str(d, "read_at")); err == nil {
+		readAt = t
+	}
+	rows, err := s.db.Query(ctx, `UPDATE crm_messages x SET fan_read=true
+		FROM crm_conversations v JOIN crm_creators c ON c.id=v.creator_id
+		WHERE x.conversation_id=v.id AND c.external_id=$1 AND v.fan_external_id=$2
+		  AND x.sender<>'fan' AND NOT x.fan_read AND x.created_at <= $3
+		RETURNING v.id::text, v.workspace_id::text`, creatorExt, fanExt, readAt.Add(5*time.Second))
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var conv, ws string
+		if rows.Scan(&conv, &ws) == nil && !seen[conv] {
+			seen[conv] = true
+			s.hub.publish(ws, event{Type: "conversation", ID: conv})
+		}
+	}
+	rows.Close()
 }
 
 func verifyFanvueSig(raw []byte, header, secret string) bool {

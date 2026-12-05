@@ -867,7 +867,7 @@ func (s *Server) messagesQC(w http.ResponseWriter, r *http.Request) {
 	}
 	rows, err = s.db.Query(r.Context(), `
 		SELECT v.id, c.display_name, coalesce(nullif(v.fan_name,''),v.fan_handle), j.at,
-		  coalesce(v.fan_last_seen_at > j.at, false),
+		  EXISTS(SELECT 1 FROM crm_messages o WHERE o.conversation_id=v.id AND o.sender<>'fan' AND o.created_at >= j.at AND o.fan_read), -- Fanvue read receipt
 		  EXISTS(SELECT 1 FROM crm_messages f WHERE f.conversation_id=v.id AND f.sender='fan' AND f.created_at >= j.at),
 		  h.id IS NOT NULL, coalesce(nullif(u.name,''),u.email,'')
 		FROM crm_conversations v
