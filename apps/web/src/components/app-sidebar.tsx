@@ -4,7 +4,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import type { ElementType } from "react"
 import {
-  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, CreditCard, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, ShieldCheck, UserSearch, Plug, Settings, Split, Star, Users,
+  BarChart3, Bot, CalendarClock, Check, ChevronsUpDown, Image as ImageIcon, Inbox, Link2, LayoutDashboard, LogOut, Megaphone, MessagesSquare, Plus, ShieldCheck, UserSearch, Plug, Split, Star,
 } from "lucide-react"
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuBadge,
@@ -68,12 +68,9 @@ export function AppSidebar({ ws }: { ws: string }) {
     ])},
     { label: "Manage", items: visible([
       { title: "Connections", url: `${base}/connections`, icon: Plug, min: "admin" },
-      { title: "Team", url: `${base}/team`, icon: Users },
-      { title: "Billing", url: `${base}/billing`, icon: CreditCard, min: "admin" },
       { title: "Tip credit", url: `${base}/tip-credit`, icon: Split, min: "admin" },
-      { title: "Settings", url: `${base}/settings`, icon: Settings },
     ])},
-  ]
+  ].filter((g) => g.items.length > 0)
 
   return (
     <Sidebar collapsible="icon">
@@ -197,7 +194,9 @@ export function AppSidebar({ ws }: { ws: string }) {
                 <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/team`}>Team</Link></DropdownMenuItem>
-                <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
+                {rank >= roleRank.admin && (
+                  <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
+                )}
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>Theme</DropdownMenuSubTrigger>
                   <DropdownMenuSubContent className="w-36"><ThemeMenuItems /></DropdownMenuSubContent>
