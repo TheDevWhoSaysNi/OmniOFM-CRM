@@ -47,11 +47,10 @@ Built, only type-checked and partly tested in the browser. Click through before 
 
 ## Notifications (added Dec 5)
 
-Built: in-app CRM bell + email for assignment, invite accepted, role change, inbox split, bot pause/resume and handoff (see `BACKEND_PLAN.md`).
+Built: in-app CRM bell + email for assignment, invite accepted, role change, inbox split, bot pause/resume and handoff, shift notes, member removed or left, ownership transfer, impersonation, connection broke, low credits and scheduled campaign done (see `BACKEND_PLAN.md`).
 
 To do:
-- Only "creator assigned" has been checked end to end. Test the rest with test accounts (they email real people and change live chats): unassign, invite accepted, role change, split, pause/resume, handoff.
+- Only "creator assigned" has been checked end to end. Test the rest with test accounts (they email real people and change live chats): unassign, invite accepted, role change, split, pause/resume, handoff, shift note, removal, transfer, impersonation, connection broke, low credits, campaign.
 - Decide with Ryan which chat events should reach another person (reply, new message, tip, note). Skip high-volume ones.
-- In-app items for removed member and impersonation started.
 - Replace the 20 s refresh with the live stream; add per-member mute settings.
 - Exit from impersonation sends the browser to the login page instead of back to the owner.

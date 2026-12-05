@@ -106,8 +106,15 @@ Out of scope (per `PRODUCT_BOUNDARIES.md`): LLM auto-reply, heat scoring, per-me
 | Inbox split | Each chatter, with their chat count |
 | Bot paused / resumed by a chatter | The fan's chatter, else the creator's assigned members |
 | Bot hands a chat to a human | The creator's assigned members |
+| Shift hand-over note added | Everyone else in the workspace (in-app only) |
+| Member removed or left | Owners and admins (the removed person gets the email) |
+| Ownership transferred | The new owner (in-app; the role email already exists) |
+| "View as" (impersonation) started | The user being viewed (in-app + email) |
+| Connection stopped syncing | Owners and admins, once a day per connection (not for shutdown or timeouts) |
+| Chatbot credits under 500 | Owners and admins, once a day (checked every 30 min) |
+| Scheduled campaign finished | The person who created it (in-app) |
 
-- Not built yet: removed from workspace (email only today), impersonation started, chatter replies, new fan messages, tips, notes, instant push (SSE), per-member mute settings.
+- Not built yet: chatter replies, new fan messages, tips, instant push (SSE), per-member mute settings, tip override and settings-change alerts (ask Ryan first).
 
 **Checks**
 - Go tests for: cross-workspace access denied, chatter scoping, role guards, CSRF rejection. Run `govulncheck` + `gosec` before release.

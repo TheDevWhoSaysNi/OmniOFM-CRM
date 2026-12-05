@@ -228,6 +228,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "member.remove", map[string]any{"userId": target, "self": self})
+	go s.notifyMemberGone(m.WorkspaceID, u.ID, target, displayName(u.Name, u.Email), self)
 	if !self {
 		var email, name, wsName string
 		if err := s.db.QueryRow(r.Context(), `SELECT u.email, coalesce(nullif(u.name,''),u.email), w.name
@@ -304,6 +305,7 @@ func (s *Server) transferOwnership(w http.ResponseWriter, r *http.Request) {
 		Scan(&email, &name, &wsName, &slug); err == nil {
 		s.roleMail(name, email, wsName, slug, "admin", "owner", displayName(u.Name, u.Email))
 	}
+	s.notifyInApp(m.WorkspaceID, in.UserID, "ownership", "You are now the owner", "Ownership was transferred to you by "+displayName(u.Name, u.Email), "/settings")
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

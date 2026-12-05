@@ -340,6 +340,7 @@ func (s *Server) syncConnection(ctx context.Context, connID string) {
 	if err != nil {
 		log.Printf("sync %s: %v", connID, err)
 		s.db.Exec(ctx, `UPDATE crm_service_connections SET status='error', last_error=$2 WHERE id=$1`, connID, truncate(err.Error(), 200))
+		s.notifyConnectionBroke(ctx, connID, truncate(err.Error(), 120))
 		return
 	}
 	s.db.Exec(ctx, `UPDATE crm_service_connections SET status='connected', last_error='', last_synced_at=now() WHERE id=$1`, connID)

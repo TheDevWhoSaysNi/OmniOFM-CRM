@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -198,4 +202,134 @@ func (s *Server) notifyChatPeople(wsID, actorID string, c *Conversation, kind, t
 			s.notify(wsID, id, kind, title, body, "/inbox?c="+c.ID)
 		}
 	}
+}
+
+func trim(s string, n int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return string(r)
+}
+
+func (s *Server) memberIDs(ctx context.Context, wsID, roles string) []string {
+	rows, err := s.db.Query(ctx, `SELECT user_id::text FROM crm_workspace_members WHERE workspace_id=$1 AND ($2='' OR role = ANY(string_to_array($2,',')))`, wsID, roles)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
+// notifyAdmins tells owners and admins. The same title is not repeated within `quiet`.
+func (s *Server) notifyAdmins(ctx context.Context, wsID, kind, title, body, link string, quiet time.Duration, skipUser string) {
+	var dup bool
+	s.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM crm_notifications WHERE workspace_id=$1 AND kind=$2 AND title=$3 AND created_at > now() - make_interval(secs => $4))`,
+		wsID, kind, title, quiet.Seconds()).Scan(&dup)
+	if dup {
+		return
+	}
+	for _, id := range s.memberIDs(ctx, wsID, "owner,admin") {
+		if id != skipUser {
+			s.notify(wsID, id, kind, title, body, link)
+		}
+	}
+}
+
+// 1. A shift hand-over note reaches everyone else in the workspace (in-app only).
+func (s *Server) notifyShiftNote(wsID, authorID, who, text string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, id := range s.memberIDs(ctx, wsID, "") {
+		if id != authorID {
+			s.notifyInApp(wsID, id, "shift-note", who+" left a shift note", trim(text, 80), "/inbox")
+		}
+	}
+}
+
+// 2. A member was removed or left: owners and admins hear about it. (The removed person can no longer open the workspace; they get the email.)
+func (s *Server) notifyMemberGone(wsID, actorID, targetID, actor string, self bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var name string
+	s.db.QueryRow(ctx, `SELECT coalesce(nullif(name,''),email) FROM crm_users WHERE id=$1`, targetID).Scan(&name)
+	title := name + " left the workspace"
+	if !self {
+		title = name + " was removed by " + actor
+	}
+	for _, id := range s.memberIDs(ctx, wsID, "owner,admin") {
+		if id != actorID && id != targetID {
+			s.notifyInApp(wsID, id, "member-removed", title, "", "/team")
+		}
+	}
+}
+
+// 5. A connection stopped syncing: owners and admins are told once a day per connection.
+func (s *Server) notifyConnectionBroke(ctx context.Context, connID, reason string) {
+	if strings.Contains(reason, "context canceled") || strings.Contains(reason, "deadline exceeded") {
+		return // shutdown or a slow sync, not a broken connection
+	}
+	var ws, label string
+	if s.db.QueryRow(ctx, `SELECT workspace_id::text, coalesce(nullif(label,''),provider) FROM crm_service_connections WHERE id=$1`, connID).Scan(&ws, &label) != nil {
+		return
+	}
+	s.notifyAdmins(ctx, ws, "connection", label+" stopped syncing", reason+". Open Connections to reconnect.", "/connections", 24*time.Hour, "")
+}
+
+// 6. Chatbot credits are low: owners and admins, once a day.
+func (s *Server) checkLowCredits(ctx context.Context) {
+	if s.cfg.EntitlementURL == "" || s.cfg.EntitlementKey == "" {
+		return
+	}
+	rows, err := s.db.Query(ctx, `SELECT id::text FROM crm_workspaces`)
+	if err != nil {
+		return
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	for _, ws := range ids {
+		req, _ := http.NewRequestWithContext(ctx, "GET", strings.TrimRight(s.cfg.EntitlementURL, "/")+"/v1/balance/"+url.PathEscape(ws), nil)
+		req.Header.Set("Authorization", "Bearer "+s.cfg.EntitlementKey)
+		res, err := httpClient.Do(req)
+		if err != nil {
+			continue
+		}
+		var bal struct {
+			BalanceCredits int64 `json:"balanceCredits"`
+		}
+		ok := res.StatusCode < 300 && json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&bal) == nil
+		res.Body.Close()
+		if ok && bal.BalanceCredits < 500 {
+			s.notifyAdmins(ctx, ws, "credits", "Chatbot credits are running low", fmt.Sprintf("%d credits left. The bot stops replying at zero.", bal.BalanceCredits), "/billing", 24*time.Hour, "")
+		}
+	}
+}
+
+// 7. A scheduled campaign finished: its creator is told.
+func (s *Server) notifyCampaignDone(wsID string, user *string, msg string, sent, failed int) {
+	if user == nil || *user == "" {
+		return
+	}
+	title := fmt.Sprintf("Campaign sent to %d fans", sent)
+	if sent == 0 && failed > 0 {
+		title = "Campaign failed"
+	}
+	body := trim(msg, 60)
+	if failed > 0 {
+		body += fmt.Sprintf(" · %d failed", failed)
+	}
+	s.notifyInApp(wsID, *user, "campaign", title, body, "/campaigns")
 }

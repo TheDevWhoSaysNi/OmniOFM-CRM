@@ -256,7 +256,7 @@ func (s *Server) sendCampaign(w http.ResponseWriter, r *http.Request) {
 }
 
 // runCampaign sends one message per fan, ~1/sec to respect Fanvue limits.
-func (s *Server) runCampaign(wsID string, userID *string, k Campaign, ids []string) {
+func (s *Server) runCampaign(wsID string, userID *string, k Campaign, ids []string) (int, int) {
 	ctx := context.Background()
 	sent, failed := 0, 0
 	for _, convID := range ids {
@@ -277,6 +277,7 @@ func (s *Server) runCampaign(wsID string, userID *string, k Campaign, ids []stri
 		status = "failed"
 	}
 	s.db.Exec(ctx, `UPDATE crm_campaigns SET status=$2, sent_at=now() WHERE id=$1`, k.ID, status)
+	return sent, failed
 }
 
 // campaignLoop sends scheduled campaigns when due and unsends unread mass messages after ~24h.
@@ -301,11 +302,17 @@ func (s *Server) campaignLoop(ctx context.Context) {
 			}
 			rows.Close()
 			for _, d := range list {
-				go s.runCampaign(d.ws, d.user, d.k, s.audienceIDs(ctx, d.ws, d.k.CreatorID, d.k.Segment, d.k.AudienceLimit))
+				go func(d due) {
+					sent, failed := s.runCampaign(d.ws, d.user, d.k, s.audienceIDs(ctx, d.ws, d.k.CreatorID, d.k.Segment, d.k.AudienceLimit))
+					s.notifyCampaignDone(d.ws, d.user, d.k.Message, sent, failed)
+				}(d)
 			}
 		}
 		if n%10 == 0 {
 			s.unsendUnread(ctx)
+		}
+		if n%30 == 5 {
+			s.checkLowCredits(ctx)
 		}
 		select {
 		case <-ctx.Done():

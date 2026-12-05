@@ -70,6 +70,7 @@ func (s *Server) impersonate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "member.impersonate", map[string]any{"userId": target})
+	go s.notify(m.WorkspaceID, target, "impersonation", displayName(u.Name, u.Email)+" viewed the CRM as you", "Security notice: a manager used \"view as\" on your account.", "")
 	s.setAdminCookie(w, c.Value, int(impTTL.Seconds()))
 	s.setCookie(w, token, int(impTTL.Seconds()))
 	writeJSON(w, 200, map[string]any{"ok": true})

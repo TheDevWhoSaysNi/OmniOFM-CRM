@@ -159,5 +159,6 @@ func (s *Server) addShiftNote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.hub.publish(m.WorkspaceID, event{Type: "shift-note"})
+	go s.notifyShiftNote(m.WorkspaceID, u.ID, displayName(u.Name, u.Email), in.Text)
 	writeJSON(w, 201, map[string]any{"ok": true})
 }
