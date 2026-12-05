@@ -357,11 +357,23 @@ func (s *Server) setAssignments(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "invalid request")
 		return
 	}
+	var before []string
+	var creatorName string
 	err := pgx.BeginFunc(r.Context(), s.db, func(tx pgx.Tx) error {
 		var ok bool
 		tx.QueryRow(r.Context(), `SELECT EXISTS(SELECT 1 FROM crm_creators WHERE id=$1 AND workspace_id=$2)`, chiParam(r, "id"), m.WorkspaceID).Scan(&ok)
 		if !ok {
 			return errNotFound
+		}
+		tx.QueryRow(r.Context(), `SELECT display_name FROM crm_creators WHERE id=$1`, chiParam(r, "id")).Scan(&creatorName)
+		if rs, err := tx.Query(r.Context(), `SELECT user_id::text FROM crm_creator_assignments WHERE creator_id=$1`, chiParam(r, "id")); err == nil {
+			for rs.Next() {
+				var id string
+				if rs.Scan(&id) == nil {
+					before = append(before, id)
+				}
+			}
+			rs.Close()
 		}
 		if _, err := tx.Exec(r.Context(), `DELETE FROM crm_creator_assignments WHERE creator_id=$1`, chiParam(r, "id")); err != nil {
 			return err
@@ -379,6 +391,7 @@ func (s *Server) setAssignments(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	go s.notifyAssignments(m.WorkspaceID, u.ID, creatorName, before, in.UserIDs)
 	s.audit(r, &m.WorkspaceID, &u.ID, "creator.assign", map[string]any{"creatorId": chiParam(r, "id"), "count": len(in.UserIDs)})
 	writeJSON(w, 200, map[string]any{"ok": true})
 }

@@ -1,9 +1,9 @@
-import { Bell, Search } from "lucide-react"
+import { Search } from "lucide-react"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
-import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { CreditsPill } from "@/components/credits-pill"
+import { NotificationBell } from "@/components/notification-bell"
 
 export function PageHeader({ title, description, children }: { title: string; description?: string; children?: React.ReactNode }) {
   return (
@@ -19,10 +19,7 @@ export function PageHeader({ title, description, children }: { title: string; de
           <Search className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
           <Input placeholder="Search fans, creators…" className="h-8 w-52 pl-8" />
         </div>
-        <Button variant="ghost" size="icon" className="relative size-8">
-          <Bell />
-          <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-brand" />
-        </Button>
+        <NotificationBell />
       </div>
     </header>
   )

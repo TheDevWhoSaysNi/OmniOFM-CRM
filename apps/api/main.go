@@ -196,6 +196,7 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
+			r.With(limitBody(1<<20)).Post("/auth/impersonate/exit", s.exitImpersonation)
 			r.With(limitBody(1<<20), rateLimit(10, 5)).Post("/auth/verify/send", s.resendVerification)
 			// Platform super admin (SUPER_ADMIN_EMAILS): all workspaces, not tied to a workspace role.
 			r.Route("/admin", func(r chi.Router) {
@@ -217,6 +218,8 @@ func (s *Server) routes() http.Handler {
 			r.Route("/w/{ws}", func(r chi.Router) {
 				r.Use(s.requireMember)
 				r.Get("/stream", s.stream)
+				r.Get("/notifications", s.listNotifications)
+				r.Post("/notifications/read", s.readNotifications)
 
 				// Vault upload has its own size limit.
 				r.With(requireRole("management")).Post("/vault", s.uploadVault)
@@ -273,6 +276,7 @@ func (s *Server) routes() http.Handler {
 						r.Get("/campaigns", s.listCampaigns)
 						r.Get("/analytics", s.analytics)
 						r.Get("/messages-dashboard", s.messagesDashboard)
+						r.Get("/messages-dashboard/qc", s.messagesQC)
 						r.Get("/spender-report", s.spenderReport)
 						r.Get("/earnings-summary", s.earningsSummary)
 						r.Get("/tracking-links", s.trackingLinks)
@@ -292,6 +296,7 @@ func (s *Server) routes() http.Handler {
 						r.Patch("/", s.updateWorkspace)
 						r.Put("/settings", s.putSettings)
 						r.Patch("/members/{userId}", s.updateMember)
+						r.With(rateLimit(30, 10)).Post("/members/{userId}/impersonate", s.impersonate)
 						r.Post("/invites", s.createInvite)
 						r.Post("/invites/{id}/resend", s.resendInvite)
 						r.Delete("/invites/{id}", s.revokeInvite)

@@ -18,7 +18,10 @@ export async function api<T = unknown>(path: string, init?: { method?: string; b
   return data as T
 }
 
-export type User = { id: string; email: string; name: string; photoUrl: string; emailVerified: boolean }
+export type User = {
+  id: string; email: string; name: string; photoUrl: string; emailVerified: boolean
+  impersonatedBy?: string; impersonatorName?: string
+}
 export type Workspace = {
   id: string
   slug: string

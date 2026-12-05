@@ -184,9 +184,19 @@ export function AppSidebar({ ws }: { ws: string }) {
                 </SidebarMenuButton>
               </DropdownMenuTrigger>
               <DropdownMenuContent side="top" align="start" className="w-56">
-                <DropdownMenuLabel>My account</DropdownMenuLabel>
+                <DropdownMenuLabel className="p-0 font-normal">
+                  <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
+                    <Avatar className="size-8 rounded-lg"><AvatarFallback className="rounded-lg">{initials(user.name || user.email)}</AvatarFallback></Avatar>
+                    <div className="grid flex-1 text-left text-sm leading-tight">
+                      <span className="truncate font-medium">{user.name || user.email}</span>
+                      <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                    </div>
+                  </div>
+                </DropdownMenuLabel>
+                <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={toggleShift}>{workspace.onShift ? "End shift (clock out)" : "Start shift (clock in)"}</DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/settings`}>Settings</Link></DropdownMenuItem>
+                <DropdownMenuItem asChild><Link href={`${base}/team`}>Team</Link></DropdownMenuItem>
                 <DropdownMenuItem asChild><Link href={`${base}/billing`}>Billing</Link></DropdownMenuItem>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger>Theme</DropdownMenuSubTrigger>

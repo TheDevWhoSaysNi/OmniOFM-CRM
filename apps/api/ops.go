@@ -715,3 +715,79 @@ func (s *Server) spenderReport(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"fans": out})
 }
+
+// GET /w/{ws}/messages-dashboard/qc — management+. QC view: PPVs with no follow-up inside 2 minutes (last 7 days),
+// and new subscribers (last 48h) with whether a human has written to them yet.
+func (s *Server) messagesQC(w http.ResponseWriter, r *http.Request) {
+	m := currentMember(r)
+	type Missed struct {
+		ConvID    string    `json:"conversationId"`
+		Chatter   string    `json:"chatter"`
+		Creator   string    `json:"creator"`
+		Fan       string    `json:"fan"`
+		PriceCent int64     `json:"priceCents"`
+		SentAt    time.Time `json:"sentAt"`
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT x.conversation_id, coalesce(nullif(u.name,''),u.email,'Unknown'), c.display_name,
+		  coalesce(nullif(v.fan_name,''),v.fan_handle), x.price_cents, x.created_at
+		FROM crm_messages x
+		JOIN crm_conversations v ON v.id=x.conversation_id
+		JOIN crm_creators c ON c.id=v.creator_id
+		LEFT JOIN crm_users u ON u.id=x.sent_by
+		WHERE x.workspace_id=$1 AND x.sender='chatter' AND x.price_cents>0
+		  AND x.created_at > now()-interval '7 days' AND x.created_at < now()-interval '2 minutes'
+		  AND NOT EXISTS (SELECT 1 FROM crm_messages f WHERE f.conversation_id=x.conversation_id
+		    AND f.sender IN ('chatter','creator') AND f.created_at > x.created_at
+		    AND f.created_at <= x.created_at + interval '2 minutes')
+		ORDER BY x.created_at DESC LIMIT 200`, m.WorkspaceID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	missed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Missed, error) {
+		var x Missed
+		return x, row.Scan(&x.ConvID, &x.Chatter, &x.Creator, &x.Fan, &x.PriceCent, &x.SentAt)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+
+	type NewSub struct {
+		ConvID    string    `json:"conversationId"`
+		Creator   string    `json:"creator"`
+		Fan       string    `json:"fan"`
+		JoinedAt  time.Time `json:"joinedAt"`
+		Seen      bool      `json:"seen"`
+		FanReply  bool      `json:"fanReplied"`
+		FollowUp  bool      `json:"followedUp"`
+		FollowBy  string    `json:"followedBy"`
+	}
+	rows, err = s.db.Query(r.Context(), `
+		SELECT v.id, c.display_name, coalesce(nullif(v.fan_name,''),v.fan_handle), j.at,
+		  coalesce(v.fan_last_seen_at > j.at, false),
+		  EXISTS(SELECT 1 FROM crm_messages f WHERE f.conversation_id=v.id AND f.sender='fan' AND f.created_at >= j.at),
+		  h.id IS NOT NULL, coalesce(nullif(u.name,''),u.email,'')
+		FROM crm_conversations v
+		JOIN crm_creators c ON c.id=v.creator_id
+		CROSS JOIN LATERAL (SELECT (v.fan_insights->'subscription'->>'createdAt')::timestamptz AS at) j
+		LEFT JOIN LATERAL (SELECT f.id, f.sent_by FROM crm_messages f WHERE f.conversation_id=v.id
+		    AND f.sender IN ('chatter','creator') AND f.created_at >= j.at ORDER BY f.created_at LIMIT 1) h ON true
+		LEFT JOIN crm_users u ON u.id=h.sent_by
+		WHERE v.workspace_id=$1 AND j.at > now()-interval '48 hours'
+		ORDER BY j.at DESC LIMIT 200`, m.WorkspaceID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	subs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (NewSub, error) {
+		var x NewSub
+		return x, row.Scan(&x.ConvID, &x.Creator, &x.Fan, &x.JoinedAt, &x.Seen, &x.FanReply, &x.FollowUp, &x.FollowBy)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"missedPpv": missed, "newSubs": subs})
+}

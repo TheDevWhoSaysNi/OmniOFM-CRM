@@ -21,6 +21,7 @@ import { useWorkspace } from "@/components/workspace-provider"
 import { useSearchParams } from "next/navigation"
 import { CreatorRail } from "@/components/inbox/creator-rail"
 import { SplitInbox } from "@/components/inbox/split-inbox"
+import { NotificationBell } from "@/components/notification-bell"
 import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
@@ -975,6 +976,7 @@ export function LiveInbox() {
             </Select>
             <SplitInbox base={base} creatorId={creator} onDone={() => void loadList()} />
             <ShiftNotes base={base} />
+            <NotificationBell />
           </div>
         </div>
         <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">

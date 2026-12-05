@@ -146,5 +146,28 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
       </div>
     )
 
-  return <WorkspaceContext.Provider value={{ ...active.ctx, reload }}>{children}</WorkspaceContext.Provider>
+  const viewer = active.ctx.user
+  return (
+    <WorkspaceContext.Provider value={{ ...active.ctx, reload }}>
+      {children}
+      {viewer.impersonatedBy && (
+        <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-amber-100 px-4 py-2 text-xs text-amber-950 shadow-lg">
+          <span>
+            Logged in as <b>{viewer.name || viewer.email}</b>
+          </span>
+          <Button
+            size="sm"
+            className="h-6 px-2 text-xs"
+            onClick={async () => {
+              clearInboxCache()
+              const r = await api<{ signedOut?: boolean }>("/auth/impersonate/exit", { method: "POST" }).catch(() => null)
+              window.location.href = r?.signedOut ? "/login" : `/crm/${ws}/team`
+            }}
+          >
+            Exit
+          </Button>
+        </div>
+      )}
+    </WorkspaceContext.Provider>
+  )
 }

@@ -203,6 +203,7 @@ func (s *Server) updateMember(w http.ResponseWriter, r *http.Request) {
 			Scan(&email, &name, &wsName, &slug); err == nil {
 			s.roleMail(name, email, wsName, slug, cur, in.Role, displayName(u.Name, u.Email))
 		}
+		s.notifyInApp(m.WorkspaceID, target, "role", "Your role changed to "+in.Role, "Changed by "+displayName(u.Name, u.Email), "/team")
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
@@ -396,6 +397,7 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		fail(w, 410, "this invite is no longer valid")
 		return
 	}
+	s.notifyInviteAccepted(p.ID, p.WorkspaceID, displayName(u.Name, u.Email))
 	s.audit(r, &p.WorkspaceID, &u.ID, "invite.accept", map[string]any{"role": p.Role})
 	writeJSON(w, 200, map[string]any{"slug": p.WorkspaceSlug})
 }

@@ -455,6 +455,12 @@ func (s *Server) updateConversation(w http.ResponseWriter, r *http.Request) {
 		if err := s.botControl(r.Context(), m.WorkspaceID, c.ID, paused, mins, currentUser(r).Name); err != nil {
 			warning = "Saved here, but the Chatbot could not be updated: " + err.Error()
 		}
+		who, fan := displayName(currentUser(r).Name, currentUser(r).Email), firstNonEmpty(c.FanName, c.FanHandle)
+		if paused {
+			go s.notifyChatPeople(m.WorkspaceID, currentUser(r).ID, c, "bot-paused", who+" took over "+fan, "Bot paused on "+c.CreatorName)
+		} else {
+			go s.notifyChatPeople(m.WorkspaceID, currentUser(r).ID, c, "bot-resumed", who+" resumed the bot for "+fan, c.CreatorName)
+		}
 	}
 	s.hub.publish(m.WorkspaceID, event{Type: "conversation", ID: c.ID})
 	writeJSON(w, 200, map[string]any{"ok": true, "warning": warning})

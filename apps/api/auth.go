@@ -67,6 +67,9 @@ type User struct {
 	Name     string `json:"name"`
 	PhotoURL string `json:"photoUrl"`
 	Verified bool   `json:"emailVerified"`
+	// Set only on "view as" sessions.
+	ImpBy      string `json:"impersonatedBy,omitempty"`
+	ImpName    string `json:"impersonatorName,omitempty"`
 }
 
 func hashToken(t string) []byte {
@@ -202,11 +205,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.db.Exec(r.Context(), `DELETE FROM crm_sessions WHERE token_hash=$1`, hashToken(c.Value))
 	}
 	s.setCookie(w, "", -1)
+	s.setAdminCookie(w, "", -1)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next := impersonationGuard(next)
 		c, err := r.Cookie(sessionCookie)
 		if err != nil || c.Value == "" {
 			fail(w, 401, "not signed in")
@@ -219,8 +224,10 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		}
 		var u User
 		err = s.db.QueryRow(r.Context(), `
-			SELECT u.id,u.email,u.name,u.photo_url,u.email_verified FROM crm_sessions s JOIN crm_users u ON u.id=s.user_id
-			WHERE s.token_hash=$1 AND s.expires_at > now()`, hashToken(c.Value)).Scan(&u.ID, &u.Email, &u.Name, &u.PhotoURL, &u.Verified)
+			SELECT u.id,u.email,u.name,u.photo_url,u.email_verified,
+			  coalesce(s.impersonator_id::text,''), coalesce((SELECT coalesce(nullif(a.name,''),a.email) FROM crm_users a WHERE a.id=s.impersonator_id),'')
+			FROM crm_sessions s JOIN crm_users u ON u.id=s.user_id
+			WHERE s.token_hash=$1 AND s.expires_at > now()`, hashToken(c.Value)).Scan(&u.ID, &u.Email, &u.Name, &u.PhotoURL, &u.Verified, &u.ImpBy, &u.ImpName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.setCookie(w, "", -1)
 			fail(w, 401, "not signed in")

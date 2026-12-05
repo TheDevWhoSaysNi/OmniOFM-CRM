@@ -209,6 +209,7 @@ func (s *Server) splitInbox(w http.ResponseWriter, r *http.Request) {
 		serverError(w, r, err)
 		return
 	}
+	go s.notifySplit(m.WorkspaceID, u.ID, chiParam(r, "id"))
 	s.audit(r, &m.WorkspaceID, &u.ID, "inbox.split", map[string]any{"creatorId": chiParam(r, "id"), "chatters": len(ids), "fans": tag.n})
 	writeJSON(w, 200, map[string]any{"ok": true, "fans": tag.n})
 }

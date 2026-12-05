@@ -23,6 +23,7 @@ apps/api/            (single Go package, split by file; split into packages only
   middleware.go      headers, CSRF origin check, rate limit, body limit, JSON helpers
   auth.go            Firebase verify, sessions, requireUser
   notify.go          SMTP notification emails (no-op when SMTP is not set)
+  notifications.go   in-app CRM notifications (bell) + the helpers that create them
   workspaces.go      /me, workspaces, requireMember, requireRole
   migrations/        001_init.sql, ... (embedded, applied on startup)
 ```
@@ -90,6 +91,23 @@ Out of scope (per `PRODUCT_BOUNDARIES.md`): LLM auto-reply, heat scoring, per-me
 - One gate: `SMTP_HOST` and `SMTP_USER` must be set. If either is empty, no notification email is sent and requests behave exactly as before.
 - Emails: password reset, welcome (new account), new sign-in (time, IP, method), role change / ownership transfer, removed from a workspace, invite and resend invite.
 - Sent in the background, at most 5 in flight; a mail failure is logged and never blocks or fails the request. `SMTP_FROM` falls back to `SMTP_USER`.
+
+**In-app CRM notifications (Dec 5)**
+- Table `crm_notifications` (migration 029): one row per member, per workspace. `s.notify()` saves the row and also emails the member when SMTP is set. The person who made the change is never notified.
+- API: `GET /w/{ws}/notifications` (latest 50 + unread count) and `POST /w/{ws}/notifications/read` (`{id}` for one, empty for all).
+- UI: one bell (`notification-bell.tsx`) in the page header and in the inbox header. It refreshes every 20 s. It is separate from the inbox Messages / Notifications tab, which is for the chatbot and is untouched.
+- Events that create a notification:
+
+| Action | Who is notified |
+|---|---|
+| Creator assigned / unassigned (Team matrix) | The member added / removed |
+| Invite accepted | The inviter |
+| Role changed | The member (in-app only; the role email already exists) |
+| Inbox split | Each chatter, with their chat count |
+| Bot paused / resumed by a chatter | The fan's chatter, else the creator's assigned members |
+| Bot hands a chat to a human | The creator's assigned members |
+
+- Not built yet: removed from workspace (email only today), impersonation started, chatter replies, new fan messages, tips, notes, instant push (SSE), per-member mute settings.
 
 **Checks**
 - Go tests for: cross-workspace access denied, chatter scoping, role guards, CSRF rejection. Run `govulncheck` + `gosec` before release.
