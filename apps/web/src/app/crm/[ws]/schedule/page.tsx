@@ -1,14 +1,16 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { CalendarDays, Clock, History, Plus, Trash2, Users } from "lucide-react"
+import { CalendarDays, ChevronsUpDown, Clock, History, Plus, Trash2, Users } from "lucide-react"
 import { toast } from "sonner"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -64,7 +66,8 @@ export default function SchedulePage() {
   const [members, setMembers] = useState<Member[]>([])
   const [creators, setCreators] = useState<Creator[]>([])
   const [selectedDays, setSelectedDays] = useState<number[]>([1])
-  const [form, setForm] = useState({ userId: "", creatorId: "any", start: "09:00", end: "17:00" })
+  const [selectedUsers, setSelectedUsers] = useState<string[]>([])
+  const [form, setForm] = useState({ creatorId: "any", start: "09:00", end: "17:00" })
   const [saving, setSaving] = useState(false)
   const [filterUser, setFilterUser] = useState<string>("all")
   const [detail, setDetail] = useState<DetailTarget>(null)
@@ -93,20 +96,25 @@ export default function SchedulePage() {
     setSelectedDays((prev) => (prev.includes(d) ? (prev.length > 1 ? prev.filter((x) => x !== d) : prev) : [...prev, d]))
   }
 
+  const toggleUser = (id: string) => {
+    setSelectedUsers((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
   async function add() {
-    if (!form.userId) return toast.error("Pick a person")
+    if (selectedUsers.length === 0) return toast.error("Pick at least one person")
     if (selectedDays.length === 0) return toast.error("Pick at least one day")
     const startMin = toMin(form.start)
     const endMin = toMin(form.end)
     if (startMin === endMin) return toast.error("Start and end time cannot be the same")
     setSaving(true)
+    const pairs = selectedUsers.flatMap((userId) => selectedDays.map((weekday) => ({ userId, weekday })))
     try {
       await Promise.all(
-        selectedDays.map((weekday) =>
+        pairs.map(({ userId, weekday }) =>
           api(`${base}/schedule`, {
             method: "POST",
             body: {
-              userId: form.userId,
+              userId,
               creatorId: form.creatorId === "any" ? null : form.creatorId,
               weekday,
               startMin,
@@ -115,7 +123,7 @@ export default function SchedulePage() {
           }),
         ),
       )
-      toast.success(selectedDays.length === 1 ? "Shift added" : `${selectedDays.length} shifts added`)
+      toast.success(pairs.length === 1 ? "Shift added" : `${pairs.length} shifts added`)
       loadRoster()
     } catch (e) {
       toast.error(e instanceof ApiError ? e.message : "Could not add the shift")
@@ -324,7 +332,7 @@ export default function SchedulePage() {
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <CardTitle className="text-base">Add a shift</CardTitle>
-                      <CardDescription>Select one or more days to repeat weekly.</CardDescription>
+                      <CardDescription>Select one or more people and days to repeat weekly.</CardDescription>
                     </div>
                     <div className="flex items-center gap-1.5 text-xs">
                       <Button type="button" size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setSelectedDays([1, 2, 3, 4, 5])}>
@@ -342,11 +350,57 @@ export default function SchedulePage() {
                 <CardContent className="grid gap-4">
                   <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto_auto]">
                     <div className="grid gap-1.5">
-                      <Label className="text-xs text-muted-foreground">Person</Label>
-                      <Select value={form.userId} onValueChange={(v) => setForm({ ...form, userId: v })}>
-                        <SelectTrigger className="w-full"><SelectValue placeholder="Pick a person" /></SelectTrigger>
-                        <SelectContent>{members.map((m) => <SelectItem key={m.userId} value={m.userId}>{m.name || m.email}</SelectItem>)}</SelectContent>
-                      </Select>
+                      <Label className="text-xs text-muted-foreground">People</Label>
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <Button type="button" variant="outline" className="w-full justify-between font-normal">
+                            <span className="truncate">
+                              {selectedUsers.length === 0
+                                ? "Pick people"
+                                : selectedUsers
+                                    .map((id) => {
+                                      const m = members.find((x) => x.userId === id)
+                                      return m?.name || m?.email || ""
+                                    })
+                                    .filter(Boolean)
+                                    .join(", ")}
+                            </span>
+                            <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent align="start" className="w-64 p-2">
+                          <div className="mb-1.5 flex items-center justify-between border-b pb-1.5 text-xs">
+                            <button
+                              type="button"
+                              className="font-medium text-brand hover:underline"
+                              onClick={() => setSelectedUsers(members.map((m) => m.userId))}
+                            >
+                              Select all
+                            </button>
+                            <button
+                              type="button"
+                              className="text-muted-foreground hover:text-foreground"
+                              onClick={() => setSelectedUsers([])}
+                            >
+                              Clear
+                            </button>
+                          </div>
+                          <div className="grid max-h-56 gap-0.5 overflow-y-auto">
+                            {members.map((m) => {
+                              const checked = selectedUsers.includes(m.userId)
+                              return (
+                                <label
+                                  key={m.userId}
+                                  className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted"
+                                >
+                                  <Checkbox checked={checked} onCheckedChange={() => toggleUser(m.userId)} />
+                                  <span className="truncate">{m.name || m.email}</span>
+                                </label>
+                              )
+                            })}
+                          </div>
+                        </PopoverContent>
+                      </Popover>
                     </div>
                     <div className="grid gap-1.5">
                       <Label className="text-xs text-muted-foreground">Creator coverage</Label>
@@ -369,7 +423,11 @@ export default function SchedulePage() {
                     <div className="flex items-end">
                       <Button onClick={add} disabled={saving} className="w-full lg:w-auto">
                         <Plus className="size-4" />
-                        {saving ? "Adding…" : selectedDays.length > 1 ? `Add ${selectedDays.length} shifts` : "Add shift"}
+                        {saving
+                          ? "Adding…"
+                          : selectedUsers.length * selectedDays.length > 1
+                            ? `Add ${selectedUsers.length * selectedDays.length} shifts`
+                            : "Add shift"}
                       </Button>
                     </div>
                   </div>
