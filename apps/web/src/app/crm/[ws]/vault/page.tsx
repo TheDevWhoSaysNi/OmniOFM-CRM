@@ -14,6 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { FanvueLibrary } from "@/components/vault/fanvue-library"
 import { PageBody, PageHeader } from "@/components/page-header"
+import { MemberRedirect } from "@/components/member-redirect"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 
@@ -135,6 +136,11 @@ function EditDialog({ asset, base, onClose }: { asset: Asset; base: string; onCl
 }
 
 export default function VaultPage() {
+  const { workspace } = useWorkspace()
+  return <MemberRedirect ws={workspace.slug}><VaultInner /></MemberRedirect>
+}
+
+function VaultInner() {
   const { workspace } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const canManage = roleRank[workspace.role] >= roleRank.management

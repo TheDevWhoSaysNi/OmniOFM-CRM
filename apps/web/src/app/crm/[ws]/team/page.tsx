@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { PageBody, PageHeader } from "@/components/page-header"
+import { MemberRedirect } from "@/components/member-redirect"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleLabel, roleRank } from "@/lib/api"
 import { initials } from "@/lib/utils"
@@ -139,6 +140,11 @@ function InviteDialog({ base, myRole, onDone }: { base: string; myRole: string; 
 }
 
 export default function TeamPage() {
+  const { workspace } = useWorkspace()
+  return <MemberRedirect ws={workspace.slug}><TeamInner /></MemberRedirect>
+}
+
+function TeamInner() {
   const { user, workspace, reload } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const isAdmin = roleRank[workspace.role] >= roleRank.admin

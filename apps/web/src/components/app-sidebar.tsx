@@ -54,7 +54,7 @@ export function AppSidebar({ ws }: { ws: string }) {
   const subRoute = pathname.startsWith(base) ? pathname.slice(base.length) : ""
   // Pages a role can't use are hidden from the nav; direct URLs still show the page's own notice.
   const routeMin: [string, "management" | "admin"][] = [
-    ["/campaigns", "management"], ["/analytics", "management"],
+    ["/campaigns", "management"], ["/creators", "management"], ["/vault", "management"], ["/team", "management"], ["/settings", "management"], ["/analytics", "management"],
     ["/messages-dashboard", "management"], ["/spenders", "management"], ["/links", "management"],
     ["/connections", "admin"], ["/billing", "admin"], ["/tip-credit", "admin"],
   ]
@@ -67,10 +67,10 @@ export function AppSidebar({ ws }: { ws: string }) {
   const visible = (list: NavItem[]) => list.filter((i) => !i.min || rank >= roleRank[i.min])
   const groups = [
     { label: "Workspace", items: visible([
-      { title: "Overview", url: base, icon: LayoutDashboard },
+      { title: "Overview", url: base, icon: LayoutDashboard, min: "management" },
       { title: "Inbox", url: `${base}/inbox`, icon: Inbox, badge: 6 },
-      { title: "Creators", url: `${base}/creators`, icon: Star },
-      { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
+      { title: "Creators", url: `${base}/creators`, icon: Star, min: "management" },
+      { title: "Vault", url: `${base}/vault`, icon: ImageIcon, min: "management" },
       { title: "Campaigns", url: `${base}/campaigns`, icon: Megaphone, min: "management" },
       { title: "Schedule", url: `${base}/schedule`, icon: CalendarClock },
       { title: "Analytics", url: `${base}/analytics`, icon: BarChart3, min: "management" },
@@ -219,8 +219,8 @@ export function AppSidebar({ ws }: { ws: string }) {
                   </span>
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild><Link href={`${base}/settings`}><Settings /> Settings</Link></DropdownMenuItem>
-                <DropdownMenuItem asChild><Link href={`${base}/team`}><Users /> Team</Link></DropdownMenuItem>
+                {rank >= roleRank.management && <DropdownMenuItem asChild><Link href={`${base}/settings`}><Settings /> Settings</Link></DropdownMenuItem>}
+                {rank >= roleRank.management && <DropdownMenuItem asChild><Link href={`${base}/team`}><Users /> Team</Link></DropdownMenuItem>}
                 {rank >= roleRank.admin && (
                   <DropdownMenuItem asChild><Link href={`${base}/billing`}><CreditCard /> Billing</Link></DropdownMenuItem>
                 )}

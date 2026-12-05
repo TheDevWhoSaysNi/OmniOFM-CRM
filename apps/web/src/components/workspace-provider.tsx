@@ -5,7 +5,7 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { Loader2, RefreshCw } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { api, ApiError, type User, type Workspace } from "@/lib/api"
+import { api, ApiError, roleLabel, type User, type Workspace } from "@/lib/api"
 import { clearInboxCache } from "@/lib/inbox-cache"
 
 type Ctx = { user: User; workspace: Workspace; workspaces: Workspace[]; superAdmin: boolean; reload: () => void }
@@ -147,13 +147,14 @@ export function WorkspaceProvider({ ws, children }: { ws: string; children: Reac
     )
 
   const viewer = active.ctx.user
+  const role = roleLabel[active.ctx.workspace.role] ?? active.ctx.workspace.role
   return (
     <WorkspaceContext.Provider value={{ ...active.ctx, reload }}>
       {children}
       {viewer.impersonatedBy && (
         <div className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-full border bg-amber-100 px-4 py-2 text-xs text-amber-950 shadow-lg">
           <span>
-            Logged in as <b>{viewer.name || viewer.email}</b>
+            Logged in as <b>{viewer.name || viewer.email}</b> ({role})
           </span>
           <Button
             size="sm"

@@ -56,7 +56,7 @@ type InboxLayout = {
   guardEnabled: boolean
   guardBlock: boolean
 }
-const layoutKey = (slug: string) => `omni:inbox-layout:${slug}`
+const layoutKey = (slug: string, userId: string) => `omni:inbox-layout:${slug}:${userId}`
 const DEFAULT_LAYOUT: InboxLayout = {
   showList: true,
   showFan: true,
@@ -98,10 +98,10 @@ function findGuardHits(text: string): string[] {
 
 const isWidth = (v: unknown): v is PanelWidth => v === "narrow" || v === "default" || v === "wide"
 
-function readInboxLayout(slug: string): InboxLayout {
+function readInboxLayout(slug: string, userId: string): InboxLayout {
   if (typeof window === "undefined") return DEFAULT_LAYOUT
   try {
-    const raw = window.localStorage.getItem(layoutKey(slug))
+    const raw = window.localStorage.getItem(layoutKey(slug, userId))
     if (!raw) return DEFAULT_LAYOUT
     const p = JSON.parse(raw) as Partial<InboxLayout>
     return {
@@ -248,7 +248,7 @@ const PAUSE_OPTIONS = [
   { value: "60", label: "Pause 1 hour", minutes: 60, short: "1 hour" },
   { value: "240", label: "Pause 4 hours", minutes: 240, short: "4 hours" },
 ]
-import { api } from "@/lib/api"
+import { api, roleRank } from "@/lib/api"
 import { readCachedChats, readCachedMsgs, saveCachedChats, saveCachedMsgs, updateCachedChatsInWorkspace } from "@/lib/inbox-cache"
 import { initials } from "@/lib/utils"
 import { cn } from "@/lib/utils"
@@ -320,13 +320,13 @@ export function LiveInbox() {
   const [layout, setLayout] = useState<InboxLayout>(DEFAULT_LAYOUT)
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   useEffect(() => {
-    setLayout(readInboxLayout(workspace.slug))
+    setLayout(readInboxLayout(workspace.slug, user.id))
     setLayoutLoaded(true)
-  }, [workspace.slug])
+  }, [workspace.slug, user.id])
   useEffect(() => {
     if (!layoutLoaded) return
-    try { window.localStorage.setItem(layoutKey(workspace.slug), JSON.stringify(layout)) } catch {}
-  }, [layout, layoutLoaded, workspace.slug])
+    try { window.localStorage.setItem(layoutKey(workspace.slug, user.id), JSON.stringify(layout)) } catch {}
+  }, [layout, layoutLoaded, workspace.slug, user.id])
   const updateLayout = useCallback((patch: Partial<InboxLayout> | ((prev: InboxLayout) => Partial<InboxLayout>)) => {
     setLayout((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }))
   }, [])
@@ -1021,7 +1021,7 @@ export function LiveInbox() {
                   {tab === "all" && smartList === "all" && !q && creator === "all" ? (
                     <>
                       <p>No conversations yet.</p>
-                      <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>
+                      {roleRank[workspace.role] < roleRank.management ? <p>No creators are assigned to you yet. Ask a manager to assign you.</p> : <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>}
                     </>
                   ) : <p>No conversations match.</p>}
                 </div>

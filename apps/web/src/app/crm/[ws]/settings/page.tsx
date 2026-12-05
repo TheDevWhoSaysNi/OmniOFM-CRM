@@ -12,6 +12,7 @@ import { Switch } from "@/components/ui/switch"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { TwoFactorCard } from "@/components/two-factor-card"
 import { ThemePicker } from "@/components/theme-toggle"
+import { MemberRedirect } from "@/components/member-redirect"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 
@@ -32,6 +33,11 @@ const timezones = [
 ]
 
 export default function SettingsPage() {
+  const { workspace } = useWorkspace()
+  return <MemberRedirect ws={workspace.slug}><SettingsInner /></MemberRedirect>
+}
+
+function SettingsInner() {
   const router = useRouter()
   const { workspace, reload } = useWorkspace()
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
