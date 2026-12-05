@@ -44,7 +44,13 @@ const weekDateLabel = (weekday: number) => {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
 }
 
-const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`
+// 12-hour like the Discord schedule: 9 AM, 5:30 PM, 12 AM (1440 = end of day = 12 AM).
+const hhmm = (min: number) => {
+  const h = Math.floor(min / 60) % 24, m = min % 60
+  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""} ${h < 12 ? "AM" : "PM"}`
+}
+// "America/New_York" -> "EST" or "EDT" depending on the date, so the label is right all year.
+const tzAbbr = (tz: string) => new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "short" }).formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value ?? tz
 const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m }
 const slotHours = (startMin: number, endMin: number) => {
   const diff = endMin >= startMin ? endMin - startMin : 1440 - startMin + endMin
@@ -61,10 +67,13 @@ const formatDurationSec = (sec: number) => {
   return m === 0 ? `${h}h` : `${h}h ${m}m`
 }
 const formatDate = (iso: string) => new Date(iso).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
-const formatTime = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+const formatTime = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", hour12: true })
 
 export default function SchedulePage() {
   const { workspace, user } = useWorkspace()
+  // Same wording as the Discord schedule: "4 PM EST - 12 AM EST".
+  const tz = tzAbbr(workspace.timezone)
+  const rng = (startMin: number, endMin: number) => `${hhmm(startMin)} ${tz} – ${hhmm(endMin)} ${tz}`
   const canEdit = roleRank[workspace.role] >= roleRank.management
   const base = `/w/${workspace.slug}`
 
@@ -210,7 +219,7 @@ export default function SchedulePage() {
 
   return (
     <>
-      <PageHeader title="Shifts & schedule" description={`Clock-in history and weekly roster in ${workspace.timezone}.`} />
+      <PageHeader title="Shifts & schedule" description={`Clock-in history and weekly roster in ${workspace.timezone} (${tzAbbr(workspace.timezone)}).`} />
       <PageBody>
         <Tabs value={tab} onValueChange={(v) => setTab(v as "roster" | "history")} className="grid gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -522,7 +531,7 @@ export default function SchedulePage() {
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="font-mono text-xs">{hhmm(s.startMin)}–{hhmm(s.endMin)}</TableCell>
+                        <TableCell className="font-mono text-xs">{rng(s.startMin, s.endMin)}</TableCell>
                         <TableCell className="font-mono text-xs text-muted-foreground">{slotHours(s.startMin, s.endMin)}</TableCell>
                         <TableCell>
                           <Badge variant="outline" className="font-normal">{creatorName(s.creatorId)}</Badge>
@@ -620,7 +629,7 @@ export default function SchedulePage() {
                       </div>
                       <div>
                         <div className="text-muted-foreground">Hours</div>
-                        <div className="font-mono font-medium">{hhmm(detail.slot.startMin)}–{hhmm(detail.slot.endMin)} ({slotHours(detail.slot.startMin, detail.slot.endMin)})</div>
+                        <div className="font-mono font-medium">{rng(detail.slot.startMin, detail.slot.endMin)} ({slotHours(detail.slot.startMin, detail.slot.endMin)})</div>
                       </div>
                       <div className="col-span-2">
                         <div className="text-muted-foreground">Creator coverage</div>
@@ -645,7 +654,7 @@ export default function SchedulePage() {
                             <span className="font-medium">{DAYS[slot.weekday]}</span>
                             <span className="ml-2 text-muted-foreground">{creatorName(slot.creatorId)}</span>
                           </div>
-                          <span className="font-mono">{hhmm(slot.startMin)}–{hhmm(slot.endMin)}</span>
+                          <span className="font-mono">{rng(slot.startMin, slot.endMin)}</span>
                         </div>
                       ))}
                     </div>
@@ -686,7 +695,7 @@ export default function SchedulePage() {
       <ConfirmDialog
         open={pendingDelete !== null}
         title="Remove scheduled shift?"
-        description={pendingDelete ? `Remove ${pendingDelete.userName}'s ${DAYS[pendingDelete.weekday]} shift (${hhmm(pendingDelete.startMin)}–${hhmm(pendingDelete.endMin)})?` : ""}
+        description={pendingDelete ? `Remove ${pendingDelete.userName}'s ${DAYS[pendingDelete.weekday]} shift (${rng(pendingDelete.startMin, pendingDelete.endMin)})?` : ""}
         confirmLabel="Remove"
         onConfirm={async () => {
           if (pendingDelete) await remove(pendingDelete.id)
