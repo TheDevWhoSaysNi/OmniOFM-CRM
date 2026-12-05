@@ -3,12 +3,12 @@
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import type { ElementType } from "react"
-import { BarChart3, ImageIcon, Inbox, LayoutDashboard, Settings } from "lucide-react"
+import { BarChart3, CalendarClock, ImageIcon, Inbox, LayoutDashboard, Settings } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { roleRank } from "@/lib/api"
 import { useWorkspace } from "@/components/workspace-provider"
 
-// Phone-only bottom tabs for the most used pages; the top-left sidebar button opens the rest.
+// Phone-only bottom tabs for the most used pages (chatters only get Inbox and Schedule, like the sidebar); the top-left sidebar button opens the rest.
 // Hidden on md+ (desktop keeps the sidebar) and while a chat is open on a phone.
 export function BottomTabs({ ws }: { ws: string }) {
   const pathname = usePathname()
@@ -16,11 +16,12 @@ export function BottomTabs({ ws }: { ws: string }) {
   const rank = roleRank[workspace.role] ?? 0
   const base = `/crm/${ws}`
   const allTabs: { title: string; url: string; icon: ElementType; exact?: boolean; min?: "management" }[] = [
-    { title: "Home", url: base, icon: LayoutDashboard, exact: true },
+    { title: "Home", url: base, icon: LayoutDashboard, exact: true, min: "management" },
     { title: "Inbox", url: `${base}/inbox`, icon: Inbox },
-    { title: "Vault", url: `${base}/vault`, icon: ImageIcon },
+    { title: "Schedule", url: `${base}/schedule`, icon: CalendarClock },
+    { title: "Vault", url: `${base}/vault`, icon: ImageIcon, min: "management" },
     { title: "Analytics", url: `${base}/analytics`, icon: BarChart3, min: "management" },
-    { title: "Settings", url: `${base}/settings`, icon: Settings },
+    { title: "Settings", url: `${base}/settings`, icon: Settings, min: "management" },
   ]
   const tabs = allTabs.filter((t) => !t.min || rank >= roleRank[t.min])
 
