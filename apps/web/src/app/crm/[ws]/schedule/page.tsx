@@ -282,7 +282,27 @@ export default function SchedulePage() {
               )}
             </div>
 
-            <Card className="py-0">
+            {/* Phones: one card per clock-in instead of a wide table */}
+            <div className="grid gap-2 md:hidden">
+              {visibleShifts.length === 0 && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No clock-ins recorded in this period.</p>}
+              {visibleShifts.map((s) => (
+                <button key={s.id} type="button" onClick={() => setDetail({ kind: "shift", shift: s })} className="grid gap-1.5 rounded-lg border p-3 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Avatar className="size-7 rounded-md"><AvatarFallback className="rounded-md text-[11px]">{initials(s.userName)}</AvatarFallback></Avatar>
+                      <span className="truncate font-medium">{s.userName}{s.userId === user.id && <span className="ml-1 text-xs font-normal text-muted-foreground">(you)</span>}</span>
+                    </div>
+                    {s.endedAt
+                      ? <Badge variant="outline" className="shrink-0 text-muted-foreground">Completed</Badge>
+                      : <Badge variant="outline" className="shrink-0 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">On shift</Badge>}
+                  </div>
+                  <div className="text-sm">{formatDate(s.startedAt)}</div>
+                  <div className="font-mono text-xs text-muted-foreground">{formatTime(s.startedAt)} – {s.endedAt ? formatTime(s.endedAt) : "now"} · {formatDurationSec(s.durationSec)}</div>
+                </button>
+              ))}
+            </div>
+
+            <Card className="hidden py-0 md:block">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -485,7 +505,33 @@ export default function SchedulePage() {
               </Badge>
             </div>
 
-            <Card className="py-0">
+            {/* Phones: one card per weekly shift instead of a wide table */}
+            <div className="grid gap-2 md:hidden">
+              {visibleSlots.length === 0 && <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No weekly shifts scheduled.</p>}
+              {visibleSlots.map((s) => (
+                <div key={s.id} role="button" tabIndex={0} onClick={() => setDetail({ kind: "slot", slot: s })} className="grid gap-1.5 rounded-lg border p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-medium">
+                      <span>{DAYS[s.weekday]}</span>
+                      <span className="text-xs font-normal text-muted-foreground">{weekDateLabel(s.weekday)}</span>
+                      {s.weekday === today && <Badge className="h-4 bg-brand px-1.5 text-[10px] text-brand-foreground">Today</Badge>}
+                    </div>
+                    {canEdit && (
+                      <Button size="icon" variant="ghost" className="size-7 text-muted-foreground hover:text-destructive" aria-label="Remove shift"
+                        onClick={(e) => { e.stopPropagation(); setPendingDelete(s) }}><Trash2 className="size-4" /></Button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2 text-sm">
+                    <Avatar className="size-6 rounded-md"><AvatarFallback className="rounded-md text-[10px]">{initials(s.userName)}</AvatarFallback></Avatar>
+                    <span className="font-medium">{s.userName}{s.userId === user.id && <span className="ml-1 text-xs font-normal text-muted-foreground">(you)</span>}</span>
+                  </div>
+                  <div className="font-mono text-xs">{rng(s.startMin, s.endMin)} · {slotHours(s.startMin, s.endMin)}</div>
+                  <div><Badge variant="outline" className="font-normal">{creatorName(s.creatorId)}</Badge></div>
+                </div>
+              ))}
+            </div>
+
+            <Card className="hidden py-0 md:block">
               <Table>
                 <TableHeader>
                   <TableRow>
