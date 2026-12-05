@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { PageBody, PageHeader } from "@/components/page-header"
 import { PersonaDialog } from "@/components/persona-card"
+import { MemberRedirect } from "@/components/member-redirect"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleRank } from "@/lib/api"
 import { initials } from "@/lib/utils"
@@ -20,6 +21,11 @@ const money = (c: number) => `$${(c / 100).toLocaleString(undefined, { maximumFr
 
 // One row per creator: who she is, who chats for her, quick numbers, and her AI persona.
 export default function CreatorsPage() {
+  const { workspace } = useWorkspace()
+  return <MemberRedirect ws={workspace.slug}><CreatorsInner /></MemberRedirect>
+}
+
+function CreatorsInner() {
   const { workspace } = useWorkspace()
   const base = `/crm/${workspace.slug}`
   const canEdit = roleRank[workspace.role] >= roleRank.management

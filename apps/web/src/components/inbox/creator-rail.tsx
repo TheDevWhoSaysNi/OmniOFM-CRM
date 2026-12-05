@@ -45,26 +45,26 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
 
   if (variant === "row") {
     return (
-      <div className="-mx-3 flex items-start gap-1 overflow-x-auto px-3 pb-1 [scrollbar-width:none] md:hidden">
+      <div className="-mx-3 flex items-start gap-1 overflow-x-auto px-3 [scrollbar-width:none] md:hidden">
         {items.map((c, i) => {
           const isActive = active === c.id
           const count = c.id === "all" ? total : unread[c.id] ?? 0
           return (
             <div key={c.id} className="flex shrink-0 items-start gap-1">
               {/* Thin divider where a new agency group starts */}
-              {c.agency !== items[i - 1]?.agency && c.id !== "all" && <div className="mx-0.5 mt-3 h-8 w-px bg-border" title={c.agency} />}
+              {c.agency !== items[i - 1]?.agency && c.id !== "all" && <div className="mx-0.5 mt-2.5 h-7 w-px bg-border" title={c.agency} />}
               <Link href={c.id === "all" ? `${base}/inbox` : `${base}/inbox?creator=${c.id}`} title={c.name}
-                className={cn("flex w-14 flex-col items-center gap-1 rounded-xl py-1.5 transition-colors", isActive ? "bg-muted" : "hover:bg-muted/60")}>
+                className={cn("flex w-14 flex-col items-center gap-0.5 rounded-xl py-1 transition-colors", isActive ? "bg-muted" : "hover:bg-muted/60")}>
                 <div className="relative">
-                  <Avatar className="size-10">
+                  <Avatar className="size-9">
                     {c.avatar && <AvatarImage src={c.avatar} alt={c.name} className="object-cover" />}
-                    <AvatarFallback className="text-xs font-semibold">{c.id === "all" ? <Users className="size-4" /> : initials(c.name)}</AvatarFallback>
+                    <AvatarFallback className="text-[11px] font-semibold">{c.id === "all" ? <Users className="size-4" /> : initials(c.name)}</AvatarFallback>
                   </Avatar>
                   {count > 0 && (
                     <span className="absolute -right-1.5 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full border-2 border-background bg-brand px-1 font-data text-[9px] font-semibold text-brand-foreground">{count}</span>
                   )}
                 </div>
-                <span className={cn("w-full truncate px-0.5 text-center text-[11px]", isActive ? "font-semibold" : "text-muted-foreground")}>
+                <span className={cn("w-full truncate px-0.5 text-center text-[10px] leading-3.5", isActive ? "font-semibold" : "text-muted-foreground")}>
                   {c.id === "all" ? "All" : firstName(c.name)}
                 </span>
               </Link>
@@ -73,12 +73,12 @@ export function CreatorRail({ variant = "column" }: { variant?: "column" | "row"
         })}
         {active !== "all" && list.some((c) => c.id === active) && (
           <button type="button" onClick={() => { const c = list.find((x) => x.id === active)!; setPersona({ id: c.id, name: c.name }) }}
-            className="flex w-14 shrink-0 flex-col items-center gap-1 py-1.5 text-[11px] text-muted-foreground">
-            <span className="flex size-10 items-center justify-center rounded-full border text-brand"><Sparkles className="size-4" /></span>Persona
+            className="flex w-14 shrink-0 flex-col items-center gap-0.5 py-1 text-[10px] leading-3.5 text-muted-foreground">
+            <span className="flex size-9 items-center justify-center rounded-full border text-brand"><Sparkles className="size-4" /></span>Persona
           </button>
         )}
-        <Link href={`${base}/connections`} title="Add creator" className="flex w-14 shrink-0 flex-col items-center gap-1 py-1.5 text-[11px] text-muted-foreground">
-          <span className="flex size-10 items-center justify-center rounded-full border border-dashed"><Plus className="size-4" /></span>Add
+        <Link href={`${base}/connections`} title="Add creator" className="flex w-14 shrink-0 flex-col items-center gap-0.5 py-1 text-[10px] leading-3.5 text-muted-foreground">
+          <span className="flex size-9 items-center justify-center rounded-full border border-dashed"><Plus className="size-4" /></span>Add
         </Link>
         {dialog}
       </div>

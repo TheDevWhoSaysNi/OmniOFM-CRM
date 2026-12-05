@@ -29,11 +29,15 @@ func (s *Server) sendMail(to, subject, body string) error {
 	if strings.ContainsAny(to+subject, "\r\n") {
 		return errors.New("invalid mail header")
 	}
-	msg := "From: OmniOFM CRM <" + c.SMTPFrom + ">\r\nTo: " + to + "\r\nSubject: " + subject +
+	from := c.SMTPFrom
+	if from == "" {
+		from = c.SMTPUser
+	}
+	msg := "From: OmniOFM CRM <" + from + ">\r\nTo: " + to + "\r\nSubject: " + subject +
 		"\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n" + body
 	done := make(chan error, 1)
 	go func() {
-		done <- smtp.SendMail(c.SMTPHost+":"+c.SMTPPort, smtp.PlainAuth("", c.SMTPUser, c.SMTPPass, c.SMTPHost), c.SMTPFrom, []string{to}, []byte(msg))
+		done <- smtp.SendMail(c.SMTPHost+":"+c.SMTPPort, smtp.PlainAuth("", c.SMTPUser, c.SMTPPass, c.SMTPHost), from, []string{to}, []byte(msg))
 	}()
 	select {
 	case err := <-done:

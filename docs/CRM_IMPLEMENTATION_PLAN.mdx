@@ -23,6 +23,7 @@ Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizabl
 | API | `apps/api`: **Go** (chi router, pgx). Port 4001 |
 | Database | Same Postgres (Neon) as the Chatbot. **Every table starts with `crm_`**. Embedded migrations tracked in `crm_migrations` |
 | Auth | Firebase (Google + email/password) → httpOnly `crm_session` cookie. Only a SHA-256 hash of the session is stored |
+| Email | `SMTP_*` for password reset and notifications (welcome, new sign-in, role change, member removed, invites). Empty SMTP = nothing sent |
 | Media | Cloudflare R2, uploads through the server, 5-minute view links |
 | Secrets | OAuth tokens and keys encrypted with AES-256-GCM |
 | Live updates | SSE per workspace + 4 s refresh of the open chat |
@@ -44,7 +45,8 @@ Ryan: *"It is not really a CRM. It is mainly a chatting UI."* A very customizabl
 | **One team and one set of invites shared with the Chatbot** | ⬜ |
 | Rename roles to match the Chatbot (owner, admin, management, member) | ✅ migration 010 |
 | Admin-only dashboard for the first test | ✅ set `CRM_ADMIN_ONLY=true` |
-| Invite emails (needs an email provider: Resend or SES) | ⬜ waiting on Ryan |
+| Invite emails sent automatically when SMTP is set (the link is still shown in the UI) | ✅ Dec 3 |
+| **Notification emails:** welcome, new sign-in (time + IP), role change, removed from workspace; skipped entirely when `SMTP_*` is not configured | ✅ Dec 3 |
 | Self-serve public signup | ⏸ |
 
 ## Phase 2: Connections

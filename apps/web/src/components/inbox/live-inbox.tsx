@@ -21,6 +21,7 @@ import { useWorkspace } from "@/components/workspace-provider"
 import { useSearchParams } from "next/navigation"
 import { CreatorRail } from "@/components/inbox/creator-rail"
 import { SplitInbox } from "@/components/inbox/split-inbox"
+import { NotificationBell } from "@/components/notification-bell"
 import { FanSummaryBar, SpenderInsights, type FanInsights } from "@/components/inbox/spender-insights"
 import { LastSpendPill, SpendRing, SubscribedPill } from "@/components/inbox/conv-badges"
 
@@ -55,7 +56,7 @@ type InboxLayout = {
   guardEnabled: boolean
   guardBlock: boolean
 }
-const layoutKey = (slug: string) => `omni:inbox-layout:${slug}`
+const layoutKey = (slug: string, userId: string) => `omni:inbox-layout:${slug}:${userId}`
 const DEFAULT_LAYOUT: InboxLayout = {
   showList: true,
   showFan: true,
@@ -97,10 +98,10 @@ function findGuardHits(text: string): string[] {
 
 const isWidth = (v: unknown): v is PanelWidth => v === "narrow" || v === "default" || v === "wide"
 
-function readInboxLayout(slug: string): InboxLayout {
+function readInboxLayout(slug: string, userId: string): InboxLayout {
   if (typeof window === "undefined") return DEFAULT_LAYOUT
   try {
-    const raw = window.localStorage.getItem(layoutKey(slug))
+    const raw = window.localStorage.getItem(layoutKey(slug, userId))
     if (!raw) return DEFAULT_LAYOUT
     const p = JSON.parse(raw) as Partial<InboxLayout>
     return {
@@ -247,7 +248,7 @@ const PAUSE_OPTIONS = [
   { value: "60", label: "Pause 1 hour", minutes: 60, short: "1 hour" },
   { value: "240", label: "Pause 4 hours", minutes: 240, short: "4 hours" },
 ]
-import { api } from "@/lib/api"
+import { api, roleRank } from "@/lib/api"
 import { readCachedChats, readCachedMsgs, saveCachedChats, saveCachedMsgs, updateCachedChatsInWorkspace } from "@/lib/inbox-cache"
 import { initials } from "@/lib/utils"
 import { cn } from "@/lib/utils"
@@ -319,13 +320,13 @@ export function LiveInbox() {
   const [layout, setLayout] = useState<InboxLayout>(DEFAULT_LAYOUT)
   const [layoutLoaded, setLayoutLoaded] = useState(false)
   useEffect(() => {
-    setLayout(readInboxLayout(workspace.slug))
+    setLayout(readInboxLayout(workspace.slug, user.id))
     setLayoutLoaded(true)
-  }, [workspace.slug])
+  }, [workspace.slug, user.id])
   useEffect(() => {
     if (!layoutLoaded) return
-    try { window.localStorage.setItem(layoutKey(workspace.slug), JSON.stringify(layout)) } catch {}
-  }, [layout, layoutLoaded, workspace.slug])
+    try { window.localStorage.setItem(layoutKey(workspace.slug, user.id), JSON.stringify(layout)) } catch {}
+  }, [layout, layoutLoaded, workspace.slug, user.id])
   const updateLayout = useCallback((patch: Partial<InboxLayout> | ((prev: InboxLayout) => Partial<InboxLayout>)) => {
     setLayout((prev) => ({ ...prev, ...(typeof patch === "function" ? patch(prev) : patch) }))
   }, [])
@@ -945,6 +946,7 @@ export function LiveInbox() {
       : sort === "unread" ? b.unread - a.unread
       : new Date(b.lastMessageAt ?? 0).getTime() - new Date(a.lastMessageAt ?? 0).getTime())
   const subsCount = (list ?? []).filter((c) => c.insights?.status === "subscriber").length
+  const alertCount = (list ?? []).filter((c) => !c.tags.includes("Muted") && (c.needsHuman || c.unread > 0)).length
 
   const listWidthCls = listWidth === "narrow" ? "md:w-64" : listWidth === "wide" ? "md:w-80 lg:w-96" : "md:w-72 lg:w-80"
 
@@ -953,57 +955,64 @@ export function LiveInbox() {
       {showCreatorRail && <CreatorRail />}
       {/* Conversation list */}
       <div className={cn("w-full shrink-0 flex-col border-r", listWidthCls, mobileChat ? "hidden" : "flex", showList ? "md:flex" : "md:hidden")}>
-        {/* List header: search · Inbox + actions · filter chips + smart list */}
-        <div className="order-first space-y-2 border-b px-3 pt-2.5 pb-2">
-          <div className="flex items-center gap-1.5">
-            <SidebarTrigger className="size-8 shrink-0" />
-            <div className="relative min-w-0 flex-1">
-              <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
-              <Input placeholder="Search fans…" className="h-8 rounded-lg border-0 bg-muted pl-8 text-xs shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+        {/* Phones: the search row stays pinned; md+ pins the whole header above the list */}
+        <div className="border-b px-3 pt-2 pb-1.5 md:border-b-0 md:pt-2.5 md:pb-0">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5 md:basis-full">
+              <SidebarTrigger className="size-8 shrink-0" />
+              <div className="relative min-w-0 flex-1">
+                <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
+                <Input placeholder="Search fans…" className="h-8 rounded-lg border-0 bg-muted pl-8 text-xs shadow-none" value={q} onChange={(e) => setQ(e.target.value)} />
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-1 px-0.5">
-            <h1 className="font-display text-lg font-bold tracking-tight">Inbox</h1>
+            <h1 className="sr-only font-display text-lg font-bold tracking-tight md:not-sr-only">Inbox</h1>
             <span title={streaming ? "Live updates connected" : "Background sync active"}
-              className={cn("size-1.5 rounded-full", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
+              className={cn("hidden size-1.5 shrink-0 rounded-full md:block", syncingList ? "animate-pulse bg-brand" : streaming ? "bg-emerald-500" : "bg-muted-foreground/40")} />
             <Select value={sort} onValueChange={setSort}>
-              <SelectTrigger size="sm" className="ml-auto h-7 gap-1 border-0 bg-muted px-2 text-xs shadow-none" aria-label="Sort chats">
-                <ArrowDownUp className="size-3" /><SelectValue />
+              <SelectTrigger size="sm" className="h-8 shrink-0 gap-1 border-0 bg-muted px-2 text-xs shadow-none md:ml-auto md:h-7" aria-label="Sort chats">
+                <ArrowDownUp className="size-3" /><span className="hidden md:inline"><SelectValue /></span>
               </SelectTrigger>
               <SelectContent align="end">{SORTS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
             </Select>
             <SplitInbox base={base} creatorId={creator} onDone={() => void loadList()} />
             <ShiftNotes base={base} />
-          </div>
-          {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
-          <CreatorRail variant="row" />
-          <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-            {CHIPS.map((v) => {
-              const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
-              return (
-                <button key={v.value} onClick={() => setTab(v.value)}
-                  className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
-                    tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
-                  {v.label}
-                  {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
-                </button>
-              )
-            })}
-            <Select value={smartList} onValueChange={setSmartList}>
-              <SelectTrigger size="sm" className="ml-auto h-7 w-auto shrink-0 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground" aria-label="Smart list">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="end">{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>{l.label}{l.value !== "all" ? ` (${(list ?? []).filter(l.match).length})` : ""}</SelectItem>)}</SelectContent>
-            </Select>
+            <NotificationBell />
           </div>
         </div>
-        {listError && (
-          <div className="flex items-center gap-2 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
-            <AlertTriangle className="size-3 shrink-0" />
-            <span className="truncate">{listError}</span>
+        <ScrollArea className="min-h-0 flex-1 [&_[data-slot=scroll-area-viewport]>div]:block!">
+          {/* Phones: the creator row and filters scroll away with the list; md+ keeps them pinned */}
+          <div className="md:sticky md:top-0 md:z-10 md:bg-background">
+            <div className="space-y-1.5 border-b px-3 pt-2 pb-1.5 md:space-y-2 md:pt-2 md:pb-2">
+              {/* Phones: creator profiles as a row (the creator column is hidden below md) */}
+              <CreatorRail variant="row" />
+              <div className="flex items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+                {CHIPS.map((v) => {
+                  const count = v.value === "unread" ? totalUnread : v.value === "subscribers" ? subsCount : 0
+                  return (
+                    <button key={v.value} onClick={() => setTab(v.value)}
+                      className={cn("flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+                        tab === v.value ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                      {v.label}
+                      {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
+                    </button>
+                  )
+                })}
+                <Select value={smartList} onValueChange={setSmartList}>
+                  <SelectTrigger size="sm" className="ml-auto h-7 w-auto shrink-0 border-0 bg-transparent px-2 text-xs text-muted-foreground shadow-none hover:bg-muted hover:text-foreground" aria-label="Smart list">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">{SMART_LISTS.map((l) => <SelectItem key={l.value} value={l.value}>{l.label}{l.value !== "all" ? ` (${(list ?? []).filter(l.match).length})` : ""}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </div>
+            {listError && (
+              <div className="flex items-center gap-2 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-700 dark:text-amber-300">
+                <AlertTriangle className="size-3 shrink-0" />
+                <span className="truncate">{listError}</span>
+              </div>
+            )}
+            <ListTabs className="grid border-b p-1 md:hidden" value={listTab} onChange={setListTab} count={alertCount} />
           </div>
-        )}
-        <ScrollArea className="min-h-0 flex-1">
           {list === null && <Loader2 className="mx-auto my-8 size-5 animate-spin text-muted-foreground" />}
           {listTab === "messages" ? (
             <>
@@ -1012,7 +1021,7 @@ export function LiveInbox() {
                   {tab === "all" && smartList === "all" && !q && creator === "all" ? (
                     <>
                       <p>No conversations yet.</p>
-                      <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>
+                      {roleRank[workspace.role] < roleRank.management ? <p>No creators are assigned to you yet. Ask a manager to assign you.</p> : <p>Connect Fanvue on the <Link href={`/crm/${workspace.slug}/connections`} className="font-medium text-foreground underline">Connections</Link> page to sync your chats.</p>}
                     </>
                   ) : <p>No conversations match.</p>}
                 </div>
@@ -1089,23 +1098,8 @@ export function LiveInbox() {
             })()
           )}
         </ScrollArea>
-        {/* On phones these sit at the top so they don't stack on the app's bottom tabs */}
-        <div className="order-first grid shrink-0 grid-cols-2 gap-1 border-b p-1.5 md:order-none md:border-t md:border-b-0">
-          <button type="button" onClick={() => setListTab("messages")}
-            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
-              listTab === "messages" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
-            <MessageSquare className="size-3.5" />Messages
-          </button>
-          <button type="button" onClick={() => setListTab("notifications")}
-            className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors",
-              listTab === "notifications" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
-            <Bell className="size-3.5" />Notifications
-            {(() => {
-              const n = (list ?? []).filter((c) => !c.tags.includes("Muted") && (c.needsHuman || c.unread > 0)).length
-              return n > 0 ? <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{n}</span> : null
-            })()}
-          </button>
-        </div>
+        {/* md+: the view switcher stays below the list (phones have it inside the scroll above) */}
+        <ListTabs className="hidden border-t p-1.5 md:grid" value={listTab} onChange={setListTab} count={alertCount} />
       </div>
 
       {/* Chat */}
@@ -1456,7 +1450,7 @@ export function LiveInbox() {
                         </div>
                       )}
                       {m.priceCents > 0 && (
-                        <Badge variant="outline" className={cn("text-xs", m.unlocked ? "border-emerald-500/40 text-emerald-700" : "text-muted-foreground")}>
+                        <Badge variant="outline" className={cn("text-xs", m.unlocked ? "border-emerald-500/40 text-emerald-700 dark:text-emerald-400" : "text-muted-foreground")}>
                           Pay-to-view {money(m.priceCents)} · {m.unlocked ? "Unlocked" : "Not unlocked"}
                         </Badge>
                       )}
@@ -2048,6 +2042,27 @@ function MemoryCard({ base, convId, memory, onMemory }: { base: string; convId: 
 }
 
 type ShiftNote = { id: string; text: string; at: string; author: string }
+
+// Messages / Notifications switch for the conversation list (phones: inside the scroll; md+: below the list).
+function ListTabs({ value, onChange, count, className }: {
+  value: ListTab; onChange: (v: ListTab) => void; count: number; className?: string
+}) {
+  return (
+    <div className={cn("shrink-0 grid-cols-2 gap-1", className)}>
+      <button type="button" onClick={() => onChange("messages")}
+        className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1 text-xs font-medium transition-colors md:py-1.5",
+          value === "messages" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+        <MessageSquare className="size-3.5" />Messages
+      </button>
+      <button type="button" onClick={() => onChange("notifications")}
+        className={cn("flex items-center justify-center gap-1.5 rounded-lg py-1 text-xs font-medium transition-colors md:py-1.5",
+          value === "notifications" ? "bg-muted text-foreground" : "text-muted-foreground hover:text-foreground")}>
+        <Bell className="size-3.5" />Notifications
+        {count > 0 && <span className="rounded-full bg-brand px-1.5 font-data text-[10px] leading-4 text-brand-foreground">{count}</span>}
+      </button>
+    </div>
+  )
+}
 
 // Hand-over notes for the next shift (Ryan: clean up and leave notes before handing over).
 function ShiftNotes({ base }: { base: string }) {

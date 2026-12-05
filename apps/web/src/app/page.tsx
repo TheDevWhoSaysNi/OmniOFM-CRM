@@ -16,7 +16,7 @@ function FanCard() {
           <div className="font-display text-lg font-bold">mike_88</div>
           <div className="text-xs text-[var(--l-muted)]">Fanvue · subscribed 7 mo · renews Dec 3</div>
         </div>
-        <span className="bg-[var(--l-ink)] px-2 py-0.5 font-data text-[11px] uppercase tracking-wider text-white">Whale</span>
+        <span className="bg-[var(--l-ink)] px-2 py-0.5 font-data text-[11px] uppercase tracking-wider text-[var(--l-on-ink)]">Whale</span>
       </div>
       <dl className="grid grid-cols-3 border-b border-[var(--l-line)]">
         {[["Lifetime", "$1,840"], ["PPV unlocks", "14"], ["Tips", "$420"]].map(([l, v], i) => (
@@ -68,7 +68,7 @@ function VaultGrid() {
               <div className="text-xs text-[var(--l-muted)]">{s === "owned" ? "mike_88 already bought this" : d}</div>
             </div>
             <span className="font-data text-xs">{p}</span>
-            {s === "pick" && <span className="bg-[var(--l-ink)] px-2 py-1 text-xs text-white">Attach</span>}
+            {s === "pick" && <span className="bg-[var(--l-ink)] px-2 py-1 text-xs text-[var(--l-on-ink)]">Attach</span>}
           </li>
         ))}
       </ul>
@@ -109,12 +109,12 @@ function BotCard() {
           <div className="font-display text-lg font-bold">jordan.k</div>
           <div className="text-xs text-[var(--l-muted)]">Chatting as Luna · bot was replying</div>
         </div>
-        <span className="bg-[var(--l-accent)] px-2 py-0.5 font-data text-[11px] uppercase tracking-wider text-white">Needs human</span>
+        <span className="bg-[var(--l-accent)] px-2 py-0.5 font-data text-[11px] uppercase tracking-wider text-[var(--l-on-ink)]">Needs human</span>
       </div>
       <p className="border-b border-[var(--l-line)] px-5 py-3 text-sm"><span className="text-[var(--l-muted)]">Fan:</span> can you make me a custom video?</p>
       <div className="grid grid-cols-3 gap-px bg-[var(--l-line)] text-center text-xs">
         {[["Take over", true], ["Pause 1 hour", false], ["Pause until resumed", false]].map(([t, on]) => (
-          <div key={String(t)} className={`px-2 py-3 ${on ? "bg-[var(--l-ink)] text-white" : "bg-[var(--l-surface)]"}`}>{t}</div>
+          <div key={String(t)} className={`px-2 py-3 ${on ? "bg-[var(--l-ink)] text-[var(--l-on-ink)]" : "bg-[var(--l-surface)]"}`}>{t}</div>
         ))}
       </div>
       <p className="px-5 py-3 text-xs text-[var(--l-muted)]">Queued bot replies are cancelled. The bot stays off while a chatter is in the chat.</p>
@@ -213,7 +213,7 @@ export default function Landing() {
           </nav>
           <div className="ml-auto flex items-center gap-5 text-sm">
             <Link href="/login" className="hover:underline">Log in</Link>
-            <Link href="/signup" className="bg-[var(--l-ink)] px-4 py-2 font-medium text-white hover:bg-black">Sign up</Link>
+            <Link href="/signup" className="bg-[var(--l-ink)] px-4 py-2 font-medium text-[var(--l-on-ink)] hover:brightness-90">Sign up</Link>
           </div>
         </div>
       </header>
@@ -229,7 +229,7 @@ export default function Landing() {
             Your chatters work every Fanvue creator from one screen, with each fan&apos;s spend beside the chat, a vault they can&apos;t download from, and revenue tracked per shift.
           </p>
           <div className="mt-9 flex flex-wrap items-center gap-6">
-            <Link href="/signup" className="bg-[var(--l-ink)] px-6 py-3.5 font-medium text-white hover:bg-black">Sign up</Link>
+            <Link href="/signup" className="bg-[var(--l-ink)] px-6 py-3.5 font-medium text-[var(--l-on-ink)] hover:brightness-90">Sign up</Link>
             <Link href="/login" className="border border-[var(--l-ink)] px-6 py-3.5 font-medium hover:bg-[var(--l-surface)]">Log in</Link>
             <a href="#dashboard" className="group flex items-center gap-1 font-medium">
               See what&apos;s inside <ArrowDown className="size-4 transition group-hover:translate-y-0.5" />
@@ -243,14 +243,14 @@ export default function Landing() {
       </section>
 
       {/* Product screenshot */}
-      <section className="overflow-hidden border-y border-[var(--l-ink)] bg-[var(--l-ink)]">
+      <section className="overflow-hidden border-y border-[var(--l-band)] bg-[var(--l-band)]">
         <div className="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
-          <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 text-white">
+          <div className="mb-6 flex flex-wrap items-baseline justify-between gap-2 text-[var(--l-band-fg)]">
             <span className="font-display text-xl font-bold">The inbox your chatters live in</span>
-            <span className="font-data text-xs text-white/60">/crm/suncoast/inbox</span>
+            <span className="font-data text-xs text-[var(--l-band-fg-soft)]">/crm/suncoast/inbox</span>
           </div>
           <div>
-            <Image src="/screens/inbox.jpg" alt="OmniOFM CRM inbox with fan list, chat thread and bot toggle" width={1536} height={659} priority className="block h-auto w-full border border-b-0 border-white/20" />
+            <Image src="/screens/inbox.jpg" alt="OmniOFM CRM inbox with fan list, chat thread and bot toggle" width={1536} height={659} priority className="block h-auto w-full border border-b-0 border-[var(--l-band-line)]" />
           </div>
         </div>
       </section>
@@ -275,7 +275,7 @@ export default function Landing() {
               <a key={p.tag} href={p.href} className={`group flex flex-col border p-6 transition hover:border-[var(--l-ink)] ${p.dark ? "border-[var(--l-ink)]" : "border-[var(--l-line)]"} bg-[var(--l-surface)]`}>
                 <div className="flex items-start justify-between">
                   <span className="rounded-full bg-[var(--l-bg)] px-2.5 py-0.5 text-xs">{p.tag}</span>
-                  <span className={`flex size-9 items-center justify-center rounded-full border ${p.dark ? "border-[var(--l-ink)] bg-[var(--l-ink)] text-white" : "border-[var(--l-line)] group-hover:border-[var(--l-ink)]"}`}>
+                  <span className={`flex size-9 items-center justify-center rounded-full border ${p.dark ? "border-[var(--l-ink)] bg-[var(--l-ink)] text-[var(--l-on-ink)]" : "border-[var(--l-line)] group-hover:border-[var(--l-ink)]"}`}>
                     <ArrowUpRight className="size-4" />
                   </span>
                 </div>
@@ -398,12 +398,12 @@ export default function Landing() {
       </section>
 
       {/* CTA */}
-      <section className="bg-[var(--l-ink)] text-white">
+      <section className="bg-[var(--l-band)] text-[var(--l-band-fg)]">
         <div className="mx-auto flex max-w-6xl flex-col gap-8 px-4 py-20 sm:px-6 md:flex-row md:items-end md:justify-between">
           <h2 className="font-display max-w-xl text-4xl leading-tight font-bold tracking-tight sm:text-5xl">Move your chatters in this afternoon.</h2>
           <div className="flex flex-wrap items-center gap-6">
-            <Link href="/signup" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-white hover:brightness-95">Sign up</Link>
-            <Link href="/login" className="font-medium text-white/80 underline-offset-4 hover:underline">Log in</Link>
+            <Link href="/signup" className="bg-[var(--l-accent)] px-6 py-3.5 font-medium text-[var(--l-on-ink)] hover:brightness-95">Sign up</Link>
+            <Link href="/login" className="font-medium text-[var(--l-band-fg-soft)] underline-offset-4 hover:underline">Log in</Link>
           </div>
         </div>
       </section>

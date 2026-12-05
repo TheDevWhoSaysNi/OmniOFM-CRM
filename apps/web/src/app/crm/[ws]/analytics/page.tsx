@@ -41,9 +41,11 @@ function Delta({ now, prev, lowerIsBetter }: { now: number; prev: number; lowerI
 }
 const duration = (sec: number) =>
   sec <= 0 ? "—" : sec < 60 ? `${Math.round(sec)}s` : sec < 3600 ? `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s` : sec < 86400 ? `${Math.floor(sec / 3600)}h ${Math.round((sec % 3600) / 60)}m` : `${Math.floor(sec / 86400)}d ${Math.round((sec % 86400) / 3600)}h`
+const shiftHours = (h: number) =>
+  h <= 0 ? "0.0h" : h < 0.1 ? `${Math.max(1, Math.round(h * 60))}m` : `${h.toFixed(1)}h`
 
 export default function AnalyticsPage() {
-  const { user, workspace } = useWorkspace()
+  const { user, workspace, reload: reloadWorkspace } = useWorkspace()
   const [days, setDays] = useState("30")
   const [data, setData] = useState<Data | null>(null)
   const [forbidden, setForbidden] = useState(false)
@@ -54,7 +56,7 @@ export default function AnalyticsPage() {
       .then(setData)
       .catch((e) => (e instanceof ApiError && e.status === 403 ? setForbidden(true) : toast.error(e.message)))
   }, [workspace.slug, days])
-  useEffect(load, [load])
+  useEffect(() => { load() }, [load, workspace.onShift])
   // Real earnings by source straight from Fanvue; the cards below fall back to our own message data if this fails.
   useEffect(() => {
     setEarn(null)
@@ -66,6 +68,7 @@ export default function AnalyticsPage() {
     try {
       await api(`/w/${workspace.slug}/shift`, { method: "POST", body: { on: !me?.onShift } })
       toast.success(me?.onShift ? "Clocked out" : "Clocked in")
+      reloadWorkspace()
       load()
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not update shift")
@@ -150,15 +153,19 @@ export default function AnalyticsPage() {
               <Card className="py-0 lg:col-span-2">
                 <CardHeader className="pt-4"><CardTitle>Chatter performance</CardTitle><CardDescription>Messages sent from the CRM, reply speed and shift hours, compared with the previous {days} days</CardDescription></CardHeader>
                 <Table>
-                  <TableHeader><TableRow><TableHead>Member</TableHead><TableHead>Messages</TableHead><TableHead>Avg. response</TableHead><TableHead>Hours</TableHead><TableHead /></TableRow></TableHeader>
+                  <TableHeader><TableRow><TableHead>Member</TableHead><TableHead>Messages</TableHead><TableHead>Avg. response</TableHead><TableHead>Hours</TableHead><TableHead className="text-right">Status</TableHead></TableRow></TableHeader>
                   <TableBody>
                     {data.chatters.map((c) => (
                       <TableRow key={c.userId}>
                         <TableCell className="font-medium">{c.name}</TableCell>
                         <TableCell>{c.messages.toLocaleString()}<Delta now={c.messages} prev={c.prevMessages} /></TableCell>
                         <TableCell>{duration(c.avgReplySec)}<Delta now={c.avgReplySec} prev={c.prevAvgReplySec} lowerIsBetter /></TableCell>
-                        <TableCell>{c.hours.toFixed(1)}h<Delta now={c.hours} prev={c.prevHours} /></TableCell>
-                        <TableCell className="text-right">{c.onShift && <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700">On shift</Badge>}</TableCell>
+                        <TableCell>{shiftHours(c.hours)}<Delta now={c.hours} prev={c.prevHours} /></TableCell>
+                        <TableCell className="text-right">
+                          {c.onShift
+                            ? <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">On shift</Badge>
+                            : <Badge variant="outline" className="text-muted-foreground">Off shift</Badge>}
+                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>

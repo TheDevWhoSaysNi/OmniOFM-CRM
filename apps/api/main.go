@@ -40,6 +40,7 @@ type Config struct {
 	ChatbotToken  string
 
 	DiscordWebhook string // DISCORD_HANDOFF_WEBHOOK_URL: pilot handoff alerts (Ryan, 2026-11-27)
+	QCWebhook      string // DISCORD_QC_WEBHOOK_URL: missed PPV follow-up and unattended new-subscriber alerts
 
 	EntitlementURL string
 	AdminOnly      bool // CRM_ADMIN_ONLY=true: first test, only owners and admins can open a workspace (Ryan, 2026-11-27)
@@ -73,6 +74,7 @@ func loadConfig() Config {
 		ChatbotWebURL:       strings.TrimRight(os.Getenv("CHATBOT_WEB_URL"), "/"),
 		ChatbotToken:        os.Getenv("CHATBOT_SERVICE_TOKEN"),
 		DiscordWebhook:      os.Getenv("DISCORD_HANDOFF_WEBHOOK_URL"),
+		QCWebhook:           os.Getenv("DISCORD_QC_WEBHOOK_URL"),
 		EntitlementURL:      os.Getenv("ENTITLEMENT_SERVICE_URL"),
 		AdminOnly:           os.Getenv("CRM_ADMIN_ONLY") == "true",
 		EntitlementKey:      os.Getenv("ENTITLEMENT_API_KEY"),
@@ -138,6 +140,8 @@ func main() {
 	go s.resumeLoop(ctx)
 	go s.autoTagLoop(ctx)
 	go s.campaignLoop(ctx)
+	go s.idleShiftLoop(ctx)
+	go s.qcLoop(ctx)
 	go s.pruneAICalls()
 
 	srv := &http.Server{
@@ -186,6 +190,7 @@ func (s *Server) routes() http.Handler {
 			r.Post("/auth/login", s.login)
 			r.Post("/auth/forgot", s.forgotPassword)
 			r.Post("/auth/reset", s.resetPassword)
+			r.Post("/auth/verify", s.verifyEmail)
 			r.Post("/auth/logout", s.logout)
 			r.Get("/invites/{token}", s.getInvite)
 			r.Post("/invites/{token}/decline", s.declineInvite)
@@ -195,6 +200,8 @@ func (s *Server) routes() http.Handler {
 		r.Group(func(r chi.Router) {
 			r.Use(rateLimit(300, 100), s.requireUser)
 			r.With(limitBody(1<<20)).Get("/me", s.getMe)
+			r.With(limitBody(1<<20)).Post("/auth/impersonate/exit", s.exitImpersonation)
+			r.With(limitBody(1<<20), rateLimit(10, 5)).Post("/auth/verify/send", s.resendVerification)
 			// Platform super admin (SUPER_ADMIN_EMAILS): all workspaces, not tied to a workspace role.
 			r.Route("/admin", func(r chi.Router) {
 				r.Use(s.requireSuperAdmin, limitBody(1<<20))
@@ -215,6 +222,8 @@ func (s *Server) routes() http.Handler {
 			r.Route("/w/{ws}", func(r chi.Router) {
 				r.Use(s.requireMember)
 				r.Get("/stream", s.stream)
+				r.Get("/notifications", s.listNotifications)
+				r.Post("/notifications/read", s.readNotifications)
 
 				// Vault upload has its own size limit.
 				r.With(requireRole("management")).Post("/vault", s.uploadVault)
@@ -228,7 +237,6 @@ func (s *Server) routes() http.Handler {
 					r.Delete("/members/{userId}", s.removeMember) // own rules inside (self-leave allowed)
 					r.Get("/settings", s.getSettings)
 					r.Get("/creators", s.listCreators)
-					r.Get("/creators/stats", s.creatorStats)
 					r.Get("/creators/{id}/persona", s.getPersona)
 					r.Get("/conversations", s.listConversations)
 					r.Get("/conversations/{id}", s.getConversation)
@@ -251,6 +259,8 @@ func (s *Server) routes() http.Handler {
 					r.Put("/conversations/{id}/memory", s.putMemory)
 					r.Post("/conversations/{id}/memory/rebuild", s.rebuildMemory)
 					r.Post("/shift", s.setShift)
+					r.Post("/shift/ping", s.shiftPing)
+					r.Get("/shifts", s.listShifts)
 					r.Get("/schedule", s.listSchedule)
 					r.Get("/shift-notes", s.listShiftNotes)
 					r.Post("/shift-notes", s.addShiftNote)
@@ -268,9 +278,11 @@ func (s *Server) routes() http.Handler {
 						r.Delete("/vault/{id}", s.deleteVault)
 						r.Post("/scripts", s.createScript)
 						r.Delete("/scripts/{id}", s.deleteScript)
+						r.Get("/creators/stats", s.creatorStats)
 						r.Get("/campaigns", s.listCampaigns)
 						r.Get("/analytics", s.analytics)
 						r.Get("/messages-dashboard", s.messagesDashboard)
+						r.Get("/messages-dashboard/qc", s.messagesQC)
 						r.Get("/spender-report", s.spenderReport)
 						r.Get("/earnings-summary", s.earningsSummary)
 						r.Get("/tracking-links", s.trackingLinks)
@@ -290,6 +302,7 @@ func (s *Server) routes() http.Handler {
 						r.Patch("/", s.updateWorkspace)
 						r.Put("/settings", s.putSettings)
 						r.Patch("/members/{userId}", s.updateMember)
+						r.With(rateLimit(30, 10)).Post("/members/{userId}/impersonate", s.impersonate)
 						r.Post("/invites", s.createInvite)
 						r.Post("/invites/{id}/resend", s.resendInvite)
 						r.Delete("/invites/{id}", s.revokeInvite)

@@ -107,6 +107,7 @@ func (s *Server) mirrorBotState(ctx context.Context, wsID string) {
 	res.Close()
 	for _, a := range fresh {
 		s.discordHandoff(ctx, wsID, a)
+		s.notifyHandoff(ctx, wsID, a)
 	}
 	if !newest.IsZero() {
 		botSince.Store(wsID, newest)

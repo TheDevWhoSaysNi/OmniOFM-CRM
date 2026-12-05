@@ -124,6 +124,10 @@ func (s *Server) createInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "invite.create", map[string]any{"email": in.Email, "role": in.Role})
+	var wsName string
+	if err := s.db.QueryRow(r.Context(), `SELECT name FROM crm_workspaces WHERE id=$1`, m.WorkspaceID).Scan(&wsName); err == nil {
+		s.inviteMail(in.Email, wsName, displayName(u.Name, u.Email), in.Role, token)
+	}
 	writeJSON(w, 201, map[string]any{"invite": inv, "link": s.inviteLink(token)})
 }
 
@@ -138,6 +142,12 @@ func (s *Server) resendInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "invite.resend", map[string]any{"id": chi.URLParam(r, "id")})
+	var email, wsName, role string
+	if err := s.db.QueryRow(r.Context(), `SELECT i.email, w.name, i.role FROM crm_workspace_invites i
+		JOIN crm_workspaces w ON w.id=i.workspace_id WHERE i.id=$1 AND i.workspace_id=$2`,
+		chi.URLParam(r, "id"), m.WorkspaceID).Scan(&email, &wsName, &role); err == nil {
+		s.inviteMail(email, wsName, displayName(u.Name, u.Email), role, token)
+	}
 	writeJSON(w, 200, map[string]any{"link": s.inviteLink(token)})
 }
 
@@ -186,6 +196,15 @@ func (s *Server) updateMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "member.role", map[string]any{"userId": target, "from": cur, "to": in.Role})
+	if in.Role != cur {
+		var email, name, wsName, slug string
+		if err := s.db.QueryRow(r.Context(), `SELECT u.email, coalesce(nullif(u.name,''),u.email), w.name, w.slug
+			FROM crm_users u, crm_workspaces w WHERE u.id=$1 AND w.id=$2`, target, m.WorkspaceID).
+			Scan(&email, &name, &wsName, &slug); err == nil {
+			s.roleMail(name, email, wsName, slug, cur, in.Role, displayName(u.Name, u.Email))
+		}
+		s.notifyInApp(m.WorkspaceID, target, "role", "Your role changed to "+in.Role, "Changed by "+displayName(u.Name, u.Email), "/team")
+	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -209,6 +228,17 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "member.remove", map[string]any{"userId": target, "self": self})
+	go s.notifyMemberGone(m.WorkspaceID, u.ID, target, displayName(u.Name, u.Email), self)
+	if !self {
+		var email, name, wsName string
+		if err := s.db.QueryRow(r.Context(), `SELECT u.email, coalesce(nullif(u.name,''),u.email), w.name
+			FROM crm_users u, crm_workspaces w WHERE u.id=$1 AND w.id=$2`, target, m.WorkspaceID).
+			Scan(&email, &name, &wsName); err == nil {
+			s.notifyMail(email, "You were removed from "+wsName, "Hi "+displayName(name, email)+",\r\n\r\n"+
+				displayName(u.Name, u.Email)+" removed you from \""+wsName+"\" on OmniOFM CRM.\r\n\r\n"+
+				"If you think this was a mistake, contact a workspace admin.")
+		}
+	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -269,6 +299,13 @@ func (s *Server) transferOwnership(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, &m.WorkspaceID, &u.ID, "workspace.transfer", map[string]any{"to": in.UserID})
+	var email, name, wsName, slug string
+	if err := s.db.QueryRow(r.Context(), `SELECT u.email, coalesce(nullif(u.name,''),u.email), w.name, w.slug
+		FROM crm_users u, crm_workspaces w WHERE u.id=$1 AND w.id=$2`, in.UserID, m.WorkspaceID).
+		Scan(&email, &name, &wsName, &slug); err == nil {
+		s.roleMail(name, email, wsName, slug, "admin", "owner", displayName(u.Name, u.Email))
+	}
+	s.notifyInApp(m.WorkspaceID, in.UserID, "ownership", "You are now the owner", "Ownership was transferred to you by "+displayName(u.Name, u.Email), "/settings")
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -362,6 +399,7 @@ func (s *Server) acceptInvite(w http.ResponseWriter, r *http.Request) {
 		fail(w, 410, "this invite is no longer valid")
 		return
 	}
+	s.notifyInviteAccepted(p.ID, p.WorkspaceID, displayName(u.Name, u.Email))
 	s.audit(r, &p.WorkspaceID, &u.ID, "invite.accept", map[string]any{"role": p.Role})
 	writeJSON(w, 200, map[string]any{"slug": p.WorkspaceSlug})
 }

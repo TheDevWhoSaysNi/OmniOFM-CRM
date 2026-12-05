@@ -38,9 +38,19 @@ Built, only type-checked and partly tested in the browser. Click through before 
 2. **Pilot settings** (code is built; each needs a value in `apps/api/.env`, then a live test):
    - `DISCORD_HANDOFF_WEBHOOK_URL`: Discord alert when the bot hands a chat to a human
    - `QC_BRIDGE_URL` and `CRM_BRIDGE_SERVICE_TOKEN`: tip credit page
-   - `SMTP_*` with `SMTP_FROM=no-reply@...`: password reset email
+   - `SMTP_*` with `SMTP_FROM=no-reply@...`: password reset, welcome, new sign-in, role change and invite emails (all skipped when SMTP is empty)
    - `LIBRETRANSLATE_URL`: translator (see above)
 3. **New connections: Stacked and Telegram.** The inbox only has Fanvue today. Blocked until Ryan sends:
    - Stacked: a test account and API access
    - Telegram: a bot token from @BotFather and a test account
 4. **AI / LLM in the CRM** (suggested replies, Smart Messages). Needs Ryan's and Mark's OK first, because `PRODUCT_BOUNDARIES.md` says the bot's AI lives in the Chatbot. Open questions: should it suggest replies or send them, and which model? It must be a model that accepts 18+ chat.
+
+## Notifications (added Dec 5)
+
+Built: in-app CRM bell + email for assignment, invite accepted, role change, inbox split, bot pause/resume and handoff, shift notes, member removed or left, ownership transfer, impersonation, connection broke, low credits and scheduled campaign done (see `BACKEND_PLAN.md`).
+
+To do:
+- Only "creator assigned" has been checked end to end. Test the rest with test accounts (they email real people and change live chats): unassign, invite accepted, role change, split, pause/resume, handoff, shift note, removal, transfer, impersonation, connection broke, low credits, campaign.
+- Decide with Ryan which chat events should reach another person (reply, new message, tip, note). Skip high-volume ones.
+- Replace the 20 s refresh with the live stream; add per-member mute settings.
+- Exit from impersonation sends the browser to the login page instead of back to the owner.

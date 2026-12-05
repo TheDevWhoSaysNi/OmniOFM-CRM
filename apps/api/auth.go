@@ -67,6 +67,9 @@ type User struct {
 	Name     string `json:"name"`
 	PhotoURL string `json:"photoUrl"`
 	Verified bool   `json:"emailVerified"`
+	// Set only on "view as" sessions.
+	ImpBy      string `json:"impersonatedBy,omitempty"`
+	ImpName    string `json:"impersonatorName,omitempty"`
 }
 
 func hashToken(t string) []byte {
@@ -137,6 +140,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 
 	// Link to an existing email/password account with the same email, else upsert by firebase uid.
 	var userID string
+	created := false
 	err = s.db.QueryRow(r.Context(), `
 		UPDATE crm_users SET firebase_uid=$1, name=CASE WHEN name='' THEN $3 ELSE name END,
 		  photo_url=$4, email_verified=$5, last_seen_at=now()
@@ -147,7 +151,7 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 			INSERT INTO crm_users(firebase_uid,email,name,photo_url,email_verified) VALUES ($1,lower($2),$3,$4,$5)
 			ON CONFLICT (firebase_uid) DO UPDATE SET email=lower($2),
 			  name=CASE WHEN $3<>'' THEN $3 ELSE crm_users.name END, photo_url=$4, email_verified=$5, last_seen_at=now()
-			RETURNING id`, tok.UID, email, name, photo, verified).Scan(&userID)
+			RETURNING id, (xmax = 0)`, tok.UID, email, name, photo, verified).Scan(&userID, &created)
 	}
 	if err != nil {
 		serverError(w, r, err)
@@ -157,6 +161,11 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": provider})
+	if created {
+		s.welcomeMail(name, email)
+	} else {
+		s.signInMail(name, email, signInMethod(provider), r)
+	}
 	s.issueSession(w, r, userID)
 }
 
@@ -196,11 +205,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		s.db.Exec(r.Context(), `DELETE FROM crm_sessions WHERE token_hash=$1`, hashToken(c.Value))
 	}
 	s.setCookie(w, "", -1)
+	s.setAdminCookie(w, "", -1)
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (s *Server) requireUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next := impersonationGuard(next)
 		c, err := r.Cookie(sessionCookie)
 		if err != nil || c.Value == "" {
 			fail(w, 401, "not signed in")
@@ -213,8 +224,10 @@ func (s *Server) requireUser(next http.Handler) http.Handler {
 		}
 		var u User
 		err = s.db.QueryRow(r.Context(), `
-			SELECT u.id,u.email,u.name,u.photo_url,u.email_verified FROM crm_sessions s JOIN crm_users u ON u.id=s.user_id
-			WHERE s.token_hash=$1 AND s.expires_at > now()`, hashToken(c.Value)).Scan(&u.ID, &u.Email, &u.Name, &u.PhotoURL, &u.Verified)
+			SELECT u.id,u.email,u.name,u.photo_url,u.email_verified,
+			  coalesce(s.impersonator_id::text,''), coalesce((SELECT coalesce(nullif(a.name,''),a.email) FROM crm_users a WHERE a.id=s.impersonator_id),'')
+			FROM crm_sessions s JOIN crm_users u ON u.id=s.user_id
+			WHERE s.token_hash=$1 AND s.expires_at > now()`, hashToken(c.Value)).Scan(&u.ID, &u.Email, &u.Name, &u.PhotoURL, &u.Verified, &u.ImpBy, &u.ImpName)
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.setCookie(w, "", -1)
 			fail(w, 401, "not signed in")
@@ -277,6 +290,7 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.audit(r, nil, &userID, "auth.register", map[string]any{"provider": "password"})
+	s.sendVerification(r, userID, in.Name, in.Email) // welcome + verify link in one email
 	s.issueSession(w, r, userID)
 }
 
@@ -292,9 +306,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "Too many attempts. Try again in 15 minutes.")
 		return
 	}
-	var userID string
+	var userID, name string
 	var hash *string
-	err := s.db.QueryRow(r.Context(), `SELECT id,password_hash FROM crm_users WHERE lower(email)=$1 ORDER BY (password_hash IS NULL) LIMIT 1`, email).Scan(&userID, &hash)
+	err := s.db.QueryRow(r.Context(), `SELECT id,password_hash,coalesce(nullif(name,''),email) FROM crm_users WHERE lower(email)=$1 ORDER BY (password_hash IS NULL) LIMIT 1`, email).Scan(&userID, &hash, &name)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		serverError(w, r, err)
 		return
@@ -316,6 +330,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	loginReset(email)
 	s.db.Exec(r.Context(), `UPDATE crm_users SET last_seen_at=now() WHERE id=$1`, userID)
 	s.audit(r, nil, &userID, "auth.login", map[string]any{"provider": "password"})
+	s.signInMail(name, email, "Password", r)
 	s.issueSession(w, r, userID)
 }
 

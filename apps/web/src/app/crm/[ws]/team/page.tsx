@@ -17,9 +17,11 @@ import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { PageBody, PageHeader } from "@/components/page-header"
+import { MemberRedirect } from "@/components/member-redirect"
 import { useWorkspace } from "@/components/workspace-provider"
 import { api, roleLabel, roleRank } from "@/lib/api"
 import { initials } from "@/lib/utils"
+import { clearInboxCache } from "@/lib/inbox-cache"
 
 type Member = { userId: string; email: string; name: string; photoUrl: string; role: string; joinedAt: string }
 type Creator = { id: string; handle: string; displayName: string; active: boolean; assignedUserIds: string[] }
@@ -138,6 +140,11 @@ function InviteDialog({ base, myRole, onDone }: { base: string; myRole: string; 
 }
 
 export default function TeamPage() {
+  const { workspace } = useWorkspace()
+  return <MemberRedirect ws={workspace.slug}><TeamInner /></MemberRedirect>
+}
+
+function TeamInner() {
   const { user, workspace, reload } = useWorkspace()
   const base = `/w/${workspace.slug}`
   const isAdmin = roleRank[workspace.role] >= roleRank.admin
@@ -184,6 +191,16 @@ export default function TeamPage() {
     }
   }
 
+  const canView = (m: Member) => m.userId !== user.id && roleRank[workspace.role] > roleRank[m.role] && isAdmin
+  async function viewAs(m: Member) {
+    try {
+      await api(`${base}/members/${m.userId}/impersonate`, { method: "POST" })
+      clearInboxCache()
+      window.location.href = `/crm/${workspace.slug}`
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not log in as this member")
+    }
+  }
   const canManage = (m: Member) => m.userId !== user.id && roleRank[workspace.role] > roleRank[m.role] && isAdmin
 
   return (
@@ -222,6 +239,12 @@ export default function TeamPage() {
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild><Button variant="ghost" size="icon"><MoreHorizontal /></Button></DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
+                          {canView(m) && (
+                            <>
+                              <DropdownMenuItem onSelect={() => confirm(`Log in as ${m.email}? Changes will be made under their name.`) && viewAs(m)}>Log in as</DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                            </>
+                          )}
                           {canManage(m) && (
                             <>
                               <DropdownMenuSub>

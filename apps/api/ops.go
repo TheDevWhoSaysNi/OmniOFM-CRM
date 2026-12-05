@@ -256,7 +256,7 @@ func (s *Server) sendCampaign(w http.ResponseWriter, r *http.Request) {
 }
 
 // runCampaign sends one message per fan, ~1/sec to respect Fanvue limits.
-func (s *Server) runCampaign(wsID string, userID *string, k Campaign, ids []string) {
+func (s *Server) runCampaign(wsID string, userID *string, k Campaign, ids []string) (int, int) {
 	ctx := context.Background()
 	sent, failed := 0, 0
 	for _, convID := range ids {
@@ -277,6 +277,7 @@ func (s *Server) runCampaign(wsID string, userID *string, k Campaign, ids []stri
 		status = "failed"
 	}
 	s.db.Exec(ctx, `UPDATE crm_campaigns SET status=$2, sent_at=now() WHERE id=$1`, k.ID, status)
+	return sent, failed
 }
 
 // campaignLoop sends scheduled campaigns when due and unsends unread mass messages after ~24h.
@@ -301,11 +302,17 @@ func (s *Server) campaignLoop(ctx context.Context) {
 			}
 			rows.Close()
 			for _, d := range list {
-				go s.runCampaign(d.ws, d.user, d.k, s.audienceIDs(ctx, d.ws, d.k.CreatorID, d.k.Segment, d.k.AudienceLimit))
+				go func(d due) {
+					sent, failed := s.runCampaign(d.ws, d.user, d.k, s.audienceIDs(ctx, d.ws, d.k.CreatorID, d.k.Segment, d.k.AudienceLimit))
+					s.notifyCampaignDone(d.ws, d.user, d.k.Message, sent, failed)
+				}(d)
 			}
 		}
 		if n%10 == 0 {
 			s.unsendUnread(ctx)
+		}
+		if n%30 == 5 {
+			s.checkLowCredits(ctx)
 		}
 		select {
 		case <-ctx.Done():
@@ -417,11 +424,105 @@ func (s *Server) setShift(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.On {
-		s.db.Exec(r.Context(), `INSERT INTO crm_chatter_shifts(workspace_id,user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`, m.WorkspaceID, u.ID)
+		s.db.Exec(r.Context(), `INSERT INTO crm_chatter_shifts(workspace_id,user_id,last_active_at) VALUES ($1,$2,now()) ON CONFLICT DO NOTHING`, m.WorkspaceID, u.ID)
 	} else {
 		s.db.Exec(r.Context(), `UPDATE crm_chatter_shifts SET ended_at=now() WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL`, m.WorkspaceID, u.ID)
 	}
 	writeJSON(w, 200, map[string]any{"onShift": in.On})
+}
+
+// POST /w/{ws}/shift/ping — the web app calls this while the chatter is really using it (mouse, keys).
+// onShift:false means there is no open shift (for example it was closed for inactivity), so the app refreshes its state.
+func (s *Server) shiftPing(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	tag, _ := s.db.Exec(r.Context(), `UPDATE crm_chatter_shifts SET last_active_at=now() WHERE workspace_id=$1 AND user_id=$2 AND ended_at IS NULL`, m.WorkspaceID, u.ID)
+	writeJSON(w, 200, map[string]any{"onShift": tag.RowsAffected() > 0})
+}
+
+// idleClockOutMinutes: with no activity for this long, the shift is closed at the last active moment (idle time is not counted).
+const idleClockOutMinutes = 10
+
+func (s *Server) idleShiftLoop(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			rows, err := s.db.Query(ctx, `UPDATE crm_chatter_shifts SET ended_at=coalesce(last_active_at, started_at)
+				WHERE ended_at IS NULL AND coalesce(last_active_at, started_at) < now() - make_interval(mins => $1)
+				RETURNING workspace_id::text, user_id::text`, idleClockOutMinutes)
+			if err != nil {
+				continue
+			}
+			type who struct{ ws, user string }
+			var closed []who
+			for rows.Next() {
+				var x who
+				if rows.Scan(&x.ws, &x.user) == nil {
+					closed = append(closed, x)
+				}
+			}
+			rows.Close()
+			for _, x := range closed {
+				s.notify(x.ws, x.user, "shift", "Clocked out for inactivity", fmt.Sprintf("You had no activity for %d minutes, so your shift was ended at your last activity. Clock in again to continue.", idleClockOutMinutes), "/schedule")
+			}
+		}
+	}
+}
+
+type ChatterShift struct {
+	ID          string     `json:"id"`
+	UserID      string     `json:"userId"`
+	UserName    string     `json:"userName"`
+	UserEmail   string     `json:"userEmail"`
+	Role        string     `json:"role"`
+	StartedAt   time.Time  `json:"startedAt"`
+	EndedAt     *time.Time `json:"endedAt"`
+	DurationSec int        `json:"durationSec"`
+}
+
+// GET /w/{ws}/shifts?days=30 — clock-in/out shift history (management+ sees all; member sees own).
+func (s *Server) listShifts(w http.ResponseWriter, r *http.Request) {
+	m, u := currentMember(r), currentUser(r)
+	days := 30
+	switch r.URL.Query().Get("days") {
+	case "7":
+		days = 7
+	case "90":
+		days = 90
+	case "365":
+		days = 365
+	}
+	since := time.Now().AddDate(0, 0, -days)
+	onlySelf := m.Role == "member"
+
+	rows, err := s.db.Query(r.Context(), `
+		SELECT sh.id, sh.user_id, coalesce(NULLIF(u.name,''), u.email), u.email, coalesce(mb.role, 'member'),
+		  sh.started_at, sh.ended_at,
+		  greatest(0, extract(epoch FROM coalesce(sh.ended_at, now()) - sh.started_at))::int
+		FROM crm_chatter_shifts sh
+		JOIN crm_users u ON u.id = sh.user_id
+		LEFT JOIN crm_workspace_members mb ON mb.workspace_id = sh.workspace_id AND mb.user_id = sh.user_id
+		WHERE sh.workspace_id=$1
+		  AND (sh.started_at >= $2 OR sh.ended_at IS NULL)
+		  AND ($3::boolean = false OR sh.user_id = $4)
+		ORDER BY sh.started_at DESC
+		LIMIT 200`, m.WorkspaceID, since, onlySelf, u.ID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	shifts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (ChatterShift, error) {
+		var x ChatterShift
+		return x, row.Scan(&x.ID, &x.UserID, &x.UserName, &x.UserEmail, &x.Role, &x.StartedAt, &x.EndedAt, &x.DurationSec)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"shifts": shifts})
 }
 
 // ---- Analytics / overview ----
@@ -714,4 +815,80 @@ func (s *Server) spenderReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"fans": out})
+}
+
+// GET /w/{ws}/messages-dashboard/qc — management+. QC view: PPVs with no follow-up inside 2 minutes (last 7 days),
+// and new subscribers (last 48h) with whether a human has written to them yet.
+func (s *Server) messagesQC(w http.ResponseWriter, r *http.Request) {
+	m := currentMember(r)
+	type Missed struct {
+		ConvID    string    `json:"conversationId"`
+		Chatter   string    `json:"chatter"`
+		Creator   string    `json:"creator"`
+		Fan       string    `json:"fan"`
+		PriceCent int64     `json:"priceCents"`
+		SentAt    time.Time `json:"sentAt"`
+	}
+	rows, err := s.db.Query(r.Context(), `
+		SELECT x.conversation_id, coalesce(nullif(u.name,''),u.email,'Unknown'), c.display_name,
+		  coalesce(nullif(v.fan_name,''),v.fan_handle), x.price_cents, x.created_at
+		FROM crm_messages x
+		JOIN crm_conversations v ON v.id=x.conversation_id
+		JOIN crm_creators c ON c.id=v.creator_id
+		LEFT JOIN crm_users u ON u.id=x.sent_by
+		WHERE x.workspace_id=$1 AND x.sender='chatter' AND x.price_cents>0
+		  AND x.created_at > now()-interval '7 days' AND x.created_at < now()-interval '2 minutes'
+		  AND NOT EXISTS (SELECT 1 FROM crm_messages f WHERE f.conversation_id=x.conversation_id
+		    AND f.sender IN ('chatter','creator') AND f.created_at > x.created_at
+		    AND f.created_at <= x.created_at + interval '2 minutes')
+		ORDER BY x.created_at DESC LIMIT 200`, m.WorkspaceID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	missed, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Missed, error) {
+		var x Missed
+		return x, row.Scan(&x.ConvID, &x.Chatter, &x.Creator, &x.Fan, &x.PriceCent, &x.SentAt)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+
+	type NewSub struct {
+		ConvID    string    `json:"conversationId"`
+		Creator   string    `json:"creator"`
+		Fan       string    `json:"fan"`
+		JoinedAt  time.Time `json:"joinedAt"`
+		Seen      bool      `json:"seen"`
+		FanReply  bool      `json:"fanReplied"`
+		FollowUp  bool      `json:"followedUp"`
+		FollowBy  string    `json:"followedBy"`
+	}
+	rows, err = s.db.Query(r.Context(), `
+		SELECT v.id, c.display_name, coalesce(nullif(v.fan_name,''),v.fan_handle), j.at,
+		  EXISTS(SELECT 1 FROM crm_messages o WHERE o.conversation_id=v.id AND o.sender<>'fan' AND o.created_at >= j.at AND o.fan_read), -- Fanvue read receipt
+		  EXISTS(SELECT 1 FROM crm_messages f WHERE f.conversation_id=v.id AND f.sender='fan' AND f.created_at >= j.at),
+		  h.id IS NOT NULL, coalesce(nullif(u.name,''),u.email,'')
+		FROM crm_conversations v
+		JOIN crm_creators c ON c.id=v.creator_id
+		CROSS JOIN LATERAL (SELECT (v.fan_insights->'subscription'->>'createdAt')::timestamptz AS at) j
+		LEFT JOIN LATERAL (SELECT f.id, f.sent_by FROM crm_messages f WHERE f.conversation_id=v.id
+		    AND f.sender IN ('chatter','creator') AND f.created_at >= j.at ORDER BY f.created_at LIMIT 1) h ON true
+		LEFT JOIN crm_users u ON u.id=h.sent_by
+		WHERE v.workspace_id=$1 AND j.at > now()-interval '48 hours'
+		ORDER BY j.at DESC LIMIT 200`, m.WorkspaceID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	subs, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (NewSub, error) {
+		var x NewSub
+		return x, row.Scan(&x.ConvID, &x.Creator, &x.Fan, &x.JoinedAt, &x.Seen, &x.FanReply, &x.FollowUp, &x.FollowBy)
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"missedPpv": missed, "newSubs": subs})
 }
