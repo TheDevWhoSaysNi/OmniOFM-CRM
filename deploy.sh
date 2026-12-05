@@ -1,63 +1,54 @@
 #!/usr/bin/env bash
-# Deploy the current branch to the VPS over SSH.
-# SSH details are never in this file — set them in deploy.env (gitignored,
-# copy from deploy.env.example) or export them before running:
-#   DEPLOY_HOST=... DEPLOY_USER=... DEPLOY_PATH=... ./deploy.sh
+# Deploy apps/ to the OmniOFM VPS (production CRM, crm.omniofm.com) over SSH.
+# Connection details live in deploy.env (gitignored; copy deploy.env.example) or in the environment.
+#
+# What it does (see ssh_deploy_rules/SSH-ACCESS.md for hosts and key):
+#   1. backs up the running API binary and web build under /var/backups on the server
+#   2. rsyncs ONLY apps/ (never .env files, the server's crm-api binary, node_modules or .next)
+#   3. builds the API into crm-api.new, builds the web app, swaps the binary, restarts the services
+#   4. health-checks both. Migrations run automatically when the API starts.
+# Use DRY_RUN=1 ./deploy.sh to see which files would change without touching the server.
 set -euo pipefail
-
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
-if [ -f deploy.env ]; then
-  set -a
-  source deploy.env
-  set +a
-fi
-
+if [ -f deploy.env ]; then set -a; source deploy.env; set +a; fi
 : "${DEPLOY_HOST:?Set DEPLOY_HOST (env var or deploy.env)}"
 : "${DEPLOY_USER:?Set DEPLOY_USER (env var or deploy.env)}"
-: "${DEPLOY_PATH:?Set DEPLOY_PATH (env var or deploy.env)}"
+: "${DEPLOY_PATH:?Set DEPLOY_PATH, e.g. /var/www/omniofm-crm}"
 DEPLOY_PORT="${DEPLOY_PORT:-22}"
+APP_USER="${DEPLOY_APP_USER:-deploy}"   # the Linux user that owns the app files and runs the services
+API_UNIT="${DEPLOY_API_UNIT:-omniofm-crm-api}"
+WEB_UNIT="${DEPLOY_WEB_UNIT:-omniofm-crm}"
 
-SSH_OPTS=(-p "$DEPLOY_PORT")
-if [ -n "${DEPLOY_SSH_KEY:-}" ]; then
-  SSH_OPTS+=(-i "${DEPLOY_SSH_KEY/#\~/$HOME}")
+SSH_OPTS=(-p "$DEPLOY_PORT" -o IdentitiesOnly=yes -o BatchMode=yes)
+[ -n "${DEPLOY_SSH_KEY:-}" ] && SSH_OPTS+=(-i "${DEPLOY_SSH_KEY/#\~/$HOME}")
+REMOTE="$DEPLOY_USER@$DEPLOY_HOST"
+ssh_r() { ssh "${SSH_OPTS[@]}" "$REMOTE" "$@"; }
+
+EXCLUDES=(--exclude node_modules --exclude .next --exclude '.env*' --exclude '*.log' --exclude 'crm-api*'
+  --exclude '/api/api' --exclude .vercel --exclude '*.tsbuildinfo' --exclude next-env.d.ts)
+RSYNC=(rsync -rlcz --no-perms --no-owner --no-group --delete -i --rsync-path="sudo -u $APP_USER rsync" -e "ssh ${SSH_OPTS[*]}" "${EXCLUDES[@]}")
+
+if [ "${DRY_RUN:-}" = "1" ]; then
+  echo "==> Dry run: files that would change"
+  "${RSYNC[@]}" -n apps/ "$REMOTE:$DEPLOY_PATH/apps/" | grep -v '^\.d\|^cd' || true
+  exit 0
 fi
 
-REMOTE="$DEPLOY_USER@$DEPLOY_HOST"
+STAMP=$(date +%Y%m%d%H%M)
+echo "==> Backing up the running build to /var/backups/omniofm-crm-$STAMP"
+ssh_r "sudo mkdir -p /var/backups/omniofm-crm-$STAMP && sudo cp -a $DEPLOY_PATH/apps/api/crm-api /var/backups/omniofm-crm-$STAMP/crm-api && sudo cp -a $DEPLOY_PATH/apps/web/.next /var/backups/omniofm-crm-$STAMP/web-next"
 
-echo "==> Syncing code to $REMOTE:$DEPLOY_PATH"
-rsync -az --delete \
-  -e "ssh ${SSH_OPTS[*]}" \
-  --exclude '.git' \
-  --exclude 'node_modules' \
-  --exclude '.next' \
-  --exclude 'apps/web/node_modules' \
-  --exclude 'apps/api/api' \
-  --exclude '.run' \
-  --exclude 'deploy.env' \
-  ./ "$REMOTE:$DEPLOY_PATH"
+echo "==> Syncing apps/ to $REMOTE:$DEPLOY_PATH/apps/"
+"${RSYNC[@]}" apps/ "$REMOTE:$DEPLOY_PATH/apps/"
 
-echo "==> Building and restarting services on the VPS"
-ssh "${SSH_OPTS[@]}" "$REMOTE" bash -s <<EOF
-set -euo pipefail
-cd "$DEPLOY_PATH"
+echo "==> Building on the VPS"
+ssh_r "cd $DEPLOY_PATH/apps/api && sudo -u $APP_USER bash -lc 'go build -o crm-api.new .'"
+ssh_r "cd $DEPLOY_PATH/apps/web && sudo -u $APP_USER bash -lc 'npm ci && npm run build'"
 
-echo '--> API: build'
-cd apps/api
-go build -o api .
-cd ../..
+echo "==> Swapping the API binary and restarting"
+ssh_r "cd $DEPLOY_PATH/apps/api && sudo -u $APP_USER mv crm-api.new crm-api && sudo systemctl restart $API_UNIT && sleep 6 && sudo systemctl restart $WEB_UNIT && sleep 8"
 
-echo '--> Web: install + build'
-cd apps/web
-npm ci
-npm run build
-cd ../..
-
-echo '--> Restart services (expects systemd units: omniofm-crm-api, omniofm-crm-web)'
-sudo systemctl restart omniofm-crm-api
-sudo systemctl restart omniofm-crm-web
-sudo systemctl status omniofm-crm-api --no-pager -l | head -5
-sudo systemctl status omniofm-crm-web --no-pager -l | head -5
-EOF
-
-echo "==> Deploy done."
+echo "==> Health check"
+ssh_r "systemctl is-active $API_UNIT $WEB_UNIT; curl -s -o /dev/null -w 'api %{http_code}\n' localhost:4001/health; curl -s -o /dev/null -w 'web %{http_code}\n' localhost:4100/login"
+echo "==> Deploy done. To roll back: restore /var/backups/omniofm-crm-$STAMP/crm-api and web-next, then restart both services."
